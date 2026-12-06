@@ -1,0 +1,49 @@
+---
+
+---
+
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<meta name="generator" content={Astro.generator} />
+		<title>Conical Helix</title>
+		<style>
+			html,
+			body {
+				margin: 0;
+				padding: 0;
+				width: 100%;
+				height: 100%;
+				overflow: hidden;
+				background: #ffffff;
+			}
+
+			canvas {
+				position: fixed;
+				inset: 0;
+				display: block;
+				width: 100vw;
+				height: 100vh;
+				cursor: grab;
+				touch-action: none;
+			}
+
+			canvas:active {
+				cursor: grabbing;
+			}
+		</style>
+	</head>
+	<body>
+		<canvas id="helix-canvas" aria-label="Downward conical helix rectangular prism"></canvas>
+		<script>
+			import { mountConicalHelix } from '../scripts/conical-helix';
+
+			const canvas = document.getElementById('helix-canvas');
+			if (canvas instanceof HTMLCanvasElement) {
+				mountConicalHelix(canvas);
+			}
+		</script>
+	</body>
+</html>
