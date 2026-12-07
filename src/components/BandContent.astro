@@ -1,0 +1,18 @@
+---
+import bandCss from '../styles/band.css?raw';
+// Author the unrolled 200px-tall ribbon in normal HTML + CSS (see src/styles/band.css).
+// Grow `.band-root` width (up to 20000px) as you add more sections along the spiral.
+// Any <a>, <button>, or [data-interactive] element automatically supports 3D hover & click.
+---
+
+<style is:inline id="band-styles" set:html={bandCss} />
+
+<div id="band-source" class="band-root">
+	<div class="band-badge" role="img" aria-label="Manitej Boorgu"></div>
+
+	<div class="band-bio">
+		<p>IS A DESIGNER AND PROGRAMMER</p>
+		<p>          <span class="band-bio-accent">WHO IS SPIRALING INTO MADNESS</span></p>
+		<p>STUDYING CS @ PURDUE</p>
+	</div>
+</div>

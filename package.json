@@ -13,7 +13,6 @@
   },
   "dependencies": {
     "astro": "^7.3.7",
-    "dialkit": "^2.3.0",
     "three": "^0.187.0"
   },
   "devDependencies": {

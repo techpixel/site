@@ -1,0 +1,53 @@
+.band-root {
+	--c1: #f8bdaf;
+	--c2: #eb8996;
+	--c3: #4f7995;
+
+	position: relative;
+	width: 1705px;
+	height: 200px;
+	background: #000000;
+	overflow: hidden;
+	box-sizing: border-box;
+	-webkit-font-smoothing: antialiased;
+}
+
+.band-root *,
+.band-root *::before,
+.band-root *::after {
+	box-sizing: border-box;
+}
+
+.band-badge {
+	position: absolute;
+	left: 8px;
+	top: 8px;
+	width: 656px;
+	height: 184px;
+	background: transparent;
+	border-radius: 8px;
+	overflow: hidden;
+}
+
+.band-bio {
+	position: absolute;
+	left: 683px;
+	top: 12px;
+	width: 1008px;
+	height: 176px;
+	font-family: 'Luminator 8X16', monospace;
+	font-size: 49.778px;
+	font-weight: 400;
+	line-height: 51.852px;
+	color: transparent;
+	white-space: pre;
+}
+
+.band-bio p {
+	margin: 0;
+	line-height: 51.852px;
+}
+
+.band-bio-accent {
+	color: transparent;
+}

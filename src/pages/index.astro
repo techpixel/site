@@ -1,5 +1,5 @@
 ---
-
+import BandContent from '../components/BandContent.astro';
 ---
 
 <!doctype html>
@@ -9,7 +9,29 @@
 		<meta name="viewport" content="width=device-width, initial-scale=1" />
 		<meta name="generator" content={Astro.generator} />
 		<title>Conical Helix</title>
+		<link
+			rel="preload"
+			href="/fonts/luminator-8x16.otf"
+			as="font"
+			type="font/otf"
+			crossorigin
+		/>
+		<link
+			rel="preload"
+			href="/fonts/allo-medium.otf"
+			as="font"
+			type="font/otf"
+			crossorigin
+		/>
 		<style>
+			@font-face {
+				font-family: 'Allo';
+				src: url('/fonts/allo-medium.otf') format('opentype');
+				font-weight: 500;
+				font-style: normal;
+				font-display: swap;
+			}
+
 			html,
 			body {
 				margin: 0;
@@ -20,23 +42,77 @@
 				background: #ffffff;
 			}
 
+			.band-staging {
+				position: fixed;
+				top: 0;
+				left: 0;
+				width: 0;
+				height: 0;
+				overflow: hidden;
+				pointer-events: none;
+			}
+
 			canvas {
 				position: fixed;
 				inset: 0;
 				display: block;
 				width: 100vw;
 				height: 100vh;
-				cursor: grab;
+				cursor: default;
 				touch-action: none;
 			}
 
-			canvas:active {
-				cursor: grabbing;
+			.cursor-pill {
+				position: fixed;
+				top: 0;
+				left: 0;
+				z-index: 20;
+				pointer-events: none;
+				transform: translate3d(-9999px, -9999px, 0);
+				will-change: transform;
+			}
+
+			.cursor-pill-badge {
+				display: inline-flex;
+				align-items: center;
+				justify-content: center;
+				box-sizing: border-box;
+				background: #000000;
+				border: 2px solid #ffffff;
+				border-radius: 8px;
+				padding: 4px;
+				font-family: 'Allo', -apple-system, BlinkMacSystemFont, sans-serif;
+				font-size: 20px;
+				font-weight: 500;
+				line-height: 1.2;
+				color: #ffffff;
+				white-space: nowrap;
+				opacity: 0;
+				transform: scale(0.94);
+				transform-origin: top left;
+				transition: opacity 100ms ease-out, transform 100ms ease-out;
+			}
+
+			.cursor-pill[data-visible='true'] .cursor-pill-badge {
+				opacity: 1;
+				transform: scale(1);
+			}
+
+			@media (prefers-reduced-motion: reduce) {
+				.cursor-pill-badge {
+					transition: none;
+				}
 			}
 		</style>
 	</head>
 	<body>
+		<div class="band-staging">
+			<BandContent />
+		</div>
 		<canvas id="helix-canvas" aria-label="Downward conical helix rectangular prism"></canvas>
+		<div id="cursor-pill" class="cursor-pill" aria-hidden="true">
+			<span class="cursor-pill-badge"></span>
+		</div>
 		<script>
 			import { mountConicalHelix } from '../scripts/conical-helix';
 
