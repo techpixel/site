@@ -12,13 +12,14 @@ import {
 	type OutwardSurfaceSampler,
 } from './ribbon-content';
 import { WordmarkWaveOverlay } from './wordmark-wave';
-import { HeadlineDotMatrixOverlay } from './headline-dotmatrix';
+import { HEADLINE_PANEL_PX, HeadlineDotMatrixOverlay } from './headline-dotmatrix';
+import { LED_GRID, TricolorMarqueeClock } from './dot-matrix';
 import { ScrollHintOverlay } from './scroll-hint';
 import { Ph2ArrowsOverlay } from './ph2-arrows';
 import { SocialStickersOverlay } from './social-stickers';
 import { Ph3CardsOverlay } from './ph3-cards';
 import type { CardPopoverHover } from './card-popover';
-import { WorkHeaderOverlay } from './work-header';
+import { WORK_HEADER_PX, WorkHeaderOverlay } from './work-header';
 import { DVD1_WINDOW_PX, StripeDividerOverlay } from './stripe-divider';
 import { PJ1_LEFT_PX, PJ1_WIDTH_PX, Pj1HorizonsOverlay } from './pj1-horizons';
 
@@ -65,6 +66,7 @@ interface HelixMeshData {
 	outwardSampler: OutwardSurfaceSampler;
 	staticEdgePositions: number[];
 	rings: THREE.Vector3[][];
+	segmentRings: THREE.Vector3[][];
 	quadNormals: THREE.Vector3[][];
 	quadCenters: THREE.Vector3[][];
 	segments: number;
@@ -250,23 +252,28 @@ function buildConicalHelixData(cfg: HelixConfig): HelixMeshData {
 			outwardArcTable[i - 1] + outwardMidPts[i].distanceTo(outwardMidPts[i - 1]);
 	}
 	const totalOutwardLength = outwardArcTable[segments];
+	const worldPerPx = faceHeight / RIBBON_HEIGHT_PX;
+
+	const findTAtArc = (s: number) => {
+		const clamped = THREE.MathUtils.clamp(s, 0, totalOutwardLength);
+		let lo = 0;
+		let hi = segments;
+		while (lo < hi) {
+			const mid = (lo + hi) >> 1;
+			if (outwardArcTable[mid] < clamped) lo = mid + 1;
+			else hi = mid;
+		}
+		const i1 = Math.max(1, lo);
+		const i0 = i1 - 1;
+		const span = outwardArcTable[i1] - outwardArcTable[i0] || 1;
+		const frac = (clamped - outwardArcTable[i0]) / span;
+		return (i0 + frac) / segments;
+	};
 
 	const outwardSampler: OutwardSurfaceSampler = {
 		totalOutwardLength,
 		sampleAtOutwardArc(s: number) {
-			const clamped = THREE.MathUtils.clamp(s, 0, totalOutwardLength);
-			let lo = 0;
-			let hi = segments;
-			while (lo < hi) {
-				const mid = (lo + hi) >> 1;
-				if (outwardArcTable[mid] < clamped) lo = mid + 1;
-				else hi = mid;
-			}
-			const i1 = Math.max(1, lo);
-			const i0 = i1 - 1;
-			const span = outwardArcTable[i1] - outwardArcTable[i0] || 1;
-			const frac = (clamped - outwardArcTable[i0]) / span;
-			const t = (i0 + frac) / segments;
+			const t = findTAtArc(s);
 			const frame = evalRawCurveAtT(t);
 			const center = frame.center.clone();
 			center.y -= boxCenter.y;
@@ -284,11 +291,97 @@ function buildConicalHelixData(cfg: HelixConfig): HelixMeshData {
 		},
 	};
 
-	const totalSegments = rings.length - 1;
+	// Build longitudinal helix spans so PH3 steps up into a 256px-tall spiral section
+	// that carries the Work marquee directly on its black outward face.
+	const extraTopWorld = WORK_HEADER_PX.extraTop * worldPerPx;
+	const tWorkStart = findTAtArc(PH3_SECTION_PX.left * worldPerPx);
+	const tWorkEnd = findTAtArc(PH3_SECTION_PX.right * worldPerPx);
+
+	interface SpanRing {
+		ring: THREE.Vector3[];
+		sPx: number;
+		topOuterIdx: number;
+		topInnerIdx: number;
+		tangent: THREE.Vector3;
+	}
+
+	const buildSpanRing = (t: number, sPx: number, raised: boolean): SpanRing => {
+		const frame = evalRawCurveAtT(t);
+		const aU = frame.U.clone().multiplyScalar(halfA);
+		const bV = frame.V.clone().multiplyScalar(halfB);
+		const upDir = frame.V.y >= 0 ? frame.V : frame.V.clone().negate();
+		const topOuterIdx = frame.V.y >= 0 ? 1 : 0;
+		const topInnerIdx = frame.V.y >= 0 ? 2 : 3;
+		const centerY = frame.center.clone();
+		centerY.y -= boxCenter.y;
+
+		const ring = [
+			centerY.clone().add(aU).sub(bV),
+			centerY.clone().add(aU).add(bV),
+			centerY.clone().sub(aU).add(bV),
+			centerY.clone().sub(aU).sub(bV),
+		];
+		if (raised) {
+			const raise = upDir.clone().multiplyScalar(extraTopWorld);
+			ring[topOuterIdx].add(raise);
+			ring[topInnerIdx].add(raise);
+		}
+		return { ring, sPx, topOuterIdx, topInnerIdx, tangent: frame.tangent };
+	};
+
+	const collectSpanRings = (
+		tA: number,
+		tB: number,
+		startArc: number,
+		raised: boolean,
+	): SpanRing[] => {
+		const eps = 1e-6;
+		const tList = [tA];
+		for (let i = 0; i <= segments; i++) {
+			const t = i / segments;
+			if (t > tA + eps && t < tB - eps) {
+				tList.push(t);
+			}
+		}
+		tList.push(tB);
+
+		const result: SpanRing[] = [];
+		let prevPt: THREE.Vector3 | null = null;
+		let arc = startArc;
+		for (let idx = 0; idx < tList.length; idx++) {
+			const t = tList[idx];
+			const frame = evalRawCurveAtT(t);
+			const midPt = frame.center.clone().addScaledVector(frame.U, halfA);
+			if (idx > 0 && prevPt) {
+				arc += midPt.distanceTo(prevPt);
+			}
+			prevPt = midPt;
+			result.push(buildSpanRing(t, arc / worldPerPx, raised));
+		}
+		return result;
+	};
+
+	const spans: { rings: SpanRing[]; raised: boolean }[] = [
+		{ rings: collectSpanRings(0, tWorkStart, 0, false), raised: false },
+		{
+			rings: collectSpanRings(tWorkStart, tWorkEnd, PH3_SECTION_PX.left * worldPerPx, true),
+			raised: true,
+		},
+		{
+			rings: collectSpanRings(tWorkEnd, 1, PH3_SECTION_PX.right * worldPerPx, false),
+			raised: false,
+		},
+	];
+
 	const outwardPos: number[] = [];
 	const outwardUv: number[] = [];
 	const otherPos: number[] = [];
-	const worldPerPx = faceHeight / RIBBON_HEIGHT_PX;
+	const segmentRings: THREE.Vector3[][] = [];
+	const staticEdgePositions: number[] = [];
+	const quadNormals: THREE.Vector3[][] = [[], [], [], []];
+	const quadCenters: THREE.Vector3[][] = [[], [], [], []];
+	const edge1 = new THREE.Vector3();
+	const edge2 = new THREE.Vector3();
 
 	const pushTri = (
 		target: number[],
@@ -299,67 +392,116 @@ function buildConicalHelixData(cfg: HelixConfig): HelixMeshData {
 		target.push(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z);
 	};
 
-	const quadNormals: THREE.Vector3[][] = [[], [], [], []];
-	const quadCenters: THREE.Vector3[][] = [[], [], [], []];
+	const pushEdge = (a: THREE.Vector3, b: THREE.Vector3) => {
+		staticEdgePositions.push(a.x, a.y, a.z, b.x, b.y, b.z);
+	};
 
-	const edge1 = new THREE.Vector3();
-	const edge2 = new THREE.Vector3();
+	const pushOrientedQuad = (
+		a: THREE.Vector3,
+		b: THREE.Vector3,
+		c: THREE.Vector3,
+		d: THREE.Vector3,
+		wantNormal: THREE.Vector3,
+	) => {
+		edge1.subVectors(b, a);
+		edge2.subVectors(c, a);
+		if (new THREE.Vector3().crossVectors(edge1, edge2).dot(wantNormal) >= 0) {
+			pushTri(otherPos, a, b, c);
+			pushTri(otherPos, a, c, d);
+		} else {
+			pushTri(otherPos, a, c, b);
+			pushTri(otherPos, a, d, c);
+		}
+	};
 
-	// 4 longitudinal faces:
-	// f = 0: outward face (0 -> 1) -> BLACK
-	// f = 1..3: top, inward, bottom -> WHITE
-	for (let i = 0; i < totalSegments; i++) {
-		const r0 = rings[i];
-		const r1 = rings[i + 1];
+	// 4 longitudinal faces across each span
+	for (const span of spans) {
+		for (let i = 0; i < span.rings.length - 1; i++) {
+			const sr0 = span.rings[i];
+			const sr1 = span.rings[i + 1];
+			const r0 = sr0.ring;
+			const r1 = sr1.ring;
+			segmentRings.push(r0);
 
-		for (let f = 0; f < 4; f++) {
-			const k0 = f;
-			const k1 = (f + 1) & 3;
-			const target = f === 0 ? outwardPos : otherPos;
+			for (let f = 0; f < 4; f++) {
+				const k0 = f;
+				const k1 = (f + 1) & 3;
+				const target = f === 0 ? outwardPos : otherPos;
 
-			const v00 = r0[k0];
-			const v01 = r0[k1];
-			const v11 = r1[k1];
-			const v10 = r1[k0];
+				const v00 = r0[k0];
+				const v01 = r0[k1];
+				const v11 = r1[k1];
+				const v10 = r1[k0];
 
-			pushTri(target, v00, v01, v11);
-			pushTri(target, v00, v11, v10);
+				pushTri(target, v00, v01, v11);
+				pushTri(target, v00, v11, v10);
 
-			if (f === 0) {
-				const s0Px = outwardArcTable[i] / worldPerPx;
-				const s1Px = outwardArcTable[i + 1] / worldPerPx;
-				const row0 = r0[0].y >= r0[1].y ? 0 : RIBBON_HEIGHT_PX;
-				const row1 = RIBBON_HEIGHT_PX - row0;
-				outwardUv.push(
-					s0Px, row0, s0Px, row1, s1Px, row1,
-					s0Px, row0, s1Px, row1, s1Px, row0,
-				);
+				if (f === 0) {
+					const topRow = span.raised ? -WORK_HEADER_PX.extraTop : 0;
+					const row0 = r0[0].y >= r0[1].y ? topRow : RIBBON_HEIGHT_PX;
+					const row1 = r0[0].y >= r0[1].y ? RIBBON_HEIGHT_PX : topRow;
+					outwardUv.push(
+						sr0.sPx, row0, sr0.sPx, row1, sr1.sPx, row1,
+						sr0.sPx, row0, sr1.sPx, row1, sr1.sPx, row0,
+					);
+				}
+
+				edge1.subVectors(v01, v00);
+				edge2.subVectors(v10, v00);
+				const normal = new THREE.Vector3().crossVectors(edge1, edge2).normalize();
+				const center = new THREE.Vector3()
+					.add(v00)
+					.add(v01)
+					.add(v11)
+					.add(v10)
+					.multiplyScalar(0.25);
+
+				quadNormals[f].push(normal);
+				quadCenters[f].push(center);
 			}
 
-			edge1.subVectors(v01, v00);
-			edge2.subVectors(v10, v00);
-			const normal = new THREE.Vector3().crossVectors(edge1, edge2).normalize();
-			const center = new THREE.Vector3()
-				.add(v00)
-				.add(v01)
-				.add(v11)
-				.add(v10)
-				.multiplyScalar(0.25);
-
-			quadNormals[f].push(normal);
-			quadCenters[f].push(center);
+			for (let c = 0; c < 4; c++) {
+				pushEdge(r0[c], r1[c]);
+			}
 		}
 	}
 
+	const pushStepCap = (from: SpanRing, to: SpanRing, wantNormal: THREE.Vector3) => {
+		const a = from.ring[from.topOuterIdx];
+		const b = to.ring[to.topOuterIdx];
+		const c = to.ring[to.topInnerIdx];
+		const d = from.ring[from.topInnerIdx];
+		pushOrientedQuad(a, b, c, d, wantNormal);
+		pushEdge(a, b);
+		pushEdge(b, c);
+		pushEdge(c, d);
+		pushEdge(d, a);
+	};
+
+	// Step-up cap at PH3 start and step-down cap at PH3 end
+	const span0Last = spans[0].rings[spans[0].rings.length - 1];
+	const span1First = spans[1].rings[0];
+	pushStepCap(span0Last, span1First, span0Last.tangent.clone().negate());
+
+	const span1Last = spans[1].rings[spans[1].rings.length - 1];
+	const span2First = spans[2].rings[0];
+	pushStepCap(span1Last, span2First, span1Last.tangent);
+
 	// Start cap (t = 0, outward normal = -T) -> WHITE
-	const startRing = rings[0];
+	const startRing = spans[0].rings[0].ring;
 	pushTri(otherPos, startRing[0], startRing[3], startRing[2]);
 	pushTri(otherPos, startRing[0], startRing[2], startRing[1]);
 
 	// End cap (t = 1, outward normal = +T) -> WHITE
-	const endRing = rings[totalSegments];
+	const endRing = spans[2].rings[spans[2].rings.length - 1].ring;
 	pushTri(otherPos, endRing[0], endRing[1], endRing[2]);
 	pushTri(otherPos, endRing[0], endRing[2], endRing[3]);
+
+	for (let c = 0; c < 4; c++) {
+		const next = (c + 1) & 3;
+		pushEdge(startRing[c], startRing[next]);
+		pushEdge(endRing[c], endRing[next]);
+	}
 
 	const outwardGeometry = new THREE.BufferGeometry();
 	outwardGeometry.setAttribute(
@@ -379,32 +521,16 @@ function buildConicalHelixData(cfg: HelixConfig): HelixMeshData {
 	);
 	otherFacesGeometry.computeVertexNormals();
 
-	// Static sharp edges: 4 longitudinal helical corners + 8 cap edges
-	const staticEdgePositions: number[] = [];
-	const pushEdge = (a: THREE.Vector3, b: THREE.Vector3) => {
-		staticEdgePositions.push(a.x, a.y, a.z, b.x, b.y, b.z);
-	};
-
-	for (let i = 0; i < totalSegments; i++) {
-		for (let c = 0; c < 4; c++) {
-			pushEdge(rings[i][c], rings[i + 1][c]);
-		}
-	}
-	for (let c = 0; c < 4; c++) {
-		const next = (c + 1) & 3;
-		pushEdge(startRing[c], startRing[next]);
-		pushEdge(endRing[c], endRing[next]);
-	}
-
 	return {
 		outwardGeometry,
 		otherFacesGeometry,
 		outwardSampler,
 		staticEdgePositions,
 		rings,
+		segmentRings,
 		quadNormals,
 		quadCenters,
-		segments: totalSegments,
+		segments: segmentRings.length,
 	};
 }
 
@@ -721,7 +847,8 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 	);
 	helixGroup.add(scrollHint.group);
 
-	// Moving intro chevrons and the colored PH2 marquee.
+	// Moving tricolor chevron marquee shared across PH1 dot matrix & PH2
+	const marqueeClock = new TricolorMarqueeClock();
 	const ph2Arrows = new Ph2ArrowsOverlay(
 		data.outwardSampler,
 		COIL_CONFIG.radialThickness,
@@ -749,14 +876,14 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 	);
 	helixGroup.add(ph3Cards.group);
 
-	// Work marquee across the full width of PH3.
+	// Work marquee across the full width of the raised PH3 spiral section.
 	const workHeader = new WorkHeaderOverlay(
 		data.outwardSampler,
 		COIL_CONFIG.radialThickness,
 		COIL_CONFIG.faceHeight,
 		requestRender,
 	);
-	helixGroup.add(workHeader.group);
+	helixGroup.add(workHeader.mesh);
 
 	// 19 thin 3D panels on the black outward face (Figma 22:2299, DVD1A) flipping around center Y
 	const stripeDivider = new StripeDividerOverlay(
@@ -789,6 +916,28 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		(now) => scrollHint.start(now),
 	);
 	helixGroup.add(wordmarkWave.mesh);
+
+	const WORDMARK_LED_GAP_PX = 19;
+	const syncWordmarkClip = () => {
+		const clipLeftPx = wordmarkWave.cardRightPx + WORDMARK_LED_GAP_PX;
+		const wordmarkEdgeCol = Math.max(
+			0,
+			(clipLeftPx - HEADLINE_PANEL_PX.left) / LED_GRID.pitchX,
+		);
+		const arrowWindowStartCol = Math.max(
+			headlineDotMatrix.arrowRevealCol,
+			wordmarkEdgeCol,
+		);
+		headlineDotMatrix.setWordmarkClip(wordmarkEdgeCol, arrowWindowStartCol);
+		const colorState = wordmarkWave.colorTransition;
+		headlineDotMatrix.setAccentTransition(
+			colorState.prev,
+			colorState.next,
+			colorState.progress,
+		);
+		ph2Arrows.setArrowWindowStart(arrowWindowStartCol);
+	};
+	syncWordmarkClip();
 
 	// Reusable pre-allocated buffer for dynamic silhouette edges (zero per-frame GPU allocations)
 	const MAX_SIL_SEGMENTS = 128;
@@ -834,8 +983,8 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 				if (currFront !== prevFront) {
 					hash = (hash * 31 + (f << 12) + i) | 0;
 					if (segCount < MAX_SIL_SEGMENTS) {
-						const a = data.rings[i][k0];
-						const b = data.rings[i][k1];
+						const a = data.segmentRings[i][k0];
+						const b = data.segmentRings[i][k1];
 						const off = segCount * 6;
 						silPositions[off] = a.x;
 						silPositions[off + 1] = a.y;
@@ -1230,7 +1379,9 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 
 	let lastFrameTime: number | null = null;
 	let waveVisible = true;
+	let headlineVisible = true;
 	let arrowsVisible = true;
+	let workVisible = false;
 	let stripesVisible = false;
 	function animate(now: number) {
 		rafId = null;
@@ -1246,7 +1397,12 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			currentScrollAngle += step;
 			timeline.position = currentScrollAngle / maxScrollAngle * 100;
 			const ramp = (start: number, end: number) => THREE.MathUtils.smoothstep(currentScrollAngle, start, end);
-			workHeader.setRise(ramp(1.2, 1.35) - ramp(3.3, 3.37));
+			wordmarkWave.setScrollAngle(currentScrollAngle);
+			headlineDotMatrix.setScrollAngle(currentScrollAngle);
+			ph2Arrows.setJoinProgress(headlineDotMatrix.joinProgress);
+			if (headlineDotMatrix.showsArrows) {
+				headlineDotMatrix.syncMarquee(marqueeClock);
+			}
 			pj1Horizons.setRise(ramp(3.5, 3.65));
 			ph3Cards.setMorphs(ramp(1.56, 2.52), ramp(2.14, 3.1));
 			const dyScroll = -step * pitchPerRad;
@@ -1274,10 +1430,13 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			projScreenMatrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
 			frustum.setFromProjectionMatrix(projScreenMatrix);
 			waveVisible = frustum.intersectsObject(wordmarkWave.mesh);
+			headlineVisible = frustum.intersectsObject(headlineDotMatrix.mesh);
 			arrowsVisible = frustum.intersectsObject(ph2Arrows.mesh);
+			workVisible = frustum.intersectsObject(workHeader.mesh);
 			stripesVisible = stripeDivider.isInFrustum(frustum);
 		}
 		if (wordmarkWave.update(now, waveVisible)) needsRender = true;
+		syncWordmarkClip();
 
 		const scrollActive = scrolledThisFrame && now - lastWheelTime < 150;
 		if (scrolledThisFrame || scrollActive !== arrowsScrollActive) {
@@ -1356,10 +1515,15 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			}
 			cardPopoverEl.style.transform = `translate3d(${popoverCurrentX}px, ${popoverCurrentY}px, 0)`;
 		}
+		const marqueeActive = arrowsVisible || (headlineVisible && headlineDotMatrix.showsArrows);
 		if (headlineDotMatrix.update(now)) needsRender = true;
 		if (scrollHint.update(now, waveVisible)) needsRender = true;
-		if (ph2Arrows.update(now, arrowsVisible)) needsRender = true;
-		if (workHeader.update(now)) needsRender = true;
+		if (marqueeClock.update(now, marqueeActive)) {
+			headlineDotMatrix.syncMarquee(marqueeClock);
+			ph2Arrows.syncMarquee(marqueeClock);
+			needsRender = true;
+		}
+		if (workHeader.update(now, workVisible)) needsRender = true;
 		if (stripeDivider.update(now, stripesVisible)) needsRender = true;
 
 		if (needsRender) {
@@ -1375,8 +1539,8 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			wordmarkWave.needsAnimation(waveVisible) ||
 			headlineDotMatrix.isAnimating ||
 			scrollHint.needsAnimation(waveVisible) ||
-			ph2Arrows.needsAnimation(arrowsVisible) ||
-			workHeader.needsAnimation() ||
+			(!marqueeClock.reducedMotion && marqueeActive) ||
+			workHeader.needsAnimation(workVisible) ||
 			stripeDivider.needsAnimation(stripesVisible)
 		) {
 			scheduleFrame();

@@ -4,22 +4,42 @@ import {
 	LED_DOT_MASK_GLSL,
 	LED_GRID,
 	loadLuminatorFont,
+	TRICOLOR_CHEVRON,
+	TRICOLOR_CHEVRON_GLSL,
 	type LuminatorLine,
+	type TricolorMarqueeClock,
 } from './dot-matrix';
 import {
+	PH2_SECTION_PX,
 	RIBBON_HEIGHT_PX,
 	type OutwardSurfaceSampler,
 } from './ribbon-content';
 
 // Figma 41:3332 ("headline"): 1008x176 rounded panel at (683, 12), 49.778px Luminator 8X16 (324x56 LED matrix)
-const PANEL = {
+export const HEADLINE_PANEL_PX = {
 	left: 683,
-	top: 12,
 	width: 1008,
+	cols: 324,
+} as const;
+
+const PANEL = {
+	left: HEADLINE_PANEL_PX.left,
+	top: 12,
+	width: HEADLINE_PANEL_PX.width,
 	height: 176,
 	radius: 8,
-	cols: 324, // 1008 / (49.778 / 16) = 324 exact columns
+	cols: HEADLINE_PANEL_PX.cols, // 1008 / (49.778 / 16) = 324 exact columns
 	rows: 56, // 3 top margin + 16 + 1 + 16 + 1 + 16 + 3 bottom margin
+} as const;
+
+const SCROLL_FADE = {
+	startRad: 0.08,
+	endRad: 1.2,
+	fadeInEndRad: 0.24,
+	slideCols: 230,
+	whiteSlideCols: 295,
+	textEdgeFadeCols: 36,
+	ph2StartCol: (PH2_SECTION_PX.left - PANEL.left) / LED_GRID.pitchX,
 } as const;
 
 interface LineSpec extends LuminatorLine {
@@ -74,9 +94,21 @@ uniform float uShift1;
 uniform float uShift2;
 uniform float uSplitRow0;
 uniform float uSplitRow1;
+uniform float uTextEdgeFadeCols;
+uniform float uShiftLed;
+uniform float uShiftFrac;
+uniform float uWordmarkEdgeCol;
+uniform float uArrowWindowStartCol;
+uniform vec3 uAccentPrev;
+uniform vec3 uAccentNext;
+uniform float uAccentProgress;
+uniform vec3 uColor0;
+uniform vec3 uColor1;
+uniform vec3 uColor2;
 varying vec2 vUv;
 
 ${LED_DOT_MASK_GLSL}
+${TRICOLOR_CHEVRON_GLSL}
 
 void main() {
 	// Exact rounded-rectangle SDF clip (8px corner radius)
@@ -91,25 +123,61 @@ void main() {
 	// Uniform physical LED dot-matrix coordinates (top-down row index)
 	vec2 gridPos = vec2(vUv.x * uGridSize.x, (1.0 - vUv.y) * uGridSize.y);
 	float dotMask = ledDotMask(gridPos, uDotRadius);
+	if (dotMask < 0.01) discard;
 
 	float colIdx = floor(gridPos.x);
 	float rowIdx = floor(gridPos.y);
+	float localTextFade = uTextEdgeFadeCols > 0.01
+		? smoothstep(0.0, uTextEdgeFadeCols, (colIdx + 0.5) - uWordmarkEdgeCol)
+		: 1.0;
+
 	float shiftCols = rowIdx < uSplitRow0 ? uShift0 : (rowIdx < uSplitRow1 ? uShift1 : uShift2);
 	float srcCol = colIdx - shiftCols;
 
-	// Only lit LEDs draw; chevron LEDs underneath fade themselves in (ph2-arrows)
-	vec3 ledColor = vec3(0.0);
-	float lit = 0.0;
-	if (srcCol >= 0.0 && srcCol < uGridSize.x && rowIdx >= 0.0 && rowIdx < uGridSize.y) {
+	vec3 textColor = vec3(0.0);
+	float textLit = 0.0;
+	if (colIdx >= ceil(uWordmarkEdgeCol) && localTextFade > 0.001 && srcCol >= 0.0 && srcCol < uGridSize.x && rowIdx >= 0.0 && rowIdx < uGridSize.y) {
 		vec2 cellUv = vec2((srcCol + 0.5) / uGridSize.x, (rowIdx + 0.5) / uGridSize.y);
 		vec4 cell = texture2D(uCellsMap, cellUv);
 		if (cell.a > 0.5) {
-			ledColor = cell.rgb;
-			lit = 1.0;
+			if (rowIdx >= uSplitRow0 && rowIdx < uSplitRow1) {
+				float waveFront = mix(0.0, 1.22, uAccentProgress);
+				float accentMix = 1.0 - smoothstep(
+					waveFront - 0.22,
+					waveFront,
+					(colIdx + 0.5) / uGridSize.x
+				);
+				textColor = mix(uAccentPrev, uAccentNext, accentMix);
+			} else {
+				textColor = cell.rgb;
+			}
+			textLit = 1.0;
 		}
 	}
 
-	float alpha = dotMask * lit * panelAlpha;
+	vec4 arrow = vec4(0.0);
+	if (uArrowWindowStartCol < uGridSize.x) {
+		arrow = sampleTricolorChevron(
+			colIdx,
+			rowIdx,
+			uArrowWindowStartCol,
+			10000.0,
+			0.0,
+			uShiftLed,
+			uShiftFrac,
+			uColor0,
+			uColor1,
+			uColor2
+		);
+	}
+
+	float tWeight = textLit * localTextFade;
+	float aWeight = arrow.a;
+	float sumWeight = tWeight + aWeight;
+	if (sumWeight < 0.01) discard;
+
+	vec3 ledColor = (textColor * tWeight + arrow.rgb * aWeight) / sumWeight;
+	float alpha = dotMask * clamp(sumWeight, 0.0, 1.0) * panelAlpha;
 	if (alpha < 0.01) discard;
 	gl_FragColor = vec4(ledColor, alpha);
 }
@@ -212,6 +280,8 @@ export class HeadlineDotMatrixOverlay {
 	private readonly material: THREE.ShaderMaterial;
 	private readonly reducedMotion: boolean;
 	private lineMaxCols: number[] = [0, 0, 0];
+	private introShifts: number[] = [-(PANEL.cols + 2), -(PANEL.cols + 2), -(PANEL.cols + 2)];
+	private scrollShifts: [number, number, number] = [0, 0, 0];
 	private lastShifts: number[] = [Number.NaN, Number.NaN, Number.NaN];
 	private ready = false;
 	private started = false;
@@ -219,6 +289,7 @@ export class HeadlineDotMatrixOverlay {
 	private disposed = false;
 	private elapsedMs = 0;
 	private lastNow = 0;
+	private scrollProgress = 0;
 	private readonly onUpdate?: () => void;
 
 	constructor(
@@ -263,6 +334,17 @@ export class HeadlineDotMatrixOverlay {
 				uShift2: { value: -(PANEL.cols + 2) },
 				uSplitRow0: { value: SPLIT_ROW_0 },
 				uSplitRow1: { value: SPLIT_ROW_1 },
+				uTextEdgeFadeCols: { value: 0 },
+				uShiftLed: { value: 0 },
+				uShiftFrac: { value: 0 },
+				uWordmarkEdgeCol: { value: 0 },
+				uArrowWindowStartCol: { value: SCROLL_FADE.ph2StartCol },
+				uAccentPrev: { value: TRICOLOR_CHEVRON.colors[0].clone() },
+				uAccentNext: { value: TRICOLOR_CHEVRON.colors[2].clone() },
+				uAccentProgress: { value: 0 },
+				uColor0: { value: TRICOLOR_CHEVRON.colors[0] },
+				uColor1: { value: TRICOLOR_CHEVRON.colors[1] },
+				uColor2: { value: TRICOLOR_CHEVRON.colors[2] },
 			},
 		});
 
@@ -291,14 +373,20 @@ export class HeadlineDotMatrixOverlay {
 		this.ready = true;
 
 		if (this.reducedMotion) {
-			this.applyShifts([0, 0, 0]);
+			this.introShifts = [0, 0, 0];
+			this.applyShifts();
 			this.settled = true;
 		}
 		this.onUpdate?.();
 	}
 
 	// Strictly integer LED columns so lit dots step crisply across the physical grid
-	private applyShifts(shifts: number[]): boolean {
+	private applyShifts(): boolean {
+		const shifts = [
+			this.introShifts[0] + this.scrollShifts[0],
+			this.introShifts[1] + this.scrollShifts[1],
+			this.introShifts[2] + this.scrollShifts[2],
+		];
 		if (shifts.every((s, i) => s === this.lastShifts[i])) return false;
 		this.lastShifts = shifts;
 		const uniforms = this.material.uniforms;
@@ -330,6 +418,61 @@ export class HeadlineDotMatrixOverlay {
 
 	get isAnimating(): boolean {
 		return this.ready && this.started && !this.settled;
+	}
+
+	get arrowRevealCol(): number {
+		return SCROLL_FADE.ph2StartCol - SCROLL_FADE.slideCols * this.scrollProgress;
+	}
+
+	get joinProgress(): number {
+		return THREE.MathUtils.smoothstep(this.scrollProgress, 0, 0.03);
+	}
+
+	get showsArrows(): boolean {
+		return this.arrowRevealCol < PANEL.cols;
+	}
+
+	setWordmarkClip(wordmarkEdgeCol: number, arrowWindowStartCol: number) {
+		if (this.disposed) return;
+		this.material.uniforms.uWordmarkEdgeCol.value = wordmarkEdgeCol;
+		this.material.uniforms.uArrowWindowStartCol.value = arrowWindowStartCol;
+	}
+
+	setAccentTransition(
+		prev: THREE.Vector3,
+		next: THREE.Vector3,
+		progress: number,
+	) {
+		if (this.disposed) return;
+		(this.material.uniforms.uAccentPrev.value as THREE.Vector3).copy(prev);
+		(this.material.uniforms.uAccentNext.value as THREE.Vector3).copy(next);
+		this.material.uniforms.uAccentProgress.value = progress;
+	}
+
+	setScrollAngle(angle: number) {
+		if (this.disposed) return;
+		const p = THREE.MathUtils.smoothstep(
+			angle,
+			SCROLL_FADE.startRad,
+			SCROLL_FADE.endRad,
+		);
+		const fadeIn = THREE.MathUtils.smoothstep(
+			angle,
+			SCROLL_FADE.startRad,
+			SCROLL_FADE.fadeInEndRad,
+		);
+		this.scrollProgress = p;
+		const whiteShift = Math.round(-SCROLL_FADE.whiteSlideCols * p);
+		const accentShift = Math.round(-SCROLL_FADE.slideCols * p);
+		this.scrollShifts = [whiteShift, accentShift, whiteShift];
+		this.applyShifts();
+		this.material.uniforms.uTextEdgeFadeCols.value =
+			SCROLL_FADE.textEdgeFadeCols * fadeIn;
+	}
+
+	syncMarquee(clock: TricolorMarqueeClock) {
+		this.material.uniforms.uShiftLed.value = clock.intCol;
+		this.material.uniforms.uShiftFrac.value = clock.fracCol;
 	}
 
 	update(now: number): boolean {
@@ -364,7 +507,8 @@ export class HeadlineDotMatrixOverlay {
 			shifts[i] = colShift;
 		}
 
-		const changed = this.applyShifts(shifts);
+		this.introShifts = shifts;
+		const changed = this.applyShifts();
 		if (allDone) {
 			this.settled = true;
 		}

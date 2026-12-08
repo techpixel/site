@@ -1,7 +1,34 @@
+import * as THREE from 'three';
+
 export const LED_GRID = {
 	pitchX: 1008 / 324,
 	pitchY: 176 / 56,
 	dotRadius: 0.4,
+} as const;
+
+const toRgbVec = (hex: number) =>
+	new THREE.Vector3(
+		((hex >> 16) & 255) / 255,
+		((hex >> 8) & 255) / 255,
+		(hex & 255) / 255,
+	);
+
+// Figma 0:1 palette (C2 Pink, C3 Slate Blue, C1 Peach) and 7x7 macro-dot ">" chevron specs
+export const TRICOLOR_CHEVRON = {
+	macroPitch: 7,
+	macroLit: 6,
+	chevronPeriodCols: 42, // 6 macro-cols * 7 LEDs per chevron
+	colorCycleCols: 42 * 3, // 3-color chevron sequence repeats seamlessly every 126 LED cols
+	startLedRow: 4,
+	activeMacroRows: 7,
+	edgeFadeCols: 52,
+	rightFadeCols: 10,
+	marqueeColsPerSec: 18,
+	colors: [
+		toRgbVec(0xeb8996), // C2 Pink
+		toRgbVec(0x4f7995), // C3 Slate Blue
+		toRgbVec(0xf8bdaf), // C1 Peach
+	] as const,
 } as const;
 
 export const LED_DOT_MASK_GLSL = /* glsl */ `
@@ -12,6 +39,123 @@ float ledDotMask(vec2 gridPos, float radius) {
 	return 1.0 - smoothstep(radius - dotAa, radius + dotAa, dotDist);
 }
 `;
+
+export const TRICOLOR_CHEVRON_GLSL = /* glsl */ `
+float chevronWindow(
+	float colIdx,
+	float chevronEnd,
+	float windowStart,
+	float windowEnd,
+	float edgeFadeCols,
+	float rightFadeCols,
+	float leftFadeBypass
+) {
+	float leftFade = mix(
+		smoothstep(0.0, edgeFadeCols, (colIdx + 0.5) - windowStart),
+		1.0,
+		leftFadeBypass
+	);
+	float rightFade = smoothstep(0.0, rightFadeCols, windowEnd - chevronEnd);
+	return leftFade * rightFade;
+}
+
+vec4 sampleTricolorChevron(
+	float colIdx,
+	float rowIdx,
+	float windowStart,
+	float windowEnd,
+	float leftFadeBypass,
+	float shiftLed,
+	float shiftFrac,
+	vec3 color0,
+	vec3 color1,
+	vec3 color2
+) {
+	const float macroPitch = ${TRICOLOR_CHEVRON.macroPitch.toFixed(1)};
+	const float macroLit = ${TRICOLOR_CHEVRON.macroLit.toFixed(1)};
+	const float chevronPeriodCols = ${TRICOLOR_CHEVRON.chevronPeriodCols.toFixed(1)};
+	const float startLedRow = ${TRICOLOR_CHEVRON.startLedRow.toFixed(1)};
+	const float activeMacroRows = ${TRICOLOR_CHEVRON.activeMacroRows.toFixed(1)};
+	const float edgeFadeCols = ${TRICOLOR_CHEVRON.edgeFadeCols.toFixed(1)};
+	const float rightFadeCols = ${TRICOLOR_CHEVRON.rightFadeCols.toFixed(1)};
+
+	float relY = rowIdx - startLedRow;
+	if (relY < 0.0) return vec4(0.0);
+
+	float macroRow = floor(relY / macroPitch);
+	if (macroRow >= activeMacroRows) return vec4(0.0);
+
+	float shiftedX = colIdx - shiftLed;
+	float patternX = mod(shiftedX, chevronPeriodCols);
+	float localMacroCol = floor(patternX / macroPitch);
+
+	float subX = mod(patternX, macroPitch);
+	float subY = mod(relY, macroPitch);
+	if (subX >= macroLit || subY >= macroLit) return vec4(0.0);
+
+	bool isCorner =
+		(subX < 0.5 || subX > macroLit - 1.5) &&
+		(subY < 0.5 || subY > macroLit - 1.5);
+	if (isCorner) return vec4(0.0);
+
+	float chevronCol = 3.0 - abs(macroRow - 3.0);
+	if (abs(localMacroCol - chevronCol) > 0.25) return vec4(0.0);
+
+	float chevronIdx = floor(shiftedX / chevronPeriodCols);
+	float chevronStartX = chevronIdx * chevronPeriodCols + shiftLed + shiftFrac;
+	float chevronWidthCols = 3.0 * macroPitch + macroLit;
+	float chevronEndX = chevronStartX + chevronWidthCols;
+
+	float lit = chevronWindow(
+		colIdx,
+		chevronEndX,
+		windowStart,
+		windowEnd,
+		edgeFadeCols,
+		rightFadeCols,
+		leftFadeBypass
+	);
+	if (lit < 0.01) return vec4(0.0);
+
+	float colorSlot = mod(mod(chevronIdx, 3.0) + 3.0, 3.0);
+	vec3 arrowColor = colorSlot < 0.5 ? color0 : (colorSlot < 1.5 ? color1 : color2);
+	return vec4(arrowColor, lit);
+}
+`;
+
+export class TricolorMarqueeClock {
+	private col = 0;
+	private lastNow = -Infinity;
+	readonly reducedMotion =
+		typeof matchMedia === 'function' &&
+		matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+	get intCol(): number {
+		return Math.floor(this.col);
+	}
+
+	get fracCol(): number {
+		return this.col - Math.floor(this.col);
+	}
+
+	update(now: number, active: boolean): boolean {
+		if (this.reducedMotion || !active) {
+			this.lastNow = -Infinity;
+			return false;
+		}
+		const dt =
+			this.lastNow >= 0
+				? Math.min(Math.max(0, (now - this.lastNow) / 1000), 0.05)
+				: 0;
+		this.lastNow = now;
+		if (dt <= 0) return false;
+
+		this.col =
+			(this.col + dt * TRICOLOR_CHEVRON.marqueeColsPerSec) %
+			TRICOLOR_CHEVRON.colorCycleCols;
+		return true;
+	}
+}
 
 const SAMPLE_PITCH = 3;
 const SAMPLE_FONT_PX = 48;

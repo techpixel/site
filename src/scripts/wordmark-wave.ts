@@ -17,11 +17,19 @@ const MORPH = {
 	endWordmarkWidth: 620,
 	startWordmarkCenterX: 1689 * 0.5 + 1, // Figma 14:420: calc(50% + 1px)
 	endWordmarkCenterX: 656 * 0.5, // Figma 41:3334: left-1/2
-	holdMs: 250,
+	holdMs: 200,
 	colorMorphMs: 800,
-	colorHoldMs: 120,
+	shrinkStartMs: 560, // Overlap shrink with the dot morph so the full banner doesn't linger
 	durationMs: 850,
 	revealHeadlineAt: 0.22, // Start dot-matrix slide-in as the card edge sweeps across the headline
+} as const;
+
+const SCROLL_EXTEND = {
+	startRad: 0.08,
+	endRad: 1.2,
+	cardWidth: MORPH.startCardWidth,
+	wordmarkWidth: MORPH.startWordmarkWidth,
+	wordmarkCenterX: MORPH.startWordmarkCenterX,
 } as const;
 
 const WAVE_CANVAS = {
@@ -45,8 +53,12 @@ const toRgbVec = (hex: number) =>
 		(hex & 255) / 255,
 	);
 
+const INTRO_WHITE = {
+	bg: toRgbVec(0xffffff),
+	ink: toRgbVec(0x000000),
+} as const;
+
 const PALETTE = [
-	{ bg: toRgbVec(0xffffff), ink: toRgbVec(0x000000) }, // White (17:541)
 	{ bg: toRgbVec(0xeb8996), ink: toRgbVec(0xd7132d) }, // C2 Pink (17:510 -> 17:525)
 	{ bg: toRgbVec(0xf8bdaf), ink: toRgbVec(0xf17b5f) }, // C1 Peach
 	{ bg: toRgbVec(0x4f7995), ink: toRgbVec(0x00002b) }, // C3 Slate Blue
@@ -243,10 +255,18 @@ export class WordmarkWaveOverlay {
 	private lastWaveRenderTime = -Infinity;
 	private morphElapsedMs = 0;
 	private lastMorphNow = -Infinity;
+	private morphShrinkEased = 0;
+	private scrollExtend = 0;
+	private introColorDone = false;
 	private morphDone = false;
 	private revealFired = false;
 	private doneFired = false;
 	private colorIdx = 0;
+	private readonly colorState = {
+		prev: PALETTE[0].bg.clone(),
+		next: PALETTE[1].bg.clone(),
+		progress: 0,
+	};
 	private dotPhase: 'hold' | 'morph' = 'hold';
 	private dotTimerMs = 0;
 	private lastDotNow = -Infinity;
@@ -302,11 +322,12 @@ export class WordmarkWaveOverlay {
 			? MORPH.endWordmarkCenterX
 			: MORPH.startWordmarkCenterX;
 		if (this.reducedMotion) {
+			this.introColorDone = true;
 			this.morphDone = true;
-			this.colorIdx = 1;
+			this.morphShrinkEased = 1;
 		}
-		const initPrevIdx = this.colorIdx;
-		const initNextIdx = (this.colorIdx + 1) % PALETTE.length;
+		const initPrev = this.reducedMotion ? PALETTE[0] : INTRO_WHITE;
+		const initNext = this.reducedMotion ? PALETTE[1] : PALETTE[0];
 
 		this.material = new THREE.ShaderMaterial({
 			vertexShader: VERT_SHADER,
@@ -332,10 +353,10 @@ export class WordmarkWaveOverlay {
 				uWordmarkWidth: { value: initWmW },
 				uDotPitch: { value: DOT_CYCLE.pitchPx },
 				uDotProgress: { value: 0 },
-				uPrevBg: { value: PALETTE[initPrevIdx].bg.clone() },
-				uPrevInk: { value: PALETTE[initPrevIdx].ink.clone() },
-				uNextBg: { value: PALETTE[initNextIdx].bg.clone() },
-				uNextInk: { value: PALETTE[initNextIdx].ink.clone() },
+				uPrevBg: { value: initPrev.bg.clone() },
+				uPrevInk: { value: initPrev.ink.clone() },
+				uNextBg: { value: initNext.bg.clone() },
+				uNextInk: { value: initNext.ink.clone() },
 			},
 		});
 
@@ -352,6 +373,60 @@ export class WordmarkWaveOverlay {
 
 	needsAnimation(visible: boolean): boolean {
 		return !this.morphDone || !this.revealFired || (visible && !this.reducedMotion);
+	}
+
+	get cardRightPx(): number {
+		return MORPH.left + (this.material.uniforms.uCardWidth.value as number);
+	}
+
+	get colorTransition() {
+		return this.colorState;
+	}
+
+	private applyLayout() {
+		const targetCardWidth = THREE.MathUtils.lerp(
+			MORPH.endCardWidth,
+			SCROLL_EXTEND.cardWidth,
+			this.scrollExtend,
+		);
+		const targetWordmarkWidth = THREE.MathUtils.lerp(
+			MORPH.endWordmarkWidth,
+			SCROLL_EXTEND.wordmarkWidth,
+			this.scrollExtend,
+		);
+		const targetWordmarkCenterX = THREE.MathUtils.lerp(
+			MORPH.endWordmarkCenterX,
+			SCROLL_EXTEND.wordmarkCenterX,
+			this.scrollExtend,
+		);
+		const eased = this.morphDone ? 1 : this.morphShrinkEased;
+		this.material.uniforms.uCardWidth.value = THREE.MathUtils.lerp(
+			MORPH.startCardWidth,
+			targetCardWidth,
+			eased,
+		);
+		this.material.uniforms.uWordmarkWidth.value = THREE.MathUtils.lerp(
+			MORPH.startWordmarkWidth,
+			targetWordmarkWidth,
+			eased,
+		);
+		this.material.uniforms.uWordmarkCenterX.value = THREE.MathUtils.lerp(
+			MORPH.startWordmarkCenterX,
+			targetWordmarkCenterX,
+			eased,
+		);
+	}
+
+	setScrollAngle(angle: number) {
+		if (this.disposed) return;
+		const nextExtend = THREE.MathUtils.smoothstep(
+			angle,
+			SCROLL_EXTEND.startRad,
+			SCROLL_EXTEND.endRad,
+		);
+		if (nextExtend === this.scrollExtend) return;
+		this.scrollExtend = nextExtend;
+		this.applyLayout();
 	}
 
 	rebuildGeometry(
@@ -382,10 +457,7 @@ export class WordmarkWaveOverlay {
 			this.lastMorphNow = now;
 			this.morphElapsedMs += dt;
 
-			const colorEndMs = MORPH.holdMs + MORPH.colorMorphMs;
-			const shrinkStartMs = colorEndMs + MORPH.colorHoldMs;
-
-			if (this.morphElapsedMs >= MORPH.holdMs && this.colorIdx === 0) {
+			if (this.morphElapsedMs >= MORPH.holdMs && !this.introColorDone) {
 				const colorP = THREE.MathUtils.clamp(
 					(this.morphElapsedMs - MORPH.holdMs) / MORPH.colorMorphMs,
 					0,
@@ -395,47 +467,37 @@ export class WordmarkWaveOverlay {
 				dirty = true;
 
 				if (colorP >= 1) {
-					this.colorIdx = 1;
+					this.introColorDone = true;
+					this.colorIdx = 0;
 					const nextIdx = (this.colorIdx + 1) % PALETTE.length;
 					this.material.uniforms.uPrevBg.value.copy(PALETTE[this.colorIdx].bg);
 					this.material.uniforms.uPrevInk.value.copy(PALETTE[this.colorIdx].ink);
 					this.material.uniforms.uNextBg.value.copy(PALETTE[nextIdx].bg);
 					this.material.uniforms.uNextInk.value.copy(PALETTE[nextIdx].ink);
 					this.material.uniforms.uDotProgress.value = 0;
+					this.colorState.prev.copy(PALETTE[this.colorIdx].bg);
+					this.colorState.next.copy(PALETTE[nextIdx].bg);
+					this.colorState.progress = 0;
 				}
 			}
 
-			if (this.morphElapsedMs >= shrinkStartMs) {
+			if (this.morphElapsedMs >= MORPH.shrinkStartMs) {
 				const rawP = THREE.MathUtils.clamp(
-					(this.morphElapsedMs - shrinkStartMs) / MORPH.durationMs,
+					(this.morphElapsedMs - MORPH.shrinkStartMs) / MORPH.durationMs,
 					0,
 					1,
 				);
 				// Smooth cubic ease-in-out
-				const eased =
+				this.morphShrinkEased =
 					rawP < 0.5 ? 4 * rawP * rawP * rawP : 1 - (-2 * rawP + 2) ** 3 * 0.5;
-				this.material.uniforms.uCardWidth.value = THREE.MathUtils.lerp(
-					MORPH.startCardWidth,
-					MORPH.endCardWidth,
-					eased,
-				);
-				this.material.uniforms.uWordmarkWidth.value = THREE.MathUtils.lerp(
-					MORPH.startWordmarkWidth,
-					MORPH.endWordmarkWidth,
-					eased,
-				);
-				this.material.uniforms.uWordmarkCenterX.value = THREE.MathUtils.lerp(
-					MORPH.startWordmarkCenterX,
-					MORPH.endWordmarkCenterX,
-					eased,
-				);
+				this.applyLayout();
 				dirty = true;
 
 				if (!this.revealFired && rawP >= MORPH.revealHeadlineAt) {
 					this.revealFired = true;
 					this.onMorphReveal?.(now);
 				}
-				if (rawP >= 1) {
+				if (rawP >= 1 && this.introColorDone) {
 					this.morphDone = true;
 					this.dotTimerMs = 0;
 					this.dotPhase = 'hold';
@@ -480,6 +542,7 @@ export class WordmarkWaveOverlay {
 						1,
 					);
 					this.material.uniforms.uDotProgress.value = p;
+					this.colorState.progress = p;
 					dirty = true;
 
 					if (p >= 1) {
@@ -494,6 +557,9 @@ export class WordmarkWaveOverlay {
 						this.material.uniforms.uNextBg.value.copy(PALETTE[nextIdx].bg);
 						this.material.uniforms.uNextInk.value.copy(PALETTE[nextIdx].ink);
 						this.material.uniforms.uDotProgress.value = 0;
+						this.colorState.prev.copy(PALETTE[this.colorIdx].bg);
+						this.colorState.next.copy(PALETTE[nextIdx].bg);
+						this.colorState.progress = 0;
 						this.dotTimerMs = 0;
 						this.dotPhase = 'hold';
 					}
