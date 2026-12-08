@@ -1,10 +1,17 @@
 import * as THREE from 'three';
 import {
+	bakeLuminatorLine,
+	LED_DOT_MASK_GLSL,
+	LED_GRID,
+	loadLuminatorFont,
+	type LuminatorLine,
+} from './dot-matrix';
+import {
 	RIBBON_HEIGHT_PX,
 	type OutwardSurfaceSampler,
 } from './ribbon-content';
 
-// Figma 17:557 ("headline"): 1008x176 rounded panel at (683, 12), 49.778px Luminator 8X16 (324x56 LED matrix)
+// Figma 41:3332 ("headline"): 1008x176 rounded panel at (683, 12), 49.778px Luminator 8X16 (324x56 LED matrix)
 const PANEL = {
 	left: 683,
 	top: 12,
@@ -13,20 +20,9 @@ const PANEL = {
 	radius: 8,
 	cols: 324, // 1008 / (49.778 / 16) = 324 exact columns
 	rows: 56, // 3 top margin + 16 + 1 + 16 + 1 + 16 + 3 bottom margin
-	samplePitch: 3, // Exact native dot pitch of Luminator 8X16 at 48px
-	sampleFontSize: 48,
-	fontFamily: 'Luminator 8X16',
-	fontUrl: '/fonts/luminator-8x16.otf',
-	// Crisp circular LED dot radius in cell units (0.40 = 80% diameter, 20% black gap between dots)
-	dotRadius: 0.4,
-	// Pure black background (only lit LED dots visible, matching Figma 14:402)
-	unlitColor: new THREE.Vector3(0, 0, 0),
 } as const;
 
-interface LineSpec {
-	text: string;
-	rgb: [number, number, number];
-	startRow: number; // Row index in the 56-row LED matrix
+interface LineSpec extends LuminatorLine {
 	delayMs: number;
 	durationMs: number;
 }
@@ -73,13 +69,14 @@ uniform vec2 uPanelSize;
 uniform vec2 uGridSize;
 uniform float uRadius;
 uniform float uDotRadius;
-uniform vec3 uUnlitColor;
 uniform float uShift0;
 uniform float uShift1;
 uniform float uShift2;
 uniform float uSplitRow0;
 uniform float uSplitRow1;
 varying vec2 vUv;
+
+${LED_DOT_MASK_GLSL}
 
 void main() {
 	// Exact rounded-rectangle SDF clip (8px corner radius)
@@ -93,26 +90,28 @@ void main() {
 
 	// Uniform physical LED dot-matrix coordinates (top-down row index)
 	vec2 gridPos = vec2(vUv.x * uGridSize.x, (1.0 - vUv.y) * uGridSize.y);
-	vec2 cellLocal = fract(gridPos) - 0.5;
-	float dotDist = length(cellLocal);
-	float dotAa = max(fwidth(dotDist) * 0.85, 0.025);
-	float dotMask = 1.0 - smoothstep(uDotRadius - dotAa, uDotRadius + dotAa, dotDist);
+	float dotMask = ledDotMask(gridPos, uDotRadius);
 
 	float colIdx = floor(gridPos.x);
 	float rowIdx = floor(gridPos.y);
 	float shiftCols = rowIdx < uSplitRow0 ? uShift0 : (rowIdx < uSplitRow1 ? uShift1 : uShift2);
 	float srcCol = colIdx - shiftCols;
 
-	vec3 ledColor = uUnlitColor;
+	// Only lit LEDs draw; chevron LEDs underneath fade themselves in (ph2-arrows)
+	vec3 ledColor = vec3(0.0);
+	float lit = 0.0;
 	if (srcCol >= 0.0 && srcCol < uGridSize.x && rowIdx >= 0.0 && rowIdx < uGridSize.y) {
 		vec2 cellUv = vec2((srcCol + 0.5) / uGridSize.x, (rowIdx + 0.5) / uGridSize.y);
 		vec4 cell = texture2D(uCellsMap, cellUv);
 		if (cell.a > 0.5) {
 			ledColor = cell.rgb;
+			lit = 1.0;
 		}
 	}
 
-	gl_FragColor = vec4(ledColor * dotMask, panelAlpha);
+	float alpha = dotMask * lit * panelAlpha;
+	if (alpha < 0.01) discard;
+	gl_FragColor = vec4(ledColor, alpha);
 }
 `;
 
@@ -205,82 +204,6 @@ function buildPanelOverlayGeometry(
 	return geometry;
 }
 
-// Sample native 48px Luminator 8X16 dots directly into the 324x56 RGBA cell DataTexture buffer
-function bakeLineIntoCells(spec: LineSpec, cellData: Uint8Array): number {
-	const padY = 8;
-	const offW = PANEL.cols * PANEL.samplePitch; // 972px exact at 48px font size
-	const offH = 64;
-	const off = document.createElement('canvas');
-	off.width = offW;
-	off.height = offH;
-	const ctx = off.getContext('2d', { willReadFrequently: true });
-	if (!ctx) return 0;
-
-	ctx.clearRect(0, 0, offW, offH);
-	ctx.fillStyle = '#ffffff';
-	ctx.font = `400 ${PANEL.sampleFontSize}px "${PANEL.fontFamily}", monospace`;
-	ctx.textBaseline = 'alphabetic';
-	ctx.textAlign = 'left';
-	ctx.fillText(spec.text, 0, padY + PANEL.sampleFontSize);
-
-	const img = ctx.getImageData(0, 0, offW, offH).data;
-
-	const xEnergy = [0, 0, 0];
-	const yEnergy = [0, 0, 0];
-	for (let y = 0; y < offH; y++) {
-		for (let x = 0; x < offW; x++) {
-			const a = img[(y * offW + x) * 4 + 3];
-			if (a > 128) {
-				xEnergy[x % 3] += a;
-				yEnergy[y % 3] += a;
-			}
-		}
-	}
-	const phaseX =
-		xEnergy[1] >= xEnergy[0] && xEnergy[1] >= xEnergy[2]
-			? 1
-			: xEnergy[2] >= xEnergy[0]
-				? 2
-				: 0;
-	const phaseY =
-		yEnergy[1] >= yEnergy[0] && yEnergy[1] >= yEnergy[2]
-			? 1
-			: yEnergy[2] >= yEnergy[0]
-				? 2
-				: 0;
-
-	let minRowIdx = Infinity;
-	const rawCoords: [number, number][] = [];
-	for (let y = phaseY; y < offH; y += PANEL.samplePitch) {
-		const rowIdx = Math.floor(y / PANEL.samplePitch);
-		for (let x = phaseX; x < offW; x += PANEL.samplePitch) {
-			if (img[(y * offW + x) * 4 + 3] > 110) {
-				const colIdx = Math.floor(x / PANEL.samplePitch);
-				if (rowIdx < minRowIdx) minRowIdx = rowIdx;
-				rawCoords.push([colIdx, rowIdx]);
-			}
-		}
-	}
-	if (!Number.isFinite(minRowIdx)) minRowIdx = 0;
-
-	const [r, g, b] = spec.rgb;
-	let maxCol = 0;
-	for (let i = 0; i < rawCoords.length; i++) {
-		const c = rawCoords[i][0];
-		const destRow = spec.startRow + (rawCoords[i][1] - minRowIdx);
-		if (c > maxCol) maxCol = c;
-		if (c < 0 || c >= PANEL.cols || destRow < 0 || destRow >= PANEL.rows)
-			continue;
-		const idx = (destRow * PANEL.cols + c) * 4;
-		cellData[idx] = r;
-		cellData[idx + 1] = g;
-		cellData[idx + 2] = b;
-		cellData[idx + 3] = 255;
-	}
-
-	return maxCol;
-}
-
 export class HeadlineDotMatrixOverlay {
 	readonly mesh: THREE.Mesh;
 	readonly readyPromise: Promise<void>;
@@ -334,8 +257,7 @@ export class HeadlineDotMatrixOverlay {
 				uPanelSize: { value: new THREE.Vector2(PANEL.width, PANEL.height) },
 				uGridSize: { value: new THREE.Vector2(PANEL.cols, PANEL.rows) },
 				uRadius: { value: PANEL.radius },
-				uDotRadius: { value: PANEL.dotRadius },
-				uUnlitColor: { value: PANEL.unlitColor },
+				uDotRadius: { value: LED_GRID.dotRadius },
 				uShift0: { value: -(PANEL.cols + 2) },
 				uShift1: { value: -(PANEL.cols + 2) },
 				uShift2: { value: -(PANEL.cols + 2) },
@@ -350,52 +272,40 @@ export class HeadlineDotMatrixOverlay {
 			faceHeight,
 		);
 		this.mesh = new THREE.Mesh(geometry, this.material);
-		this.mesh.renderOrder = 0.5;
+		// Above the chevrons (0.55), matching the Figma layer order
+		this.mesh.renderOrder = 0.58;
 
 		this.readyPromise = this.initFontAndBake();
 	}
 
 	private async initFontAndBake() {
-		try {
-			if (typeof FontFace !== 'undefined' && typeof document !== 'undefined') {
-				const face = new FontFace(
-					PANEL.fontFamily,
-					`url(${PANEL.fontUrl})`,
-					{ weight: '400', style: 'normal' },
-				);
-				const loaded = await face.load();
-				document.fonts.add(loaded);
-			}
-		} catch {
-			try {
-				await document.fonts?.load(
-					`${PANEL.sampleFontSize}px "${PANEL.fontFamily}"`,
-				);
-			} catch {
-				// Proceed with fallback font
-			}
-		}
+		await loadLuminatorFont();
 
 		if (this.disposed) return;
 
 		this.cellData.fill(0);
 		this.lineMaxCols = LINES.map((spec) =>
-			bakeLineIntoCells(spec, this.cellData),
+			bakeLuminatorLine(spec, this.cellData, PANEL),
 		);
 		this.cellsTexture.needsUpdate = true;
 		this.ready = true;
 
 		if (this.reducedMotion) {
-			this.setShiftUniforms(0, 0, 0);
+			this.applyShifts([0, 0, 0]);
 			this.settled = true;
 		}
 		this.onUpdate?.();
 	}
 
-	private setShiftUniforms(s0: number, s1: number, s2: number) {
-		this.material.uniforms.uShift0.value = s0;
-		this.material.uniforms.uShift1.value = s1;
-		this.material.uniforms.uShift2.value = s2;
+	// Strictly integer LED columns so lit dots step crisply across the physical grid
+	private applyShifts(shifts: number[]): boolean {
+		if (shifts.every((s, i) => s === this.lastShifts[i])) return false;
+		this.lastShifts = shifts;
+		const uniforms = this.material.uniforms;
+		uniforms.uShift0.value = shifts[0];
+		uniforms.uShift1.value = shifts[1];
+		uniforms.uShift2.value = shifts[2];
+		return true;
 	}
 
 	start(now = performance.now()) {
@@ -433,7 +343,6 @@ export class HeadlineDotMatrixOverlay {
 		const elapsed = this.elapsedMs;
 		const shifts = [0, 0, 0];
 		let allDone = true;
-		let changed = false;
 
 		for (let i = 0; i < LINES.length; i++) {
 			const { delayMs, durationMs } = LINES[i];
@@ -448,21 +357,14 @@ export class HeadlineDotMatrixOverlay {
 			} else {
 				const p = (elapsed - delayMs) / durationMs;
 				const eased = 1 - (1 - p) ** 3;
-				// Strictly integer LED columns so lit dots step crisply across the physical grid
 				colShift = Math.round(startOffset * (1 - eased));
 				allDone = false;
 			}
 
 			shifts[i] = colShift;
-			if (colShift !== this.lastShifts[i]) {
-				changed = true;
-			}
 		}
 
-		if (changed) {
-			this.lastShifts = shifts;
-			this.setShiftUniforms(shifts[0], shifts[1], shifts[2]);
-		}
+		const changed = this.applyShifts(shifts);
 		if (allDone) {
 			this.settled = true;
 		}

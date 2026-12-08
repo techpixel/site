@@ -15,6 +15,9 @@ const HINT = {
 	scale: 2,
 	delayMs: 120,
 	dropDurationMs: 520,
+	confirmSlideMs: 420,
+	confirmHoldMs: 320,
+	retractMs: 380,
 	gestureCycleMs: 2200,
 	fontFamily: 'Allo',
 	fontUrl: '/fonts/allo-medium.otf',
@@ -32,6 +35,7 @@ const FRONT_FRAG_SHADER = /* glsl */ `
 uniform sampler2D uHintMap;
 uniform vec2 uSize;
 uniform float uDrop;
+uniform float uConfirmSlide;
 uniform float uGestureT;
 uniform float uGestureAlpha;
 uniform vec3 uDotColor;
@@ -50,8 +54,10 @@ void main() {
 	float srcV = vUv.y - (1.0 - uDrop);
 	if (srcV < 0.0) discard;
 
-	vec4 base = texture2D(uHintMap, vec2(vUv.x, srcV));
-	vec2 px = vec2(vUv.x * uSize.x, (1.0 - srcV) * uSize.y);
+	// The black check panel sits immediately left of the white prompt in the texture.
+	float promptX = vUv.x - uConfirmSlide;
+	vec4 base = texture2D(uHintMap, vec2((1.0 + promptX) * 0.5, srcV));
+	vec2 px = vec2(promptX * uSize.x, (1.0 - srcV) * uSize.y);
 
 	// Subtle animated peach dots (#F8BDAF): two fingers swipe up on trackpad, wheel dot rolls down on mouse
 	float fingerDy = -5.5 * uGestureT;
@@ -70,6 +76,7 @@ void main() {
 const BACK_FRAG_SHADER = /* glsl */ `
 uniform vec2 uSize;
 uniform float uDrop;
+uniform float uConfirmSlide;
 uniform float uBorder;
 varying vec2 vUv;
 
@@ -78,7 +85,7 @@ void main() {
 	float srcV = vUv.y - (1.0 - uDrop);
 	if (srcV < 0.0) discard;
 
-	vec2 px = vec2(vUv.x * uSize.x, (1.0 - srcV) * uSize.y);
+	vec2 px = vec2((vUv.x - uConfirmSlide) * uSize.x, (1.0 - srcV) * uSize.y);
 	bool isBorder =
 		px.x < uBorder ||
 		px.x > uSize.x - uBorder ||
@@ -223,6 +230,9 @@ export class ScrollHintOverlay {
 	private fontReady = false;
 	private started = false;
 	private dropped = false;
+	private scrolled = false;
+	private confirmStart: number | null = null;
+	private readonly confirmSlide = { value: 0 };
 	private disposed = false;
 	private elapsedMs = 0;
 	private lastNow = -Infinity;
@@ -241,7 +251,7 @@ export class ScrollHintOverlay {
 			matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 		this.canvas = document.createElement('canvas');
-		this.canvas.width = Math.round(HINT.width * HINT.scale);
+		this.canvas.width = Math.round(2 * HINT.width * HINT.scale);
 		this.canvas.height = Math.round(HINT.height * HINT.scale);
 		this.ctx = this.canvas.getContext('2d');
 
@@ -270,6 +280,7 @@ export class ScrollHintOverlay {
 				uHintMap: { value: this.texture },
 				uSize: { value: new THREE.Vector2(HINT.width, HINT.height) },
 				uDrop: { value: initDrop },
+				uConfirmSlide: this.confirmSlide,
 				uGestureT: { value: 0 },
 				uGestureAlpha: { value: 1 },
 				uDotColor: {
@@ -286,6 +297,7 @@ export class ScrollHintOverlay {
 			uniforms: {
 				uSize: { value: new THREE.Vector2(HINT.width, HINT.height) },
 				uDrop: { value: initDrop },
+				uConfirmSlide: this.confirmSlide,
 				uBorder: { value: HINT.borderWidth },
 			},
 		});
@@ -341,6 +353,18 @@ export class ScrollHintOverlay {
 		ctx.save();
 		ctx.scale(HINT.scale, HINT.scale);
 
+		// Figma 31:2959, a white check centered on a black 668 × 60 panel.
+		ctx.fillStyle = '#000';
+		ctx.fillRect(0, 0, HINT.width, HINT.height);
+		ctx.strokeStyle = '#fff';
+		ctx.lineWidth = 4;
+		ctx.beginPath();
+		ctx.moveTo(321.4, 30.1);
+		ctx.lineTo(329.9, 38.6);
+		ctx.lineTo(346.1, 22.4);
+		ctx.stroke();
+
+		ctx.translate(HINT.width, 0);
 		// White background + 4px solid black border (Figma 17:683)
 		ctx.fillStyle = '#ffffff';
 		ctx.fillRect(0, 0, HINT.width, HINT.height);
@@ -403,20 +427,23 @@ export class ScrollHintOverlay {
 		this.onUpdate?.();
 	}
 
+	acknowledgeScroll(now: number) {
+		if (this.scrolled || this.disposed) return;
+		this.scrolled = true;
+		this.start(now);
+		this.onUpdate?.();
+	}
+
 	needsAnimation(visible: boolean): boolean {
-		if (this.disposed || !this.started) return false;
-		if (!this.dropped) return true;
+		if (this.disposed || !this.started || !this.group.visible) return false;
+		if (!this.dropped || this.scrolled) return true;
 		return visible && !this.reducedMotion;
 	}
 
 	update(now: number, visible = true): boolean {
-		if (this.disposed || !this.started) return false;
+		if (this.disposed || !this.started || !this.group.visible) return false;
 
-		if (this.reducedMotion) {
-			return false;
-		}
-
-		if (!visible && this.dropped) {
+		if (!this.scrolled && (this.reducedMotion || (!visible && this.dropped))) {
 			this.lastNow = -Infinity;
 			return false;
 		}
@@ -445,6 +472,21 @@ export class ScrollHintOverlay {
 					this.dropped = true;
 				}
 			}
+		}
+
+		if (this.scrolled && this.dropped) {
+			this.confirmStart ??= now;
+			const elapsed = now - this.confirmStart;
+			const slideMs = this.reducedMotion ? 0 : HINT.confirmSlideMs;
+			this.confirmSlide.value = this.reducedMotion ? 1 : THREE.MathUtils.smootherstep(elapsed, 0, slideMs);
+			const retractTime = elapsed - slideMs - HINT.confirmHoldMs;
+			const drop = this.reducedMotion
+				? Number(retractTime < 0)
+				: 1 - THREE.MathUtils.smootherstep(retractTime, 0, HINT.retractMs);
+			this.frontMaterial.uniforms.uDrop.value = drop;
+			this.backMaterial.uniforms.uDrop.value = drop;
+			this.group.visible = drop > 0;
+			return true;
 		}
 
 		// 2. Gentle looping scroll gesture on the peach trackpad fingers & mouse wheel dot

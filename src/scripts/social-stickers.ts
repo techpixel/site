@@ -6,11 +6,11 @@ import xInnerSvg from '../assets/stickers/x-inner.svg?raw';
 import xMarkSvg from '../assets/stickers/x-mark.svg?raw';
 import linkedinSvg from '../assets/stickers/linkedin.svg?raw';
 import {
+	PH2_SECTION_PX,
 	RIBBON_HEIGHT_PX,
 	type OutwardSurfaceSampler,
 } from './ribbon-content';
 
-const PH2_LEFT_PX = 1705;
 const TEXTURE_SCALE = 3;
 
 interface StickerLayer {
@@ -135,7 +135,7 @@ function buildStickerGeometry(
 	faceHeight: number,
 ): THREE.BufferGeometry {
 	const worldPerPx = faceHeight / RIBBON_HEIGHT_PX;
-	const leftPx = PH2_LEFT_PX + spec.cx - spec.boxW * 0.5;
+	const leftPx = PH2_SECTION_PX.left + spec.cx - spec.boxW * 0.5;
 	const topPx = spec.cy - spec.boxH * 0.5;
 
 	const sStart = leftPx * worldPerPx;

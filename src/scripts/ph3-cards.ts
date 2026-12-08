@@ -2,19 +2,20 @@ import * as THREE from 'three';
 import hackClubSvg from '../assets/ph3/hackclub.svg?raw';
 import purdueHackersSvg from '../assets/ph3/purdue-hackers.svg?raw';
 import {
+	HORIZONS_POPOVER,
+	type CardPopoverHover,
+	type CardPopoverSpec,
+} from './card-popover';
+import {
+	PH3_SECTION_PX,
 	RIBBON_HEIGHT_PX,
 	type OutwardSurfaceSampler,
 } from './ribbon-content';
 
-// Figma 18:837 ("PH3"): 1690x200 section immediately after PH2 (PH1=1705 + PH2=1705 = 3410)
-const PH3_LEFT_PX = 3410;
+// Figma 18:837 ("PH3"): 1348x200 section immediately after PH2.
 const CARD_TOP_PX = 8;
 const CARD_HEIGHT_PX = 184;
 const CARD_RADIUS_PX = 8;
-const RESUME_STRIP_HEIGHT_PX = 76;
-const RESUME_TILE_HEIGHT_PX = RESUME_STRIP_HEIGHT_PX * 3; // 228px seamless 3-color loop
-const RESUME_INITIAL_OFFSET_PX = 21; // Matches Figma 18:1023 (top pink strip starts at y = -21)
-const RESUME_SCROLL_SPEED_PX_S = 34; // Calm upward tiling (~2.2s per strip)
 const TEXTURE_SCALE = 2;
 const FONT_FAMILY = 'Allo';
 const FONT_URL = '/fonts/allo-medium.otf';
@@ -26,21 +27,25 @@ interface MorphRect {
 	h: number;
 }
 
+export interface Ph3CardHover extends CardPopoverHover {
+	id: CardSpec['id'];
+	label: string;
+}
+
 interface CardSpec {
-	id: 'hackclub' | 'purduehackers' | 'resume';
+	id: 'hackclub' | 'purduehackers';
 	label: string;
 	href: string;
 	leftInPh3: number;
 	width: number;
-	// Optional GPU morph from centered large logo (18:858 / 18:1041) -> full card (18:837)
-	morph?: {
+	popover: CardPopoverSpec;
+	// GPU morph from centered large logo (18:858 / 18:1041) -> full card (18:837)
+	morph: {
 		logoStart: MorphRect;
 		logoEnd: MorphRect;
 		logoTexW: number;
 		logoTexH: number;
 		// Scroll angle range (rad) where this card morphs as it rotates into front-center view
-		startRad: number;
-		endRad: number;
 	};
 }
 
@@ -51,14 +56,13 @@ const CARDS: CardSpec[] = [
 		href: 'https://hackclub.com',
 		leftInPh3: 8,
 		width: 656,
+		popover: HORIZONS_POPOVER,
 		morph: {
 			// Figma 18:858 (18:859) -> Figma 18:840 (18:856)
 			logoStart: { x: 201, y: 47, w: 254, h: 89 },
 			logoEnd: { x: 17, y: 19, w: 124, h: 43.423 },
 			logoTexW: 512,
 			logoTexH: 180,
-			startRad: 1.92,
-			endRad: 2.44,
 		},
 	},
 	{
@@ -67,22 +71,14 @@ const CARDS: CardSpec[] = [
 		href: 'https://purduehackers.com',
 		leftInPh3: 684,
 		width: 656,
+		popover: HORIZONS_POPOVER,
 		morph: {
 			// Figma 18:1041 (18:1042) -> Figma 18:855 (18:861)
 			logoStart: { x: 270, y: 34, w: 116, h: 116 },
 			logoEnd: { x: 19, y: 17, w: 43, h: 43 },
 			logoTexW: 256,
 			logoTexH: 256,
-			startRad: 2.5,
-			endRad: 3.02,
 		},
-	},
-	{
-		id: 'resume',
-		label: 'Resume',
-		href: '/resume.pdf',
-		leftInPh3: 1360,
-		width: 322,
 	},
 ];
 
@@ -91,31 +87,6 @@ varying vec2 vUv;
 void main() {
 	vUv = uv;
 	gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-}
-`;
-
-// Infinite upward-tiling SDF rounded-rect shader for the Resume card (Figma 18:1023)
-const RESUME_FRAG_SHADER = /* glsl */ `
-uniform sampler2D uMap;
-uniform vec2 uSize;
-uniform float uRadius;
-uniform float uTileHeight;
-uniform float uScrollPx;
-varying vec2 vUv;
-
-void main() {
-	vec2 px = vec2(vUv.x * uSize.x, (1.0 - vUv.y) * uSize.y);
-	vec2 halfSize = uSize * 0.5;
-	vec2 q = abs(px - halfSize) - (halfSize - uRadius);
-	float dist = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - uRadius;
-	float aa = max(fwidth(dist), 0.5);
-	float alpha = 1.0 - smoothstep(-aa, aa, dist);
-	if (alpha < 0.01) discard;
-
-	// Continuous unwrapped V with RepeatWrapping gives seamless mipmapped upward tiling
-	float tileV = 1.0 - (px.y + uScrollPx) / uTileHeight;
-	vec4 tex = texture2D(uMap, vec2(vUv.x, tileV));
-	gl_FragColor = vec4(tex.rgb, alpha);
 }
 `;
 
@@ -142,11 +113,9 @@ void main() {
 
 	vec3 rgb = texture2D(uBgMap, vUv).rgb;
 
-	// Stage 1 (uMorph 0.00 -> 0.50): logo scales down & glides cleanly into top-left header
-	float logoRaw = clamp(uMorph / 0.5, 0.0, 1.0);
-	float logoEase = logoRaw < 0.5
-		? 4.0 * logoRaw * logoRaw * logoRaw
-		: 1.0 - pow(-2.0 * logoRaw + 2.0, 3.0) * 0.5;
+	// Stage 1 (uMorph 0.00 -> 0.60): gentle sine ease-in-out logo scale-down into top-left header
+	float logoRaw = clamp(uMorph / 0.6, 0.0, 1.0);
+	float logoEase = 0.5 - 0.5 * cos(3.14159265 * logoRaw);
 
 	vec2 logoPos = mix(uLogoStart.xy, uLogoEnd.xy, logoEase);
 	vec2 logoSize = mix(uLogoStart.zw, uLogoEnd.zw, logoEase);
@@ -162,9 +131,9 @@ void main() {
 	);
 	rgb = mix(rgb, logoSample.rgb, logoSample.a * logoBounds);
 
-	// Stage 2 (uMorph 0.52 -> 1.00): after logo settles (zero overlap),
+	// Stage 2 (uMorph 0.62 -> 1.00): after logo settles (zero overlap),
 	// body copy (y < 128) slides in from the left while the bottom-right "↗" arrow (y >= 128) fades in place
-	float textRaw = clamp((uMorph - 0.52) / 0.48, 0.0, 1.0);
+	float textRaw = clamp((uMorph - 0.62) / 0.38, 0.0, 1.0);
 	float textEase = 1.0 - pow(1.0 - textRaw, 3.0);
 	if (textEase > 0.001) {
 		if (px.y < 128.0) {
@@ -194,6 +163,7 @@ interface CardEntry {
 	textTexture?: THREE.CanvasTexture;
 	material: THREE.ShaderMaterial;
 	mesh: THREE.Mesh;
+	bottomMidLocal: THREE.Vector3;
 }
 
 function loadSvgImage(svgRaw: string): Promise<HTMLImageElement | null> {
@@ -275,7 +245,7 @@ function buildCardGeometry(
 	widthPx: number,
 	radialThickness: number,
 	faceHeight: number,
-): THREE.BufferGeometry {
+): { geometry: THREE.BufferGeometry; bottomMidLocal: THREE.Vector3 } {
 	const worldPerPx = faceHeight / RIBBON_HEIGHT_PX;
 	const sStart = leftPx * worldPerPx;
 	const sEnd = Math.min(
@@ -288,6 +258,7 @@ function buildCardGeometry(
 
 	const positions: number[] = [];
 	const uvs: number[] = [];
+	const bottomMidLocal = new THREE.Vector3();
 
 	if (span > 1e-4) {
 		const halfA = radialThickness * 0.5;
@@ -298,6 +269,13 @@ function buildCardGeometry(
 		const yBot =
 			halfB -
 			((CARD_TOP_PX + CARD_HEIGHT_PX) / RIBBON_HEIGHT_PX) * faceHeight;
+
+		const sMid = sStart + span * 0.5;
+		const midSample = sampler.sampleAtOutwardArc(sMid);
+		bottomMidLocal
+			.copy(midSample.center)
+			.addScaledVector(midSample.U, surfaceOffset)
+			.addScaledVector(midSample.upDir, yBot);
 
 		const topPts: THREE.Vector3[] = [];
 		const botPts: THREE.Vector3[] = [];
@@ -358,23 +336,20 @@ function buildCardGeometry(
 	);
 	geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
 	geometry.computeVertexNormals();
-	return geometry;
+	return { geometry, bottomMidLocal };
 }
 
 export class Ph3CardsOverlay {
 	readonly group = new THREE.Group();
-	readonly resumeMesh: THREE.Mesh;
 	private readonly entries: CardEntry[] = [];
-	private readonly resumeMaterial: THREE.ShaderMaterial;
 	private readonly raycaster = new THREE.Raycaster();
 	private readonly ndc = new THREE.Vector2();
+	private readonly anchorVec = new THREE.Vector3();
 	private readonly noiseCanvas: HTMLCanvasElement;
 	private readonly reducedMotion: boolean;
 	private readonly onUpdate?: () => void;
 	private hackClubImg: HTMLImageElement | null = null;
 	private purdueHackersImg: HTMLImageElement | null = null;
-	private resumeScrollPx = RESUME_INITIAL_OFFSET_PX;
-	private lastResumeNow = -Infinity;
 	private fontReady = false;
 	private disposed = false;
 
@@ -396,98 +371,64 @@ export class Ph3CardsOverlay {
 			renderer.capabilities.getMaxAnisotropy(),
 		);
 
-		let resumeMeshRef: THREE.Mesh | null = null;
-		let resumeMatRef: THREE.ShaderMaterial | null = null;
-
 		for (const spec of CARDS) {
-			const isResume = spec.id === 'resume';
 			const bgCanvas = document.createElement('canvas');
 			bgCanvas.width = Math.round(spec.width * TEXTURE_SCALE);
-			bgCanvas.height = Math.round(
-				(isResume ? RESUME_TILE_HEIGHT_PX : CARD_HEIGHT_PX) * TEXTURE_SCALE,
-			);
+			bgCanvas.height = Math.round(CARD_HEIGHT_PX * TEXTURE_SCALE);
 			const bgTexture = makeCanvasTexture(bgCanvas, maxAnisotropy);
-			if (isResume) {
-				bgTexture.wrapT = THREE.RepeatWrapping;
-			}
 
-			let material: THREE.ShaderMaterial;
-			let logoCanvas: HTMLCanvasElement | undefined;
-			let logoTexture: THREE.CanvasTexture | undefined;
-			let textCanvas: HTMLCanvasElement | undefined;
-			let textTexture: THREE.CanvasTexture | undefined;
+			const logoCanvas = document.createElement('canvas');
+			logoCanvas.width = spec.morph.logoTexW;
+			logoCanvas.height = spec.morph.logoTexH;
+			const logoTexture = makeCanvasTexture(logoCanvas, maxAnisotropy);
 
-			if (spec.morph) {
-				logoCanvas = document.createElement('canvas');
-				logoCanvas.width = spec.morph.logoTexW;
-				logoCanvas.height = spec.morph.logoTexH;
-				logoTexture = makeCanvasTexture(logoCanvas, maxAnisotropy);
+			const textCanvas = document.createElement('canvas');
+			textCanvas.width = Math.round(spec.width * TEXTURE_SCALE);
+			textCanvas.height = Math.round(CARD_HEIGHT_PX * TEXTURE_SCALE);
+			const textTexture = makeCanvasTexture(textCanvas, maxAnisotropy);
 
-				textCanvas = document.createElement('canvas');
-				textCanvas.width = Math.round(spec.width * TEXTURE_SCALE);
-				textCanvas.height = Math.round(CARD_HEIGHT_PX * TEXTURE_SCALE);
-				textTexture = makeCanvasTexture(textCanvas, maxAnisotropy);
-
-				const { logoStart, logoEnd } = spec.morph;
-				material = new THREE.ShaderMaterial({
-					vertexShader: VERT_SHADER,
-					fragmentShader: MORPH_FRAG_SHADER,
-					transparent: true,
-					depthWrite: false,
-					uniforms: {
-						uBgMap: { value: bgTexture },
-						uLogoMap: { value: logoTexture },
-						uTextMap: { value: textTexture },
-						uSize: { value: new THREE.Vector2(spec.width, CARD_HEIGHT_PX) },
-						uRadius: { value: CARD_RADIUS_PX },
-						uLogoStart: {
-							value: new THREE.Vector4(
-								logoStart.x,
-								logoStart.y,
-								logoStart.w,
-								logoStart.h,
-							),
-						},
-						uLogoEnd: {
-							value: new THREE.Vector4(
-								logoEnd.x,
-								logoEnd.y,
-								logoEnd.w,
-								logoEnd.h,
-							),
-						},
-						uMorph: { value: this.reducedMotion ? 1 : 0 },
+			const { logoStart, logoEnd } = spec.morph;
+			const initMorph = this.reducedMotion ? 1 : 0;
+			const material = new THREE.ShaderMaterial({
+				vertexShader: VERT_SHADER,
+				fragmentShader: MORPH_FRAG_SHADER,
+				transparent: true,
+				depthWrite: false,
+				uniforms: {
+					uBgMap: { value: bgTexture },
+					uLogoMap: { value: logoTexture },
+					uTextMap: { value: textTexture },
+					uSize: { value: new THREE.Vector2(spec.width, CARD_HEIGHT_PX) },
+					uRadius: { value: CARD_RADIUS_PX },
+					uLogoStart: {
+						value: new THREE.Vector4(
+							logoStart.x,
+							logoStart.y,
+							logoStart.w,
+							logoStart.h,
+						),
 					},
-				});
-			} else {
-				material = new THREE.ShaderMaterial({
-					vertexShader: VERT_SHADER,
-					fragmentShader: RESUME_FRAG_SHADER,
-					transparent: true,
-					depthWrite: false,
-					uniforms: {
-						uMap: { value: bgTexture },
-						uSize: { value: new THREE.Vector2(spec.width, CARD_HEIGHT_PX) },
-						uRadius: { value: CARD_RADIUS_PX },
-						uTileHeight: { value: RESUME_TILE_HEIGHT_PX },
-						uScrollPx: { value: RESUME_INITIAL_OFFSET_PX },
+					uLogoEnd: {
+						value: new THREE.Vector4(
+							logoEnd.x,
+							logoEnd.y,
+							logoEnd.w,
+							logoEnd.h,
+						),
 					},
-				});
-				resumeMatRef = material;
-			}
+					uMorph: { value: initMorph },
+				},
+			});
 
-			const geometry = buildCardGeometry(
+			const { geometry, bottomMidLocal } = buildCardGeometry(
 				initialSampler,
-				PH3_LEFT_PX + spec.leftInPh3,
+				PH3_SECTION_PX.left + spec.leftInPh3,
 				spec.width,
 				radialThickness,
 				faceHeight,
 			);
 			const mesh = new THREE.Mesh(geometry, material);
 			mesh.renderOrder = 0.5;
-			if (isResume) {
-				resumeMeshRef = mesh;
-			}
 
 			const entry: CardEntry = {
 				spec,
@@ -499,14 +440,12 @@ export class Ph3CardsOverlay {
 				textTexture,
 				material,
 				mesh,
+				bottomMidLocal,
 			};
 			mesh.userData = { cardEntry: entry };
 			this.entries.push(entry);
 			this.group.add(mesh);
 		}
-
-		this.resumeMesh = resumeMeshRef!;
-		this.resumeMaterial = resumeMatRef!;
 
 		this.paintAll();
 		void this.loadAssets();
@@ -557,10 +496,8 @@ export class Ph3CardsOverlay {
 		for (const entry of this.entries) {
 			if (entry.spec.id === 'hackclub') {
 				this.paintHackClub(entry);
-			} else if (entry.spec.id === 'purduehackers') {
-				this.paintPurdueHackers(entry);
 			} else {
-				this.paintResume(entry);
+				this.paintPurdueHackers(entry);
 			}
 		}
 	}
@@ -665,83 +602,10 @@ export class Ph3CardsOverlay {
 		}
 	}
 
-	private paintResume(entry: CardEntry) {
-		const ctx = entry.bgCanvas.getContext('2d');
-		if (!ctx) return;
-
-		ctx.save();
-		ctx.scale(TEXTURE_SCALE, TEXTURE_SCALE);
-
-		// Seamless 3-strip vertical tile (3 x 76px = 228px) matching Figma 18:1023
-		const strips = [
-			{ top: 0, bg: '#eb8996' }, // --c2 pink
-			{ top: RESUME_STRIP_HEIGHT_PX, bg: '#4f7995' }, // --c3 slate blue
-			{ top: RESUME_STRIP_HEIGHT_PX * 2, bg: '#f8bdaf' }, // --c1 peach
-		];
-
-		for (const strip of strips) {
-			ctx.save();
-			ctx.beginPath();
-			ctx.rect(0, strip.top, entry.spec.width, RESUME_STRIP_HEIGHT_PX);
-			ctx.clip();
-
-			ctx.fillStyle = strip.bg;
-			ctx.fillRect(0, strip.top, entry.spec.width, RESUME_STRIP_HEIGHT_PX);
-
-			ctx.fillStyle = '#ffffff';
-			ctx.textAlign = 'left';
-			ctx.textBaseline = 'middle';
-
-			ctx.font = this.getFont(65.185);
-			ctx.fillText('Resume', 10, strip.top + RESUME_STRIP_HEIGHT_PX * 0.5 + 2);
-
-			ctx.font = this.getFont(48);
-			ctx.fillText('↗', 273, strip.top + RESUME_STRIP_HEIGHT_PX * 0.5);
-
-			ctx.restore();
-		}
-
-		ctx.restore();
-		entry.bgTexture.needsUpdate = true;
-	}
-
-	needsAnimation(resumeVisible: boolean): boolean {
-		return !this.disposed && !this.reducedMotion && resumeVisible;
-	}
-
-	update(now: number, resumeVisible: boolean): boolean {
-		if (this.disposed || this.reducedMotion || !resumeVisible) {
-			this.lastResumeNow = -Infinity;
-			return false;
-		}
-
-		const dt =
-			this.lastResumeNow >= 0
-				? Math.min(Math.max(0, (now - this.lastResumeNow) / 1000), 0.033)
-				: 0;
-		this.lastResumeNow = now;
-		if (dt <= 0) return false;
-
-		this.resumeScrollPx =
-			(this.resumeScrollPx + dt * RESUME_SCROLL_SPEED_PX_S) %
-			RESUME_TILE_HEIGHT_PX;
-		this.resumeMaterial.uniforms.uScrollPx.value = this.resumeScrollPx;
-		return true;
-	}
-
-	setScrollAngle(scrollAngle: number) {
+	setMorphs(hackclub: number, purduehackers: number) {
 		if (this.reducedMotion || this.disposed) return;
-
 		for (const entry of this.entries) {
-			const morph = entry.spec.morph;
-			if (!morph) continue;
-
-			const raw = THREE.MathUtils.clamp(
-				(scrollAngle - morph.startRad) / (morph.endRad - morph.startRad),
-				0,
-				1,
-			);
-			entry.material.uniforms.uMorph.value = raw;
+			entry.material.uniforms.uMorph.value = entry.spec.id === 'hackclub' ? hackclub : purduehackers;
 		}
 	}
 
@@ -778,9 +642,25 @@ export class Ph3CardsOverlay {
 		canvas: HTMLCanvasElement,
 		camera: THREE.Camera,
 		occluders: THREE.Object3D[],
-	): string | null {
+	): Ph3CardHover | null {
 		const hit = this.hitTest(clientX, clientY, canvas, camera, occluders);
-		return hit ? `${hit.spec.label} ↗` : null;
+		if (!hit) return null;
+
+		const rect = canvas.getBoundingClientRect();
+		this.anchorVec.copy(hit.bottomMidLocal);
+		hit.mesh.localToWorld(this.anchorVec);
+		this.anchorVec.project(camera);
+
+		const anchorX = rect.left + (this.anchorVec.x * 0.5 + 0.5) * rect.width;
+		const anchorY = rect.top + (-this.anchorVec.y * 0.5 + 0.5) * rect.height;
+
+		return {
+			id: hit.spec.id,
+			label: hit.spec.label,
+			anchorX,
+			anchorY,
+			popover: hit.spec.popover,
+		};
 	}
 
 	handleClick(
@@ -803,13 +683,15 @@ export class Ph3CardsOverlay {
 	) {
 		for (const entry of this.entries) {
 			entry.mesh.geometry.dispose();
-			entry.mesh.geometry = buildCardGeometry(
+			const built = buildCardGeometry(
 				sampler,
-				PH3_LEFT_PX + entry.spec.leftInPh3,
+				PH3_SECTION_PX.left + entry.spec.leftInPh3,
 				entry.spec.width,
 				radialThickness,
 				faceHeight,
 			);
+			entry.mesh.geometry = built.geometry;
+			entry.bottomMidLocal.copy(built.bottomMidLocal);
 		}
 	}
 

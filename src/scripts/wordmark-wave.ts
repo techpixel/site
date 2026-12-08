@@ -5,7 +5,7 @@ import {
 	type OutwardSurfaceSampler,
 } from './ribbon-content';
 
-// Morph states matching Figma 14:434 (full-front banner) -> Figma 17:541 (compact badge)
+// Morph states matching Figma 14:434 (full-front banner) -> Figma 41:3331 / 17:541 (compact badge)
 const MORPH = {
 	left: 8,
 	top: 8,
@@ -16,7 +16,7 @@ const MORPH = {
 	startWordmarkWidth: 845,
 	endWordmarkWidth: 620,
 	startWordmarkCenterX: 1689 * 0.5 + 1, // Figma 14:420: calc(50% + 1px)
-	endWordmarkCenterX: 656 * 0.5, // Figma 17:560: left-1/2
+	endWordmarkCenterX: 656 * 0.5, // Figma 41:3334: left-1/2
 	holdMs: 250,
 	colorMorphMs: 800,
 	colorHoldMs: 120,
@@ -414,7 +414,6 @@ export class WordmarkWaveOverlay {
 				// Smooth cubic ease-in-out
 				const eased =
 					rawP < 0.5 ? 4 * rawP * rawP * rawP : 1 - (-2 * rawP + 2) ** 3 * 0.5;
-
 				this.material.uniforms.uCardWidth.value = THREE.MathUtils.lerp(
 					MORPH.startCardWidth,
 					MORPH.endCardWidth,

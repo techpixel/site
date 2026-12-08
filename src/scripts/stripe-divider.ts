@@ -1,32 +1,85 @@
 import * as THREE from 'three';
 import {
+	PH3_SECTION_PX,
 	RIBBON_HEIGHT_PX,
 	type OutwardSurfaceSampler,
 } from './ribbon-content';
 
-// Figma 19:1053 ("DVD1"): 894x200 divider directly after PH3 (PH1=1705 + PH2=1705 + PH3=1690 = 5100),
-// containing an 878x184 rounded (8px) card at (8, 8) with a 4px white border and 45-deg white stripes.
-const DVD1_LEFT_PX = 5100;
+// Figma 22:2299 / 22:2300 ("DVD1A", 19-panel full-section span) + 19:1053 (3-color interlocking stripes):
+// 19 thin 3D panels pinned along their vertical center Y axis inside sealed very-dark-grey pockets.
+// All 19 panels start flush solid black (#000000) and cascade-flip slowly around Y into the
+// interlocking 3-color diagonal stripe pattern as each panel enters front view on scroll, with
+// continuous gentle stripe drift and heavy grab-and-fling physics.
+const DVD1_START_PX = PH3_SECTION_PX.right;
+
 const PANEL = {
-	left: DVD1_LEFT_PX + 8,
-	top: 8,
-	width: 878,
-	height: 184,
-	radius: 8,
-	borderWidth: 4,
-	// Measured 1:1 from Figma 19:1053: 23px white band + 42.5px black gap = 65.5px horizontal tile
-	tilePx: 65.5,
-	stripeWidthPx: 23,
+	count: 19,
+	gapPx: 12,
+	blockWidthPx: 85,
+	pitchPx: 97, // 85px panel + 12px gap
+	topPx: 4,
+	heightPx: 192,
+	radiusPx: 2,
+	// Exact horizontal repeat period of the interlocking 3-color pattern (Figma 19:1053 / 17:444)
+	tilePx: 810,
+	// Thin 3D wafer thickness in world units (~3.5px) visible as tiles spin around Y
+	thicknessWorld: 0.024,
 } as const;
 
-// Heavy grab-and-fling stripe physics ported directly from main:src/components/Sidebar.astro
-const PHYSICS = {
-	driftPxPerMs: PANEL.tilePx / 3000, // Calm steady drift (~3s per tile)
-	pull: 0.00012, // Spring stiffness toward pointer (per ms^2)
-	damp: 0.018, // Slightly underdamped spring damping while held (per ms)
-	coastMs: 900, // Time constant for released fling momentum to decay back to drift
-	topSpeedPxPerMs: 0.8, // Heavy top speed cap (px/ms)
+export const DVD1_WINDOW_PX = {
+	count: PANEL.count,
+	minX: DVD1_START_PX + PANEL.gapPx,
+	maxX:
+		DVD1_START_PX +
+		PANEL.gapPx +
+		(PANEL.count - 1) * PANEL.pitchPx +
+		PANEL.blockWidthPx,
+	minY: PANEL.topPx,
+	maxY: PANEL.topPx + PANEL.heightPx,
+	pitchPx: PANEL.pitchPx,
+	widthPx: PANEL.blockWidthPx,
 } as const;
+
+// Scroll-driven reveal choreography for the 19-panel DVD1 span:
+// Panel 0 starts flipping Black -> Stripes when the 3rd panel enters (~2.32 rad), cascading
+// smoothly across all 19 panels with a slow, critically damped spring (always settles 100% flush).
+const SCROLL_CHOREO = {
+	revealStartRad: 2.32,
+	revealStaggerRad: 0.084, // Matches ~97px panel angular pitch along the helix
+	revealSpringOmega: 5.4, // Critically damped spring frequency (rad/s; ~950ms velvety 180-deg flip)
+	arrowSlideMs: 500,
+	firstArrowTriggerPanel: 6,
+	exitLeadPanels: 2,
+} as const;
+
+// Heavy grab-and-fling stripe physics ported from main:src/components/Sidebar.astro
+const PHYSICS = {
+	driftPxPerMs: 0.022,
+	pull: 0.00012,
+	damp: 0.018,
+	coastMs: 900,
+	topSpeedPxPerMs: 0.8,
+} as const;
+
+const toRgbVec = (hex: number) =>
+	new THREE.Vector3(
+		((hex >> 16) & 255) / 255,
+		((hex >> 8) & 255) / 255,
+		(hex & 255) / 255,
+	);
+
+// Figma 0:1 palette (C3 Slate Blue, C2 Pink, C1 Peach) for the 19:1053 / 22:2299 interlocking stripes
+const C_BLUE = toRgbVec(0x4f7995);
+const C_PINK = toRgbVec(0xeb8996);
+const C_PEACH = toRgbVec(0xf8bdaf);
+
+// The linked Figma frame supplies the pink/red pair. The other two faces
+// use darker arrow inks against the existing slate and peach backgrounds.
+const ARROW_FACES = [
+	{ background: C_PINK, ink: toRgbVec(0xd7132d) },
+	{ background: C_BLUE, ink: toRgbVec(0x183e59) },
+	{ background: C_PEACH, ink: toRgbVec(0xb5482d) },
+] as const;
 
 const VERT_SHADER = /* glsl */ `
 varying vec2 vUv;
@@ -36,149 +89,330 @@ void main() {
 }
 `;
 
+// Opaque tile face shader: uShowStripes = 0 renders solid black (initial front face),
+// uShowStripes = 1 renders the interlocking 3-color diagonal stripe slice (Figma 22:2299 / 19:1053).
 const FRAG_SHADER = /* glsl */ `
-uniform vec2 uSize;
+uniform float uShowStripes;
+uniform float uSliceStartX;
+uniform float uSliceWidth;
+uniform float uPanelTop;
+uniform float uPanelHeight;
 uniform float uRadius;
-uniform float uBorder;
 uniform float uTile;
-uniform float uStripeWidth;
 uniform float uPhase;
+uniform float uShade;
+uniform float uArrowReveal;
+uniform vec3 uArrowBackground;
+uniform vec3 uArrowInk;
+uniform vec3 uC0;
+uniform vec3 uC1;
+uniform vec3 uC2;
 varying vec2 vUv;
 
+float band(float u, float u0, float u1, float aa) {
+	return smoothstep(u0 - aa, u0 + aa, u) * (1.0 - smoothstep(u1 - aa, u1 + aa, u));
+}
+
+float sdRoundedBox(vec2 p, vec2 b, float r) {
+	vec2 q = abs(p) - (b - vec2(r));
+	return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+}
+
+// Right arrow in the 89 x 200 design frame, with square stroke ends.
+float arrowMask(vec2 p) {
+	vec2 shaft = abs(p - vec2(41.0, 99.5)) - vec2(27.3, 3.7);
+	float shaftDist = max(shaft.x, shaft.y);
+	vec2 head = vec2(p.x - 57.75, abs(p.y - 99.5) - 13.75);
+	vec2 diagonal = abs(vec2(head.x - head.y, head.x + head.y) * 0.707107);
+	vec2 arm = diagonal - vec2(19.45, 3.7);
+	float dist = min(shaftDist, max(arm.x, arm.y));
+	float aa = max(fwidth(dist) * 0.5, 0.35);
+	return 1.0 - smoothstep(-aa, aa, dist);
+}
+
+vec3 sampleDvdPattern(float pxX, float pxY, float edgeAa, vec3 c0, vec3 c1, vec3 c2) {
+	float x = mod((pxX - 8.0) - uPhase, uTile);
+	float y = pxY - 8.0;
+	float u = x + y;
+	float v = x - y;
+
+	// 1. Back layer: continuous 45-degree bands on c0 base
+	vec3 rgb = c0;
+	rgb = mix(rgb, c1, band(u, 338.5, 462.5, edgeAa));
+	rgb = mix(rgb, c2, band(u, 462.5, 589.5, edgeAa));
+	rgb = mix(rgb, c1, band(u, 635.0, 758.5, edgeAa));
+	float backC2 = max(
+		band(u, 758.5, 885.5, edgeAa),
+		band(u, -51.5, 75.5, edgeAa)
+	);
+	rgb = mix(rgb, c2, backC2);
+
+	// 2. Mid layer: top-half interlocking bars ending at their bottom-left caps (v >= vMin)
+	rgb = mix(rgb, c1, band(u, 121.5, 173.5, edgeAa) * smoothstep(6.0 - edgeAa, 6.0 + edgeAa, v));
+	rgb = mix(rgb, c0, band(u, 173.5, 280.0, edgeAa) * smoothstep(6.0 - edgeAa, 6.0 + edgeAa, v));
+	rgb = mix(rgb, c1, band(u, 280.0, 404.0, edgeAa) * smoothstep(109.0 - edgeAa, 109.0 + edgeAa, v));
+	rgb = mix(rgb, c2, band(u, 404.0, 531.0, edgeAa) * smoothstep(217.0 - edgeAa, 217.0 + edgeAa, v));
+	rgb = mix(rgb, c0, band(u, 531.0, 635.0, edgeAa) * smoothstep(342.0 - edgeAa, 342.0 + edgeAa, v));
+
+	// 3. Front layer: bottom-half interlocking bars starting at their top-right tips (v <= vMax)
+	rgb = mix(rgb, c0, band(u, 687.5, 794.0, edgeAa) * (1.0 - smoothstep(562.0 - edgeAa, 562.0 + edgeAa, v)));
+	rgb = mix(rgb, c1, band(u, 794.0, 918.0, edgeAa) * (1.0 - smoothstep(670.0 - edgeAa, 670.0 + edgeAa, v)));
+	float frontC2 = max(
+		band(u, 918.0, 1045.0, edgeAa) * (1.0 - smoothstep(794.0 - edgeAa, 794.0 + edgeAa, v)),
+		band(u, 108.0, 235.0, edgeAa) * (1.0 - smoothstep(-16.0 - edgeAa, -16.0 + edgeAa, v))
+	);
+	rgb = mix(rgb, c2, frontC2);
+
+	return rgb;
+}
+
 void main() {
-	// Top-down local pixels inside 878x184
-	vec2 px = vec2(vUv.x * uSize.x, (1.0 - vUv.y) * uSize.y);
-	vec2 halfSize = uSize * 0.5;
-	vec2 q = abs(px - halfSize) - (halfSize - uRadius);
-	float outerDist = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - uRadius;
+	float localX = vUv.x * uSliceWidth;
+	float localY = (1.0 - vUv.y) * uPanelHeight;
 
-	float aa = max(fwidth(outerDist), 0.5);
-	float outerAlpha = 1.0 - smoothstep(-aa, aa, outerDist);
-	if (outerAlpha < 0.01) discard;
+	vec2 boxHalf = vec2(uSliceWidth * 0.5, uPanelHeight * 0.5);
+	float boxDist = sdRoundedBox(vec2(localX, localY) - boxHalf, boxHalf, uRadius);
+	if (boxDist > 0.0) discard;
 
-	// 4px solid white inner border (smoothly antialiased)
-	float borderMask = smoothstep(-uBorder - aa, -uBorder + aa, outerDist);
+	vec3 rgb = vec3(0.0);
+	if (uShowStripes > 0.5) {
+		float pxX = uSliceStartX + localX;
+		float pxY = uPanelTop + localY;
+		float edgeAa = max(fwidth(pxX + pxY) * 0.65, 0.85);
+		rgb = sampleDvdPattern(pxX, pxY, edgeAa, uC0, uC1, uC2);
+		// Translate the entire card upward, clipping it at the tile rim.
+		float cardY = localY - (1.0 - uArrowReveal) * uPanelHeight;
+		if (cardY >= 0.0 && cardY < uPanelHeight) {
+			vec2 designPoint = vec2(vUv.x * 89.0, cardY * 200.0 / uPanelHeight);
+			rgb = mix(uArrowBackground, uArrowInk, arrowMask(designPoint));
+		}
+		rgb *= uShade;
+	}
 
-	// 45-degree diagonal "/" stripes: constant along (px.x + px.y), sliding with uPhase
-	float diag = px.x + px.y - uPhase;
-	float pos = mod(diag, uTile);
-	float stripeAa = max(fwidth(diag) * 0.85, 0.75);
-
-	// Antialiased stripe coverage across both 0 and uStripeWidth boundaries (including tile wrap)
-	float enterEdge = smoothstep(-stripeAa, stripeAa, pos);
-	float exitEdge = 1.0 - smoothstep(uStripeWidth - stripeAa, uStripeWidth + stripeAa, pos);
-	float wrapEdge = smoothstep(uTile - stripeAa, uTile + stripeAa, pos);
-	float stripeMask = clamp(enterEdge * exitEdge + wrapEdge, 0.0, 1.0);
-
-	float white = max(borderMask, stripeMask);
-	gl_FragColor = vec4(vec3(white), outerAlpha);
+	gl_FragColor = vec4(rgb, 1.0);
 }
 `;
 
-function buildDividerGeometry(
-	sampler: OutwardSurfaceSampler,
-	radialThickness: number,
-	faceHeight: number,
-): THREE.BufferGeometry {
-	const worldPerPx = faceHeight / RIBBON_HEIGHT_PX;
-	const sStart = PANEL.left * worldPerPx;
-	const sEnd = Math.min(
-		sampler.totalOutwardLength,
-		(PANEL.left + PANEL.width) * worldPerPx,
-	);
-	const span = Math.max(0, sEnd - sStart);
-	const uMax = span / (PANEL.width * worldPerPx);
-	const subdivisions = 72;
+interface FlipTile {
+	index: number;
+	arrowPhase: number; // 0 = below the screen, 1 = centered, 2 = above (wraps to 0)
+	arrowTarget: number;
+	pivotGroup: THREE.Group;
+	spinGroup: THREE.Group;
+	pocketMesh: THREE.Mesh;
+	frontMesh: THREE.Mesh;
+	backMesh: THREE.Mesh;
+	rimMesh: THREE.Mesh;
+	frontMaterial: THREE.ShaderMaterial;
+	backMaterial: THREE.ShaderMaterial;
+	// Each step is a half turn. Even steps show black, odd steps show stripes.
+	targetStep: number;
+	currentStep: number;
+	stepVelocity: number;
+}
 
-	const positions: number[] = [];
-	const uvs: number[] = [];
+const tmpE1 = new THREE.Vector3();
+const tmpE2 = new THREE.Vector3();
+const tmpCross = new THREE.Vector3();
 
-	if (span > 1e-4) {
-		const halfA = radialThickness * 0.5;
-		const halfB = faceHeight * 0.5;
-		const surfaceOffset = halfA + 0.0024;
-
-		const yTop = halfB - (PANEL.top / RIBBON_HEIGHT_PX) * faceHeight;
-		const yBot =
-			halfB - ((PANEL.top + PANEL.height) / RIBBON_HEIGHT_PX) * faceHeight;
-
-		const topPts: THREE.Vector3[] = [];
-		const botPts: THREE.Vector3[] = [];
-		const uVals: number[] = [];
-
-		const firstSample = sampler.sampleAtOutwardArc(sStart);
-		const forwardIsRight = firstSample.forwardIsRight;
-
-		for (let i = 0; i <= subdivisions; i++) {
-			const frac = i / subdivisions;
-			const s = sStart + span * frac;
-			const sample = sampler.sampleAtOutwardArc(s);
-			const base = sample.center
-				.clone()
-				.addScaledVector(sample.U, surfaceOffset);
-			topPts.push(base.clone().addScaledVector(sample.upDir, yTop));
-			botPts.push(base.clone().addScaledVector(sample.upDir, yBot));
-			uVals.push(forwardIsRight ? frac * uMax : (1 - frac) * uMax);
+function pushQuadOutward(
+	positions: number[],
+	uvs: number[] | null,
+	a: THREE.Vector3,
+	ua: number,
+	va: number,
+	b: THREE.Vector3,
+	ub: number,
+	vb: number,
+	c: THREE.Vector3,
+	uc: number,
+	vc: number,
+	d: THREE.Vector3,
+	ud: number,
+	vd: number,
+	outwardHint: THREE.Vector3,
+) {
+	tmpE1.subVectors(b, a);
+	tmpE2.subVectors(c, a);
+	tmpCross.crossVectors(tmpE1, tmpE2);
+	if (tmpCross.dot(outwardHint) >= 0) {
+		positions.push(
+			a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z,
+			a.x, a.y, a.z, c.x, c.y, c.z, d.x, d.y, d.z,
+		);
+		if (uvs) {
+			uvs.push(ua, va, ub, vb, uc, vc, ua, va, uc, vc, ud, vd);
 		}
-
-		const pushTri = (
-			a: THREE.Vector3,
-			ua: number,
-			va: number,
-			b: THREE.Vector3,
-			ub: number,
-			vb: number,
-			c: THREE.Vector3,
-			uc: number,
-			vc: number,
-		) => {
-			positions.push(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z);
-			uvs.push(ua, va, ub, vb, uc, vc);
-		};
-
-		for (let i = 0; i < subdivisions; i++) {
-			const bl = botPts[i];
-			const br = botPts[i + 1];
-			const tr = topPts[i + 1];
-			const tl = topPts[i];
-			const u0 = uVals[i];
-			const u1 = uVals[i + 1];
-
-			if (forwardIsRight) {
-				pushTri(bl, u0, 0, br, u1, 0, tr, u1, 1);
-				pushTri(bl, u0, 0, tr, u1, 1, tl, u0, 1);
-			} else {
-				pushTri(br, u1, 0, bl, u0, 0, tl, u0, 1);
-				pushTri(br, u1, 0, tl, u0, 1, tr, u1, 1);
-			}
+	} else {
+		positions.push(
+			a.x, a.y, a.z, c.x, c.y, c.z, b.x, b.y, b.z,
+			a.x, a.y, a.z, d.x, d.y, d.z, c.x, c.y, c.z,
+		);
+		if (uvs) {
+			uvs.push(ua, va, uc, vc, ub, vb, ua, va, ud, vd, uc, vc);
 		}
 	}
+}
+
+function buildTileData(
+	sampler: OutwardSurfaceSampler,
+	tileIndex: number,
+	radialThickness: number,
+	faceHeight: number,
+) {
+	const worldPerPx = faceHeight / RIBBON_HEIGHT_PX;
+	const localStartInDvd = PANEL.gapPx + tileIndex * PANEL.pitchPx;
+	const startPx = DVD1_START_PX + localStartInDvd;
+	const endPx = startPx + PANEL.blockWidthPx;
+	const sStart = startPx * worldPerPx;
+	const sEnd = Math.min(sampler.totalOutwardLength, endPx * worldPerPx);
+	const sMid = (sStart + sEnd) * 0.5;
+
+	const halfA = radialThickness * 0.5;
+	const halfT = PANEL.thicknessWorld * 0.5;
+	const halfW = PANEL.blockWidthPx * 0.5 * worldPerPx;
+	const halfH = PANEL.heightPx * 0.5 * worldPerPx;
+	const frontSurfaceOffset = halfA + 0.003;
+
+	const mid = sampler.sampleAtOutwardArc(sMid);
+	const zAxis = mid.U.clone().normalize();
+	const yAxis = mid.upDir.clone().normalize();
+	const xAxis = new THREE.Vector3().crossVectors(yAxis, zAxis).normalize();
+	yAxis.crossVectors(zAxis, xAxis).normalize();
+
+	const basisMatrix = new THREE.Matrix4().makeBasis(xAxis, yAxis, zAxis);
+	const origin = mid.center
+		.clone()
+		.addScaledVector(zAxis, frontSurfaceOffset - halfT);
+
+	// 8 corners of the symmetric flat 3D slab in local pivotGroup coordinates
+	const fbl = new THREE.Vector3(-halfW, -halfH, halfT);
+	const fbr = new THREE.Vector3(halfW, -halfH, halfT);
+	const ftr = new THREE.Vector3(halfW, halfH, halfT);
+	const ftl = new THREE.Vector3(-halfW, halfH, halfT);
+	const bbl = new THREE.Vector3(-halfW, -halfH, -halfT);
+	const bbr = new THREE.Vector3(halfW, -halfH, -halfT);
+	const btr = new THREE.Vector3(halfW, halfH, -halfT);
+	const btl = new THREE.Vector3(-halfW, halfH, -halfT);
+
+	const frontPos: number[] = [];
+	const frontUv: number[] = [];
+	const backPos: number[] = [];
+	const backUv: number[] = [];
+	const rimPos: number[] = [];
+
+	// Front (+Z) face: u=0 left, u=1 right, v=0 bottom, v=1 top
+	pushQuadOutward(frontPos, frontUv, fbl, 0, 0, fbr, 1, 0, ftr, 1, 1, ftl, 0, 1, new THREE.Vector3(0, 0, 1));
+	// Back (-Z) face: horizontal U mirrored (1 - u), V upright so after 180-deg Y flip it lands identical to Front
+	pushQuadOutward(backPos, backUv, bbl, 1, 0, bbr, 0, 0, btr, 0, 1, btl, 1, 1, new THREE.Vector3(0, 0, -1));
+	// 4 thin 3D wafer rim sides
+	pushQuadOutward(rimPos, null, ftl, 0, 0, ftr, 0, 0, btr, 0, 0, btl, 0, 0, new THREE.Vector3(0, 1, 0));
+	pushQuadOutward(rimPos, null, bbl, 0, 0, bbr, 0, 0, fbr, 0, 0, fbl, 0, 0, new THREE.Vector3(0, -1, 0));
+	pushQuadOutward(rimPos, null, bbl, 0, 0, fbl, 0, 0, ftl, 0, 0, btl, 0, 0, new THREE.Vector3(-1, 0, 0));
+	pushQuadOutward(rimPos, null, fbr, 0, 0, bbr, 0, 0, btr, 0, 0, ftr, 0, 0, new THREE.Vector3(1, 0, 0));
+
+	const frontGeometry = new THREE.BufferGeometry();
+	frontGeometry.setAttribute('position', new THREE.Float32BufferAttribute(frontPos, 3));
+	frontGeometry.setAttribute('uv', new THREE.Float32BufferAttribute(frontUv, 2));
+	frontGeometry.computeVertexNormals();
+
+	const backGeometry = new THREE.BufferGeometry();
+	backGeometry.setAttribute('position', new THREE.Float32BufferAttribute(backPos, 3));
+	backGeometry.setAttribute('uv', new THREE.Float32BufferAttribute(backUv, 2));
+	backGeometry.computeVertexNormals();
+
+	const rimGeometry = new THREE.BufferGeometry();
+	rimGeometry.setAttribute('position', new THREE.Float32BufferAttribute(rimPos, 3));
+	rimGeometry.computeVertexNormals();
+
+	return {
+		origin,
+		basisMatrix,
+		localStartInDvd,
+		frontGeometry,
+		backGeometry,
+		rimGeometry,
+	};
+}
+
+// Sealed 5-wall dark-grey recessed pocket built in the tile's exact local pivotGroup space.
+// Kept strictly behind outwardMesh (zFront=0.001 + polygonOffset 4,4) so it never z-fights
+// with the black bezel ribs while completely blocking the spiral interior and adjacent panels.
+function buildTilePocketGeometry(faceHeight: number): THREE.BufferGeometry {
+	const worldPerPx = faceHeight / RIBBON_HEIGHT_PX;
+	const halfW = (PANEL.blockWidthPx * 0.5 + 0.6) * worldPerPx;
+	const halfH = (PANEL.heightPx * 0.5 + 0.6) * worldPerPx;
+	const zFront = 0.001;
+	const zBack = -0.44; // > 0.30 Y-axis swing radius, safely inside 0.80 ribbon thickness
+
+	const ftl = new THREE.Vector3(-halfW, halfH, zFront);
+	const ftr = new THREE.Vector3(halfW, halfH, zFront);
+	const fbr = new THREE.Vector3(halfW, -halfH, zFront);
+	const fbl = new THREE.Vector3(-halfW, -halfH, zFront);
+	const btl = new THREE.Vector3(-halfW, halfH, zBack);
+	const btr = new THREE.Vector3(halfW, halfH, zBack);
+	const bbr = new THREE.Vector3(halfW, -halfH, zBack);
+	const bbl = new THREE.Vector3(-halfW, -halfH, zBack);
+
+	const pos: number[] = [];
+	const colors: number[] = [];
+	const backCol = new THREE.Color(0x1c1c1c);
+	const wallCol = new THREE.Color(0x121212);
+
+	const pushWall = (
+		a: THREE.Vector3,
+		b: THREE.Vector3,
+		c: THREE.Vector3,
+		d: THREE.Vector3,
+		inwardHint: THREE.Vector3,
+		col: THREE.Color,
+	) => {
+		pushQuadOutward(pos, null, a, 0, 0, b, 0, 0, c, 0, 0, d, 0, 0, inwardHint);
+		for (let v = 0; v < 6; v++) {
+			colors.push(col.r, col.g, col.b);
+		}
+	};
+
+	pushWall(bbl, bbr, btr, btl, new THREE.Vector3(0, 0, 1), backCol);
+	pushWall(ftl, ftr, btr, btl, new THREE.Vector3(0, -1, 0), wallCol);
+	pushWall(fbl, fbr, bbr, bbl, new THREE.Vector3(0, 1, 0), wallCol);
+	pushWall(fbl, ftl, btl, bbl, new THREE.Vector3(1, 0, 0), wallCol);
+	pushWall(fbr, ftr, btr, bbr, new THREE.Vector3(-1, 0, 0), wallCol);
 
 	const geometry = new THREE.BufferGeometry();
-	geometry.setAttribute(
-		'position',
-		new THREE.Float32BufferAttribute(positions, 3),
-	);
-	geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+	geometry.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+	geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
 	geometry.computeVertexNormals();
 	return geometry;
 }
 
 export class StripeDividerOverlay {
-	readonly mesh: THREE.Mesh;
-	private readonly material: THREE.ShaderMaterial;
+	readonly group = new THREE.Group();
+	// Per-panel open flags (1 while mid-flip, 0 when resting flush) shared directly with outwardMaterial
+	readonly slotOpenFlags = new Float32Array(PANEL.count);
+	private readonly hitTargets: THREE.Object3D[] = [];
+	private readonly tiles: FlipTile[] = [];
+	private readonly entryMarkers: { face: THREE.Plane; bounds: THREE.Box3 }[] = [];
+	private readonly viewFrustum = new THREE.Frustum();
+	private readonly viewProjection = new THREE.Matrix4();
+	private readonly pocketGeometry: THREE.BufferGeometry;
+	private readonly cavityMaterial: THREE.MeshBasicMaterial;
+	private readonly rimMaterial: THREE.MeshBasicMaterial;
 	private readonly raycaster = new THREE.Raycaster();
 	private readonly ndc = new THREE.Vector2();
 	private readonly reducedMotion: boolean;
 	private readonly onUpdate?: () => void;
-	private phase = 0; // Unwrapped phase along x+y in px
+	// Stripe drift + grab-and-fling state
+	private phase = 0;
 	private target = 0;
-	private velocity = 0; // px per ms
+	private velocity = 0;
 	private held = false;
 	private pointerId: number | null = null;
 	private lastX = 0;
 	private lastY = 0;
 	private lastNow = -Infinity;
+	private flipActive = false;
+	private arrowsMoving = false;
 	private disposed = false;
 
 	constructor(
@@ -193,28 +427,123 @@ export class StripeDividerOverlay {
 			matchMedia('(prefers-reduced-motion: reduce)').matches;
 		this.velocity = this.baseDrift;
 
-		this.material = new THREE.ShaderMaterial({
-			vertexShader: VERT_SHADER,
-			fragmentShader: FRAG_SHADER,
-			transparent: true,
-			depthWrite: false,
-			uniforms: {
-				uSize: { value: new THREE.Vector2(PANEL.width, PANEL.height) },
-				uRadius: { value: PANEL.radius },
-				uBorder: { value: PANEL.borderWidth },
-				uTile: { value: PANEL.tilePx },
-				uStripeWidth: { value: PANEL.stripeWidthPx },
-				uPhase: { value: 0 },
-			},
+		this.rimMaterial = new THREE.MeshBasicMaterial({
+			color: 0x111111,
 		});
 
-		const geometry = buildDividerGeometry(
-			initialSampler,
-			radialThickness,
-			faceHeight,
-		);
-		this.mesh = new THREE.Mesh(geometry, this.material);
-		this.mesh.renderOrder = 0.5;
+		this.cavityMaterial = new THREE.MeshBasicMaterial({
+			vertexColors: true,
+			side: THREE.FrontSide,
+			polygonOffset: true,
+			polygonOffsetFactor: 4,
+			polygonOffsetUnits: 4,
+		});
+		this.pocketGeometry = buildTilePocketGeometry(faceHeight);
+
+		for (let k = 0; k < PANEL.count; k++) {
+			const built = buildTileData(
+				initialSampler,
+				k,
+				radialThickness,
+				faceHeight,
+			);
+
+			const arrowFace = ARROW_FACES[k % ARROW_FACES.length];
+			const makeFaceMat = (showStripes: number) =>
+				new THREE.ShaderMaterial({
+					vertexShader: VERT_SHADER,
+					fragmentShader: FRAG_SHADER,
+					transparent: false,
+					depthWrite: true,
+					uniforms: {
+						uShowStripes: { value: showStripes },
+						uSliceStartX: { value: built.localStartInDvd },
+						uSliceWidth: { value: PANEL.blockWidthPx },
+						uPanelTop: { value: PANEL.topPx },
+						uPanelHeight: { value: PANEL.heightPx },
+						uRadius: { value: PANEL.radiusPx },
+						uTile: { value: PANEL.tilePx },
+						uPhase: { value: 0 },
+						uShade: { value: 1 },
+						uArrowReveal: { value: 0 },
+						uArrowBackground: { value: arrowFace.background },
+						uArrowInk: { value: arrowFace.ink },
+						uC0: { value: C_BLUE.clone() },
+						uC1: { value: C_PINK.clone() },
+						uC2: { value: C_PEACH.clone() },
+					},
+				});
+
+			const frontMaterial = makeFaceMat(0); // Initial solid black
+			const backMaterial = makeFaceMat(1); // Interlocking 3-color stripes
+
+			const frontMesh = new THREE.Mesh(built.frontGeometry, frontMaterial);
+			const backMesh = new THREE.Mesh(built.backGeometry, backMaterial);
+			const rimMesh = new THREE.Mesh(built.rimGeometry, this.rimMaterial);
+			frontMesh.renderOrder = 0.5;
+			backMesh.renderOrder = 0.5;
+			rimMesh.renderOrder = 0.5;
+
+			const spinGroup = new THREE.Group();
+			spinGroup.add(frontMesh, backMesh, rimMesh);
+
+			const pocketMesh = new THREE.Mesh(
+				this.pocketGeometry,
+				this.cavityMaterial,
+			);
+			pocketMesh.renderOrder = 0.2;
+			pocketMesh.visible = false;
+
+			const pivotGroup = new THREE.Group();
+			pivotGroup.position.copy(built.origin);
+			pivotGroup.quaternion.setFromRotationMatrix(built.basisMatrix);
+			pivotGroup.add(pocketMesh, spinGroup);
+
+			this.group.add(pivotGroup);
+			this.hitTargets.push(frontMesh, backMesh);
+			const initStep = this.reducedMotion ? 1 : 0;
+			this.tiles.push({
+				index: k,
+				arrowPhase: 0,
+				arrowTarget: 0,
+				pivotGroup,
+				spinGroup,
+				pocketMesh,
+				frontMesh,
+				backMesh,
+				rimMesh,
+				frontMaterial,
+				backMaterial,
+				targetStep: initStep,
+				currentStep: initStep,
+				stepVelocity: 0,
+			});
+		}
+
+		// Continue the spacing past the last screen so the final trio slides out.
+		const worldPerPx = faceHeight / RIBBON_HEIGHT_PX;
+		const firstTrigger = SCROLL_CHOREO.firstArrowTriggerPanel - 1;
+		for (let index = -SCROLL_CHOREO.exitLeadPanels; index < firstTrigger + PANEL.count + 3; index++) {
+			const centerPx = DVD1_START_PX + PANEL.gapPx + index * PANEL.pitchPx + PANEL.blockWidthPx / 2;
+			const sample = initialSampler.sampleAtOutwardArc(centerPx * worldPerPx);
+			const center = sample.center.clone().addScaledVector(sample.U, radialThickness / 2 + 0.003);
+			const halfWidth = new THREE.Vector3().crossVectors(sample.upDir, sample.U)
+				.normalize().multiplyScalar(PANEL.blockWidthPx * worldPerPx / 2);
+			const halfHeight = sample.upDir.clone().multiplyScalar(PANEL.heightPx * worldPerPx / 2);
+			const bounds = new THREE.Box3();
+			for (const x of [-1, 1]) {
+				for (const y of [-1, 1]) {
+					bounds.expandByPoint(center.clone().addScaledVector(halfWidth, x).addScaledVector(halfHeight, y));
+				}
+			}
+			this.entryMarkers.push({
+				face: new THREE.Plane().setFromNormalAndCoplanarPoint(sample.U, center),
+				bounds,
+			});
+		}
+		for (const tile of this.tiles) {
+			this.applyTilePose(tile);
+		}
 	}
 
 	private get baseDrift(): number {
@@ -223,6 +552,13 @@ export class StripeDividerOverlay {
 
 	get isHeld(): boolean {
 		return this.held;
+	}
+
+	isInFrustum(frustum: THREE.Frustum): boolean {
+		for (const tile of this.tiles) {
+			if (frustum.intersectsObject(tile.frontMesh)) return true;
+		}
+		return false;
 	}
 
 	private hitTest(
@@ -239,11 +575,11 @@ export class StripeDividerOverlay {
 		this.ndc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
 		this.raycaster.setFromCamera(this.ndc, camera);
 
-		const [hit] = this.raycaster.intersectObject(this.mesh, false);
+		const [hit] = this.raycaster.intersectObjects(this.hitTargets, false);
 		if (!hit) return false;
 
 		const [occluder] = this.raycaster.intersectObjects(occluders, false);
-		return !(occluder && occluder.distance < hit.distance - 1e-4);
+		return !(occluder && occluder.distance < hit.distance - 0.72);
 	}
 
 	handleHover(
@@ -288,11 +624,10 @@ export class StripeDividerOverlay {
 		this.lastX = e.clientX;
 		this.lastY = e.clientY;
 
-		// Stripes run at 45 deg (/), so dragging by (dx, dy) shifts phase by dx + dy
 		this.target += dx + dy;
 		if (this.reducedMotion) {
 			this.phase = this.target;
-			this.syncUniform();
+			this.syncPhaseUniforms();
 		}
 		this.onUpdate?.();
 		return true;
@@ -322,16 +657,90 @@ export class StripeDividerOverlay {
 		return true;
 	}
 
-	private syncUniform() {
+	private syncPhaseUniforms() {
 		const wrapped =
 			((this.phase % PANEL.tilePx) + PANEL.tilePx) % PANEL.tilePx;
-		this.material.uniforms.uPhase.value = wrapped;
+		for (const tile of this.tiles) {
+			tile.frontMaterial.uniforms.uPhase.value = wrapped;
+			tile.backMaterial.uniforms.uPhase.value = wrapped;
+		}
+	}
+
+	private applyTilePose(tile: FlipTile) {
+		const step = tile.currentStep;
+		const theta = step * Math.PI;
+		const cosT = Math.cos(theta);
+		const absCosT = Math.abs(cosT);
+		const isFlipping = Math.abs(step - Math.round(step)) > 0.0015;
+		const shade = 0.68 + 0.32 * Math.pow(absCosT, 0.45);
+
+		tile.spinGroup.rotation.x = 0;
+		tile.spinGroup.rotation.y = theta;
+		tile.spinGroup.position.z = 0;
+		tile.frontMesh.visible = isFlipping || cosT >= 0;
+		tile.backMesh.visible = isFlipping || cosT < 0;
+		tile.rimMesh.visible = isFlipping;
+		tile.pocketMesh.visible = isFlipping;
+		this.slotOpenFlags[tile.index] = isFlipping ? 1 : 0;
+		tile.frontMaterial.uniforms.uShade.value = shade;
+		tile.backMaterial.uniforms.uShade.value = shade;
+	}
+
+	setScrollAngle(scrollAngle: number, camera: THREE.Camera, scrollActive = false) {
+		if (this.disposed) return;
+
+		this.viewFrustum.setFromProjectionMatrix(
+			this.viewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse),
+		);
+		let firstVisiblePanel = Infinity;
+		let lastVisiblePanel = -Infinity;
+		for (let i = 0; i < this.entryMarkers.length; i++) {
+			const marker = this.entryMarkers[i];
+			if (marker.face.distanceToPoint(camera.position) > 0 && this.viewFrustum.intersectsBox(marker.bounds)) {
+				const panelIndex = i - SCROLL_CHOREO.exitLeadPanels;
+				firstVisiblePanel = Math.min(firstVisiblePanel, panelIndex);
+				lastVisiblePanel = panelIndex;
+			}
+		}
+
+		const latestEntry = lastVisiblePanel - (SCROLL_CHOREO.firstArrowTriggerPanel - 1);
+		let anyMoving = false;
+		for (const tile of this.tiles) {
+			const inArrowGroup = tile.index <= latestEntry && tile.index > latestEntry - 3;
+			// Start the return flip while the panel is still visible at the trailing edge.
+			const pastExit = tile.index < firstVisiblePanel + SCROLL_CHOREO.exitLeadPanels;
+			tile.arrowTarget = Number(scrollActive && inArrowGroup && !pastExit);
+			const revealAt = SCROLL_CHOREO.revealStartRad + tile.index * SCROLL_CHOREO.revealStaggerRad;
+			const face = Number(!pastExit && (scrollAngle >= revealAt || inArrowGroup));
+			if (tile.targetStep % 2 !== face) {
+				const nextStep = Math.ceil(tile.currentStep);
+				tile.targetStep = nextStep % 2 === face ? nextStep : nextStep + 1;
+				// On rapid retargets, keep the spring from overshooting the nearer face.
+				tile.stepVelocity = Math.min(tile.stepVelocity,
+					SCROLL_CHOREO.revealSpringOmega * (tile.targetStep - tile.currentStep));
+			}
+			if (this.reducedMotion) {
+				tile.arrowPhase = tile.arrowTarget;
+				tile.backMaterial.uniforms.uArrowReveal.value = tile.arrowTarget;
+				if (tile.currentStep !== tile.targetStep) {
+					tile.currentStep = tile.targetStep;
+					this.applyTilePose(tile);
+				}
+				continue;
+			}
+			if (tile.arrowPhase !== tile.arrowTarget) this.arrowsMoving = true;
+			if (Math.abs(tile.targetStep - tile.currentStep) > 1e-4) {
+				anyMoving = true;
+			}
+		}
+		if (anyMoving) {
+			this.flipActive = true;
+		}
 	}
 
 	needsAnimation(visible: boolean): boolean {
-		if (this.disposed) return false;
-		if (this.reducedMotion) return false;
-		if (this.held) return true;
+		if (this.disposed || this.reducedMotion) return false;
+		if (this.held || this.flipActive || this.arrowsMoving) return true;
 		if (Math.abs(this.velocity - this.baseDrift) > 0.003) return true;
 		return visible;
 	}
@@ -340,7 +749,7 @@ export class StripeDividerOverlay {
 		if (this.disposed || this.reducedMotion) return false;
 
 		const coasting = Math.abs(this.velocity - this.baseDrift) > 0.003;
-		if (!visible && !this.held && !coasting) {
+		if (!visible && !this.held && !coasting && !this.flipActive && !this.arrowsMoving) {
 			this.lastNow = -Infinity;
 			return false;
 		}
@@ -350,6 +759,21 @@ export class StripeDividerOverlay {
 		this.lastNow = now;
 		if (dt <= 0) return false;
 
+		if (this.arrowsMoving) {
+			this.arrowsMoving = false;
+			for (const tile of this.tiles) {
+				if (tile.arrowPhase === tile.arrowTarget) continue;
+				// Always travel upward, even if scroll reverses mid-slide.
+				const target = tile.arrowTarget < tile.arrowPhase ? tile.arrowTarget + 2 : tile.arrowTarget;
+				tile.arrowPhase = Math.min(target, tile.arrowPhase + dt / SCROLL_CHOREO.arrowSlideMs) % 2;
+				const leg = Math.floor(tile.arrowPhase);
+				tile.backMaterial.uniforms.uArrowReveal.value =
+					leg + THREE.MathUtils.smootherstep(tile.arrowPhase - leg, 0, 1);
+				if (tile.arrowPhase !== tile.arrowTarget) this.arrowsMoving = true;
+			}
+		}
+
+		// 1. Steady stripe drift + heavy grab-and-fling physics
 		const base = this.baseDrift;
 		if (this.held) {
 			this.velocity +=
@@ -371,32 +795,65 @@ export class StripeDividerOverlay {
 		}
 
 		this.phase += this.velocity * dt;
-		// Keep unwrapped phase bounded when idle so float precision never drifts
-		if (!this.held && Math.abs(this.phase) > PANEL.tilePx * 1000) {
+		if (!this.held && Math.abs(this.phase) > PANEL.tilePx * 100) {
 			this.phase = ((this.phase % PANEL.tilePx) + PANEL.tilePx) % PANEL.tilePx;
 		}
-		this.syncUniform();
-		return true;
-	}
+		this.syncPhaseUniforms();
 
-	rebuildGeometry(
-		sampler: OutwardSurfaceSampler,
-		radialThickness: number,
-		faceHeight: number,
-	) {
-		this.mesh.geometry.dispose();
-		this.mesh.geometry = buildDividerGeometry(
-			sampler,
-			radialThickness,
-			faceHeight,
-		);
+		// 2. Slow, velvety critically-damped Black <-> Stripes reveal flip per panel
+		if (this.flipActive) {
+			const dtSec = dt / 1000;
+			const omega = SCROLL_CHOREO.revealSpringOmega;
+			const exp = Math.exp(-omega * dtSec);
+			let stillMoving = false;
+
+			for (const tile of this.tiles) {
+				const x0 = tile.currentStep - tile.targetStep;
+				const v0 = tile.stepVelocity;
+				if (Math.abs(x0) <= 0.0012 && Math.abs(v0) <= 0.004) {
+					if (tile.currentStep !== tile.targetStep || tile.stepVelocity !== 0) {
+						tile.currentStep = tile.targetStep;
+						tile.stepVelocity = 0;
+						this.applyTilePose(tile);
+					}
+					continue;
+				}
+				const c2 = v0 + omega * x0;
+				tile.currentStep = tile.targetStep + (x0 + c2 * dtSec) * exp;
+				tile.stepVelocity = (v0 - omega * c2 * dtSec) * exp;
+				if (
+					Math.abs(tile.currentStep - tile.targetStep) <= 0.0012 &&
+					Math.abs(tile.stepVelocity) <= 0.004
+				) {
+					tile.currentStep = tile.targetStep;
+					tile.stepVelocity = 0;
+				} else {
+					stillMoving = true;
+				}
+				this.applyTilePose(tile);
+			}
+			this.flipActive = stillMoving;
+		}
+
+		return true;
 	}
 
 	dispose() {
 		this.disposed = true;
 		this.held = false;
 		this.pointerId = null;
-		this.mesh.geometry.dispose();
-		this.material.dispose();
+		this.pocketGeometry.dispose();
+		this.cavityMaterial.dispose();
+		this.rimMaterial.dispose();
+		for (const tile of this.tiles) {
+			tile.frontMesh.geometry.dispose();
+			tile.backMesh.geometry.dispose();
+			tile.rimMesh.geometry.dispose();
+			tile.frontMaterial.dispose();
+			tile.backMaterial.dispose();
+			this.group.remove(tile.pivotGroup);
+		}
+		this.tiles.length = 0;
+		this.hitTargets.length = 0;
 	}
 }

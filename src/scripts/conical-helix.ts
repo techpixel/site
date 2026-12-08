@@ -1,3 +1,4 @@
+import { timeline } from '../timeline/timeline.svelte';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
@@ -5,6 +6,9 @@ import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
 import {
 	HtmlRibbonRenderer,
+	PH2_SECTION_PX,
+	PH3_SECTION_PX,
+	RIBBON_HEIGHT_PX,
 	type OutwardSurfaceSampler,
 } from './ribbon-content';
 import { WordmarkWaveOverlay } from './wordmark-wave';
@@ -13,7 +17,10 @@ import { ScrollHintOverlay } from './scroll-hint';
 import { Ph2ArrowsOverlay } from './ph2-arrows';
 import { SocialStickersOverlay } from './social-stickers';
 import { Ph3CardsOverlay } from './ph3-cards';
-import { StripeDividerOverlay } from './stripe-divider';
+import type { CardPopoverHover } from './card-popover';
+import { WorkHeaderOverlay } from './work-header';
+import { DVD1_WINDOW_PX, StripeDividerOverlay } from './stripe-divider';
+import { PJ1_LEFT_PX, PJ1_WIDTH_PX, Pj1HorizonsOverlay } from './pj1-horizons';
 
 const COIL_CONFIG: HelixConfig = {
 	turns: 3,
@@ -278,9 +285,10 @@ function buildConicalHelixData(cfg: HelixConfig): HelixMeshData {
 	};
 
 	const totalSegments = rings.length - 1;
-
 	const outwardPos: number[] = [];
+	const outwardUv: number[] = [];
 	const otherPos: number[] = [];
+	const worldPerPx = faceHeight / RIBBON_HEIGHT_PX;
 
 	const pushTri = (
 		target: number[],
@@ -317,6 +325,17 @@ function buildConicalHelixData(cfg: HelixConfig): HelixMeshData {
 			pushTri(target, v00, v01, v11);
 			pushTri(target, v00, v11, v10);
 
+			if (f === 0) {
+				const s0Px = outwardArcTable[i] / worldPerPx;
+				const s1Px = outwardArcTable[i + 1] / worldPerPx;
+				const row0 = r0[0].y >= r0[1].y ? 0 : RIBBON_HEIGHT_PX;
+				const row1 = RIBBON_HEIGHT_PX - row0;
+				outwardUv.push(
+					s0Px, row0, s0Px, row1, s1Px, row1,
+					s0Px, row0, s1Px, row1, s1Px, row0,
+				);
+			}
+
 			edge1.subVectors(v01, v00);
 			edge2.subVectors(v10, v00);
 			const normal = new THREE.Vector3().crossVectors(edge1, edge2).normalize();
@@ -346,6 +365,10 @@ function buildConicalHelixData(cfg: HelixConfig): HelixMeshData {
 	outwardGeometry.setAttribute(
 		'position',
 		new THREE.Float32BufferAttribute(outwardPos, 3),
+	);
+	outwardGeometry.setAttribute(
+		'uv',
+		new THREE.Float32BufferAttribute(outwardUv, 2),
 	);
 	outwardGeometry.computeVertexNormals();
 
@@ -430,6 +453,8 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 	};
 	let targetScrollAngle = 0;
 	let currentScrollAngle = 0;
+	let lastWheelTime = -Infinity;
+	let arrowsScrollActive = false;
 	const projVec = new THREE.Vector3();
 
 	const REF_FOV_TAN = Math.tan((66 * Math.PI) / 360);
@@ -553,6 +578,12 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 	};
 
 	const data: HelixMeshData = buildConicalHelixData(COIL_CONFIG);
+	const scrollDirSign = COIL_CONFIG.reverse ? 1 : -1;
+	const ribbonAzimuth = (leftPx: number) => {
+		const arc = leftPx * COIL_CONFIG.faceHeight / RIBBON_HEIGHT_PX;
+		const { center } = data.outwardSampler.sampleAtOutwardArc(arc);
+		return Math.atan2(center.x, center.z);
+	};
 
 	setCameraSpherical(
 		CAMERA_CONFIG.distance,
@@ -565,9 +596,58 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 	const helixGroup = new THREE.Group();
 	scene.add(helixGroup);
 
-	// Solid faces with polygonOffset so black edges never z-fight
-	const outwardMaterial = new THREE.MeshBasicMaterial({
-		color: 0x000000,
+	// Solid black outward face (opens a panel's 85px slot ONLY while that specific panel is mid-flip;
+	// every resting panel sits on a 100% airtight black surface with zero interior bay bleed)
+	const initialSlotFlags = new Float32Array(DVD1_WINDOW_PX.count);
+	const outwardMaterial = new THREE.ShaderMaterial({
+		vertexShader: /* glsl */ `
+			varying vec2 vRibbonPx;
+			void main() {
+				vRibbonPx = uv;
+				gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+			}
+		`,
+		fragmentShader: /* glsl */ `
+			uniform vec4 uHoleRect;
+			uniform vec2 uSlotMetrics;
+			uniform float uSlotOpen[${DVD1_WINDOW_PX.count}];
+			varying vec2 vRibbonPx;
+			void main() {
+				if (
+					vRibbonPx.x > uHoleRect.x &&
+					vRibbonPx.x < uHoleRect.y &&
+					vRibbonPx.y > uHoleRect.z &&
+					vRibbonPx.y < uHoleRect.w
+				) {
+					float relX = vRibbonPx.x - uHoleRect.x;
+					float slotIdxF = floor(relX / uSlotMetrics.x);
+					float inSlotX = relX - slotIdxF * uSlotMetrics.x;
+					if (inSlotX < uSlotMetrics.y) {
+						int idx = int(slotIdxF + 0.5);
+						for (int i = 0; i < ${DVD1_WINDOW_PX.count}; i++) {
+							if (i == idx && uSlotOpen[i] > 0.5) {
+								discard;
+							}
+						}
+					}
+				}
+				gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0);
+			}
+		`,
+		uniforms: {
+			uHoleRect: {
+				value: new THREE.Vector4(
+					DVD1_WINDOW_PX.minX,
+					DVD1_WINDOW_PX.maxX,
+					DVD1_WINDOW_PX.minY,
+					DVD1_WINDOW_PX.maxY,
+				),
+			},
+			uSlotMetrics: {
+				value: new THREE.Vector2(DVD1_WINDOW_PX.pitchPx, DVD1_WINDOW_PX.widthPx),
+			},
+			uSlotOpen: { value: initialSlotFlags },
+		},
 		polygonOffset: true,
 		polygonOffsetFactor: 2,
 		polygonOffsetUnits: 2,
@@ -641,7 +721,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 	);
 	helixGroup.add(scrollHint.group);
 
-	// Static white chevron arrows (Figma 17:635, PH2) immediately after PH1
+	// Moving intro chevrons and the colored PH2 marquee.
 	const ph2Arrows = new Ph2ArrowsOverlay(
 		data.outwardSampler,
 		COIL_CONFIG.radialThickness,
@@ -659,7 +739,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 	);
 	helixGroup.add(socialStickers.group);
 
-	// Experience & Resume cards (Figma 18:837, PH3: Hack Club, Purdue Hackers, Resume) after PH2
+	// Experience cards (Figma 18:837, PH3: Hack Club, Purdue Hackers) after PH2
 	const ph3Cards = new Ph3CardsOverlay(
 		renderer,
 		data.outwardSampler,
@@ -669,14 +749,35 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 	);
 	helixGroup.add(ph3Cards.group);
 
-	// Diagonal stripe divider (Figma 19:1053, DVD1) after PH3 with grab-and-fling momentum
+	// Work marquee across the full width of PH3.
+	const workHeader = new WorkHeaderOverlay(
+		data.outwardSampler,
+		COIL_CONFIG.radialThickness,
+		COIL_CONFIG.faceHeight,
+		requestRender,
+	);
+	helixGroup.add(workHeader.group);
+
+	// 19 thin 3D panels on the black outward face (Figma 22:2299, DVD1A) flipping around center Y
 	const stripeDivider = new StripeDividerOverlay(
 		data.outwardSampler,
 		COIL_CONFIG.radialThickness,
 		COIL_CONFIG.faceHeight,
 		requestRender,
 	);
-	helixGroup.add(stripeDivider.mesh);
+	outwardMaterial.uniforms.uSlotOpen.value = stripeDivider.slotOpenFlags;
+	helixGroup.add(stripeDivider.group);
+
+	// Hack Club Horizons project banner + rising orange header (Figma 19:1072 + 32:2970) after DVD1
+	const pj1Horizons = new Pj1HorizonsOverlay(
+		renderer,
+		data.outwardSampler,
+		COIL_CONFIG.radialThickness,
+		COIL_CONFIG.faceHeight,
+		requestRender,
+	);
+	helixGroup.add(pj1Horizons.group);
+	stripeDivider.setScrollAngle(currentScrollAngle, camera);
 
 	// Morphing white banner (Figma 14:434 -> 17:541) with shader-animated wordmark & dot color cycle
 	const wordmarkWave = new WordmarkWaveOverlay(
@@ -772,6 +873,8 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			CAMERA_CONFIG.perspective,
 			CAMERA_CONFIG.offsetY,
 		);
+		camera.updateMatrixWorld();
+		stripeDivider.setScrollAngle(currentScrollAngle, camera, arrowsScrollActive);
 		needsRender = true;
 	};
 	window.addEventListener('resize', onResize);
@@ -781,27 +884,89 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 	const Y_AXIS = new THREE.Vector3(0, 1, 0);
 	const scrollOffset = new THREE.Vector3();
 	const maxScrollAngle = Math.max(0, COIL_CONFIG.turns - 1) * Math.PI * 2;
-	const scrollDirSign = COIL_CONFIG.reverse ? 1 : -1;
 	const pitchPerRad =
 		COIL_CONFIG.height / (Math.PI * 2 * Math.max(0.5, COIL_CONFIG.turns));
 
+	// A boundary is reached when its ribbon edge faces the camera. Unwrap successive
+	// azimuths so the divider and project keep their order across a full turn.
+	let previousAngle = CAMERA_CONFIG.startRot * Math.PI / 180;
+	let travel = 0;
+	function phaseBoundary(leftPx: number) {
+		const angle = ribbonAzimuth(leftPx);
+		const delta = angle - previousAngle;
+		travel += Math.atan2(Math.sin(delta), Math.cos(delta)) * scrollDirSign;
+		previousAngle = angle;
+		return maxScrollAngle ? THREE.MathUtils.clamp(travel / maxScrollAngle * 100, 0, 100) : 0;
+	}
+	const ph2 = phaseBoundary(PH2_SECTION_PX.left);
+	const ph3 = phaseBoundary(PH3_SECTION_PX.left);
+	const divider = phaseBoundary(PH3_SECTION_PX.right);
+	const project = phaseBoundary(PJ1_LEFT_PX);
+	timeline.phases = [
+		{ id: 'PH1', label: 'Introduction', start: 0, end: ph2 },
+		{ id: 'PH2', label: 'Social links', start: ph2, end: ph3 },
+		{ id: 'PH3', label: 'Work', start: ph3, end: divider },
+		{ id: 'DVD1', label: 'Stripe divider', start: divider, end: project },
+		{ id: 'PJ1', label: 'Horizons', start: project, end: phaseBoundary(PJ1_LEFT_PX + PJ1_WIDTH_PX) },
+	];
+	timeline.position = 0;
+	let seeking = false;
+	timeline.onSeek = (percent) => {
+		targetScrollAngle = maxScrollAngle * percent / 100;
+		seeking = true;
+		lastWheelTime = performance.now();
+		scrollHint.acknowledgeScroll(lastWheelTime);
+		scheduleFrame();
+	};
 	const onWheel = (e: WheelEvent) => {
+		if (e.target instanceof Element && e.target.closest('.tl-root, .tl-theme, .tl-comments')) return;
 		e.preventDefault();
 		let delta = e.deltaY;
 		if (e.deltaMode === WheelEvent.DOM_DELTA_LINE) delta *= 16;
 		else if (e.deltaMode === WheelEvent.DOM_DELTA_PAGE)
 			delta *= window.innerHeight;
 		// Clamp between 0 (top 2 rings) and maxScrollAngle (bottom ring rises into frame)
-		targetScrollAngle = THREE.MathUtils.clamp(
+		const nextAngle = THREE.MathUtils.clamp(
 			targetScrollAngle + delta * 0.00375,
 			0,
 			maxScrollAngle,
 		);
+		if (nextAngle !== targetScrollAngle) {
+			lastWheelTime = performance.now();
+			scrollHint.acknowledgeScroll(lastWheelTime);
+		}
+		targetScrollAngle = nextAngle;
 		scheduleFrame();
 	};
 	window.addEventListener('wheel', onWheel, { passive: false });
 
 	const occluders: THREE.Object3D[] = [outwardMesh, otherFacesMesh];
+	timeline.captureArea = (area) => {
+		const x = (area.x + area.width / 2) * window.innerWidth;
+		const y = (area.y + area.height / 2) * window.innerHeight;
+		const args = [x, y, canvas, camera, occluders] as const;
+		const target = socialStickers.handlePointerMove(...args)?.replace(' ↗', '') ??
+			ph3Cards.handlePointerMove(...args)?.label ??
+			pj1Horizons.handlePointerMove(...args)?.popover.title ??
+			(stripeDivider.handleHover(...args) ? 'Stripe divider' : 'Selected area');
+
+		// Read the WebGL drawing buffer immediately after rendering, before it is cleared.
+		const thumb = document.createElement('canvas');
+		const scale = Math.min(224 / (area.width * canvas.width), 144 / (area.height * canvas.height), 1);
+		thumb.width = Math.max(1, Math.round(area.width * canvas.width * scale));
+		thumb.height = Math.max(1, Math.round(area.height * canvas.height * scale));
+		const ctx = thumb.getContext('2d');
+		if (!ctx) return { target };
+		try {
+			renderer.render(scene, camera);
+			ctx.drawImage(canvas, area.x * canvas.width, area.y * canvas.height,
+				area.width * canvas.width, area.height * canvas.height, 0, 0, thumb.width, thumb.height);
+			return { target, preview: thumb.toDataURL('image/webp', 0.78) };
+		} catch {
+			return { target };
+		}
+	};
+
 	let pointerDownPos: { x: number; y: number } | null = null;
 	let lastPointerPos: { x: number; y: number } | null = null;
 
@@ -809,6 +974,28 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 	const cursorBadgeEl =
 		cursorPillEl?.querySelector<HTMLElement>('.cursor-pill-badge') ?? null;
 	let activeCursorLabel: string | null = null;
+
+	const cardPopoverEl = document.getElementById('card-popover');
+	const cardPopoverSurfaceEl =
+		cardPopoverEl?.querySelector<HTMLElement>('.card-popover-surface') ?? null;
+	const cardPopoverTitleEl =
+		cardPopoverEl?.querySelector<HTMLElement>('.card-popover-title') ?? null;
+	const cardPopoverDescEl =
+		cardPopoverEl?.querySelector<HTMLElement>('.card-popover-desc') ?? null;
+	const cardPopoverImgEl =
+		cardPopoverEl?.querySelector<HTMLImageElement>('.card-popover-media img') ??
+		null;
+	const reducedMotion =
+		typeof matchMedia === 'function' &&
+		matchMedia('(prefers-reduced-motion: reduce)').matches;
+	let activePopoverId: CardPopoverHover['id'] | null = null;
+	let popoverVisible = false;
+	let popoverHideTimer: number | null = null;
+	let popoverCurrentX = 0;
+	let popoverCurrentY = 0;
+	let popoverTargetX = 0;
+	let popoverTargetY = 0;
+	let popoverGliding = false;
 
 	const updateCursorPill = (
 		label: string | null,
@@ -834,9 +1021,105 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		}
 	};
 
+	const clearPopoverHideTimer = () => {
+		if (popoverHideTimer !== null) {
+			window.clearTimeout(popoverHideTimer);
+			popoverHideTimer = null;
+		}
+	};
+
+	const updateCardPopover = (
+		hover: CardPopoverHover | null,
+		immediateHide = false,
+	) => {
+		if (!cardPopoverEl || !cardPopoverSurfaceEl) return;
+		if (hover) {
+			clearPopoverHideTimer();
+			const wasVisible = popoverVisible;
+			const switchedCard =
+				wasVisible && activePopoverId !== null && hover.id !== activePopoverId;
+
+			if (hover.id !== activePopoverId) {
+				if (cardPopoverTitleEl) {
+					cardPopoverTitleEl.textContent = hover.popover.title;
+				}
+				if (cardPopoverDescEl) {
+					cardPopoverDescEl.textContent = hover.popover.description;
+				}
+				if (cardPopoverImgEl) {
+					if (cardPopoverImgEl.getAttribute('src') !== hover.popover.imageSrc) {
+						cardPopoverImgEl.src = hover.popover.imageSrc;
+					}
+					cardPopoverImgEl.alt = hover.popover.imageAlt;
+				}
+				if (switchedCard && !reducedMotion) {
+					cardPopoverSurfaceEl.classList.remove('is-swapping');
+					void cardPopoverSurfaceEl.offsetWidth;
+					cardPopoverSurfaceEl.classList.add('is-swapping');
+				}
+				activePopoverId = hover.id;
+			}
+
+			const pad = 12;
+			const popW = cardPopoverSurfaceEl.offsetWidth || 482;
+			const popH = cardPopoverSurfaceEl.offsetHeight || 476;
+			const x = THREE.MathUtils.clamp(
+				Math.round(hover.anchorX - popW * 0.5),
+				pad,
+				Math.max(pad, window.innerWidth - popW - pad),
+			);
+			const y = THREE.MathUtils.clamp(
+				Math.round(hover.anchorY + 2),
+				pad,
+				Math.max(pad, window.innerHeight - popH - pad),
+			);
+
+			popoverTargetX = x;
+			popoverTargetY = y;
+
+			if (!wasVisible || reducedMotion) {
+				popoverCurrentX = x;
+				popoverCurrentY = y;
+				popoverGliding = false;
+				cardPopoverEl.style.transform = `translate3d(${x}px, ${y}px, 0)`;
+			} else if (switchedCard || popoverGliding) {
+				popoverGliding = true;
+				scheduleFrame();
+			} else {
+				popoverCurrentX = x;
+				popoverCurrentY = y;
+				cardPopoverEl.style.transform = `translate3d(${x}px, ${y}px, 0)`;
+			}
+
+			popoverVisible = true;
+			cardPopoverEl.dataset.visible = 'true';
+		} else if (immediateHide) {
+			clearPopoverHideTimer();
+			if (popoverVisible || activePopoverId !== null) {
+				popoverVisible = false;
+				popoverGliding = false;
+				activePopoverId = null;
+				cardPopoverEl.dataset.visible = 'false';
+				cardPopoverSurfaceEl.classList.remove('is-swapping');
+			}
+		} else if (popoverVisible && popoverHideTimer === null) {
+			// Short grace window so moving across the 20px gap between Hack Club & Purdue Hackers
+			// glides the popover smoothly from one card to the other instead of disappearing
+			popoverHideTimer = window.setTimeout(() => {
+				popoverHideTimer = null;
+				popoverVisible = false;
+				popoverGliding = false;
+				activePopoverId = null;
+				cardPopoverEl.dataset.visible = 'false';
+				cardPopoverSurfaceEl.classList.remove('is-swapping');
+			}, 160);
+		}
+	};
+
 	const onPointerDown = (e: PointerEvent) => {
 		if (stripeDivider.handlePointerDown(e, canvas, camera, occluders)) {
 			updateCursorPill(null, 0, 0);
+			updateCardPopover(null, true);
 			canvas.style.cursor = 'grabbing';
 			pointerDownPos = null;
 			return;
@@ -883,6 +1166,13 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 					camera,
 					occluders,
 				) &&
+				!pj1Horizons.handleClick(
+					e.clientX,
+					e.clientY,
+					canvas,
+					camera,
+					occluders,
+				) &&
 				!ph3Cards.handleClick(
 					e.clientX,
 					e.clientY,
@@ -913,6 +1203,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		pendingHover = null;
 		lastPointerPos = null;
 		updateCursorPill(null, 0, 0);
+		updateCardPopover(null, true);
 		htmlRibbon?.handlePointerLeave();
 		canvas.style.cursor = '';
 	};
@@ -939,7 +1230,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 
 	let lastFrameTime: number | null = null;
 	let waveVisible = true;
-	let resumeVisible = false;
+	let arrowsVisible = true;
 	let stripesVisible = false;
 	function animate(now: number) {
 		rafId = null;
@@ -948,9 +1239,16 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			: Math.min((now - lastFrameTime) / 1000, 0.05);
 		lastFrameTime = now;
 		const diff = targetScrollAngle - currentScrollAngle;
+		let scrolledThisFrame = false;
 		if (Math.abs(diff) > 1e-6) {
-			const step = Math.abs(diff) > 1e-4 ? diff * (1 - Math.pow(0.88, dt * 60)) : diff;
+			scrolledThisFrame = true;
+			const step = !seeking && Math.abs(diff) > 1e-4 ? diff * (1 - Math.pow(0.88, dt * 60)) : diff;
 			currentScrollAngle += step;
+			timeline.position = currentScrollAngle / maxScrollAngle * 100;
+			const ramp = (start: number, end: number) => THREE.MathUtils.smoothstep(currentScrollAngle, start, end);
+			workHeader.setRise(ramp(1.2, 1.35) - ramp(3.3, 3.37));
+			pj1Horizons.setRise(ramp(3.5, 3.65));
+			ph3Cards.setMorphs(ramp(1.56, 2.52), ramp(2.14, 3.1));
 			const dyScroll = -step * pitchPerRad;
 
 			scrollOffset.subVectors(camera.position, controls.target);
@@ -958,44 +1256,61 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			controls.target.y += dyScroll;
 			camera.position.copy(controls.target).add(scrollOffset);
 			camera.lookAt(controls.target);
-			ph2Arrows.setScrollAngle(currentScrollAngle);
-			ph3Cards.setScrollAngle(currentScrollAngle);
 			if (lastPointerPos) {
 				pendingHover = lastPointerPos;
 			}
 			needsRender = true;
 		}
 
+		seeking = false;
 		if (controls.autoRotate) {
 			controls.update(dt);
 			needsRender = true;
 		}
+
 
 		if (needsRender) {
 			camera.updateMatrixWorld();
 			projScreenMatrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
 			frustum.setFromProjectionMatrix(projScreenMatrix);
 			waveVisible = frustum.intersectsObject(wordmarkWave.mesh);
-			resumeVisible = frustum.intersectsObject(ph3Cards.resumeMesh);
-			stripesVisible = frustum.intersectsObject(stripeDivider.mesh);
+			arrowsVisible = frustum.intersectsObject(ph2Arrows.mesh);
+			stripesVisible = stripeDivider.isInFrustum(frustum);
+		}
+		if (wordmarkWave.update(now, waveVisible)) needsRender = true;
+
+		const scrollActive = scrolledThisFrame && now - lastWheelTime < 150;
+		if (scrolledThisFrame || scrollActive !== arrowsScrollActive) {
+			stripeDivider.setScrollAngle(currentScrollAngle, camera, scrollActive);
+			arrowsScrollActive = scrollActive;
+			needsRender = true;
 		}
 		if (pendingHover && !stripeDivider.isHeld) {
-			const hoverLabel =
+			const stickerLabel =
 				socialStickers.handlePointerMove(
 					pendingHover.x,
 					pendingHover.y,
 					canvas,
 					camera,
 					occluders,
-				) ??
-				ph3Cards.handlePointerMove(
-					pendingHover.x,
-					pendingHover.y,
-					canvas,
-					camera,
-					occluders,
 				);
-			const overlayHovered = hoverLabel !== null;
+			const cardHover =
+				stickerLabel === null
+					? pj1Horizons.handlePointerMove(
+							pendingHover.x,
+							pendingHover.y,
+							canvas,
+							camera,
+							occluders,
+						) ?? ph3Cards.handlePointerMove(
+							pendingHover.x,
+							pendingHover.y,
+							canvas,
+							camera,
+							occluders,
+						)
+					: null;
+			const overlayHovered = stickerLabel !== null || cardHover !== null;
 			const stripesHovered =
 				!overlayHovered &&
 				stripeDivider.handleHover(
@@ -1018,7 +1333,8 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			if (overlayHovered || stripesHovered) {
 				htmlRibbon?.handlePointerLeave();
 			}
-			updateCursorPill(hoverLabel, pendingHover.x, pendingHover.y);
+			updateCursorPill(stickerLabel, pendingHover.x, pendingHover.y);
+			updateCardPopover(cardHover, stickerLabel !== null || stripesHovered);
 			canvas.style.cursor = stripesHovered
 				? 'grab'
 				: overlayHovered || ribbonHovered
@@ -1026,10 +1342,24 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 					: '';
 			pendingHover = null;
 		}
-		if (wordmarkWave.update(now, waveVisible)) needsRender = true;
+		if (popoverGliding && popoverVisible && cardPopoverEl) {
+			const dx = popoverTargetX - popoverCurrentX;
+			const dy = popoverTargetY - popoverCurrentY;
+			if (Math.hypot(dx, dy) <= 0.4) {
+				popoverCurrentX = popoverTargetX;
+				popoverCurrentY = popoverTargetY;
+				popoverGliding = false;
+			} else {
+				const blend = 1 - Math.exp(-16 * dt);
+				popoverCurrentX += dx * blend;
+				popoverCurrentY += dy * blend;
+			}
+			cardPopoverEl.style.transform = `translate3d(${popoverCurrentX}px, ${popoverCurrentY}px, 0)`;
+		}
 		if (headlineDotMatrix.update(now)) needsRender = true;
 		if (scrollHint.update(now, waveVisible)) needsRender = true;
-		if (ph3Cards.update(now, resumeVisible)) needsRender = true;
+		if (ph2Arrows.update(now, arrowsVisible)) needsRender = true;
+		if (workHeader.update(now)) needsRender = true;
 		if (stripeDivider.update(now, stripesVisible)) needsRender = true;
 
 		if (needsRender) {
@@ -1039,11 +1369,14 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		}
 		if (
 			controls.autoRotate ||
+			arrowsScrollActive ||
 			Math.abs(targetScrollAngle - currentScrollAngle) > 1e-6 ||
+			popoverGliding ||
 			wordmarkWave.needsAnimation(waveVisible) ||
 			headlineDotMatrix.isAnimating ||
 			scrollHint.needsAnimation(waveVisible) ||
-			ph3Cards.needsAnimation(resumeVisible) ||
+			ph2Arrows.needsAnimation(arrowsVisible) ||
+			workHeader.needsAnimation() ||
 			stripeDivider.needsAnimation(stripesVisible)
 		) {
 			scheduleFrame();
@@ -1055,6 +1388,8 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 
 	return () => {
 		disposed = true;
+		timeline.onSeek = undefined;
+		timeline.captureArea = undefined;
 		if (rafId !== null) cancelAnimationFrame(rafId);
 		document.removeEventListener('visibilitychange', onVisibilityChange);
 		window.removeEventListener('wheel', onWheel);
@@ -1065,6 +1400,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		canvas.removeEventListener('pointercancel', onPointerCancel);
 		canvas.removeEventListener('pointerleave', onPointerLeave);
 		updateCursorPill(null, 0, 0);
+		updateCardPopover(null, true);
 		resizeObserver.disconnect();
 		controls.dispose();
 		outwardMesh.geometry.dispose();
@@ -1076,7 +1412,9 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		ph2Arrows.dispose();
 		socialStickers.dispose();
 		ph3Cards.dispose();
+		workHeader.dispose();
 		stripeDivider.dispose();
+		pj1Horizons.dispose();
 		staticEdges.geometry.dispose();
 		silGeo.dispose();
 		outwardMaterial.dispose();

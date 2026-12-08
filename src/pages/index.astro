@@ -1,5 +1,6 @@
 ---
 import BandContent from '../components/BandContent.astro';
+import { HORIZONS_POPOVER } from '../scripts/card-popover';
 ---
 
 <!doctype html>
@@ -24,6 +25,14 @@ import BandContent from '../components/BandContent.astro';
 			crossorigin
 		/>
 		<style>
+			@font-face {
+				font-family: 'Luminator 8X16';
+				src: url('/fonts/luminator-8x16.otf') format('opentype');
+				font-weight: 400;
+				font-style: normal;
+				font-display: swap;
+			}
+
 			@font-face {
 				font-family: 'Allo';
 				src: url('/fonts/allo-medium.otf') format('opentype');
@@ -88,19 +97,121 @@ import BandContent from '../components/BandContent.astro';
 				color: #ffffff;
 				white-space: nowrap;
 				opacity: 0;
-				transform: scale(0.94);
+				transform: translateY(4px) scale(0.92);
 				transform-origin: top left;
-				transition: opacity 100ms ease-out, transform 100ms ease-out;
+				transition:
+					opacity 120ms ease-out,
+					transform 170ms cubic-bezier(0.22, 1, 0.36, 1);
 			}
 
 			.cursor-pill[data-visible='true'] .cursor-pill-badge {
 				opacity: 1;
-				transform: scale(1);
+				transform: translateY(0) scale(1);
+			}
+
+			.card-popover {
+				position: fixed;
+				top: 0;
+				left: 0;
+				z-index: 25;
+				pointer-events: none;
+				transform: translate3d(-9999px, -9999px, 0);
+				will-change: transform;
+			}
+
+			.card-popover-surface {
+				width: 482px;
+				max-width: calc(100vw - 24px);
+				box-sizing: border-box;
+				background: #ffffff;
+				border: 2px solid #000000;
+				border-radius: 12px;
+				padding: 7px;
+				display: flex;
+				flex-direction: column;
+				gap: 8px;
+				overflow: hidden;
+				opacity: 0;
+				transform: translateY(-6px) scale(0.97);
+				transform-origin: top center;
+				transition:
+					opacity 150ms ease-out,
+					transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+			}
+
+			.card-popover[data-visible='true'] .card-popover-surface {
+				opacity: 1;
+				transform: translateY(0) scale(1);
+			}
+
+			@keyframes popover-content-swap {
+				0% {
+					opacity: 0.5;
+					transform: translateY(4px);
+				}
+				100% {
+					opacity: 1;
+					transform: translateY(0);
+				}
+			}
+
+			.card-popover-surface.is-swapping .card-popover-copy,
+			.card-popover-surface.is-swapping .card-popover-media {
+				animation: popover-content-swap 210ms cubic-bezier(0.22, 1, 0.36, 1);
+			}
+
+			.card-popover-copy {
+				display: flex;
+				flex-direction: column;
+				gap: 4px;
+				padding: 8px;
+				box-sizing: border-box;
+				width: 100%;
+				font-family: 'Allo', -apple-system, BlinkMacSystemFont, sans-serif;
+				font-weight: 500;
+				overflow-wrap: break-word;
+			}
+
+			.card-popover-title {
+				margin: 0;
+				font-size: 24px;
+				font-weight: 500;
+				line-height: normal;
+				color: #000000;
+			}
+
+			.card-popover-desc {
+				margin: 0;
+				font-size: 16px;
+				font-weight: 500;
+				line-height: 20.114px;
+				color: #474747;
+			}
+
+			.card-popover-media {
+				width: 100%;
+				aspect-ratio: 3356 / 2024;
+				border: 1px solid #000000;
+				border-radius: 4.47px;
+				overflow: hidden;
+				box-sizing: border-box;
+			}
+
+			.card-popover-media img {
+				display: block;
+				width: 100%;
+				height: 100%;
+				object-fit: cover;
 			}
 
 			@media (prefers-reduced-motion: reduce) {
-				.cursor-pill-badge {
+				.cursor-pill-badge,
+				.card-popover-surface {
 					transition: none;
+				}
+				.card-popover-surface.is-swapping .card-popover-copy,
+				.card-popover-surface.is-swapping .card-popover-media {
+					animation: none;
 				}
 			}
 		</style>
@@ -113,12 +224,29 @@ import BandContent from '../components/BandContent.astro';
 		<div id="cursor-pill" class="cursor-pill" aria-hidden="true">
 			<span class="cursor-pill-badge"></span>
 		</div>
+		<div id="card-popover" class="card-popover" aria-hidden="true">
+			<div class="card-popover-surface">
+				<div class="card-popover-copy">
+					<p class="card-popover-title">{HORIZONS_POPOVER.title}</p>
+					<p class="card-popover-desc">{HORIZONS_POPOVER.description}</p>
+				</div>
+				<div class="card-popover-media">
+					<img src={HORIZONS_POPOVER.imageSrc} alt={HORIZONS_POPOVER.imageAlt} />
+				</div>
+			</div>
+		</div>
 		<script>
 			import { mountConicalHelix } from '../scripts/conical-helix';
 
 			const canvas = document.getElementById('helix-canvas');
 			if (canvas instanceof HTMLCanvasElement) {
 				mountConicalHelix(canvas);
+				if (import.meta.env.DEV || new URLSearchParams(location.search).has('timeline')) {
+					const [{ mount }, { default: TimelineRoot }] = await Promise.all([
+						import('svelte'), import('../timeline/TimelineRoot.svelte'),
+					]);
+					mount(TimelineRoot, { target: document.body });
+				}
 			}
 		</script>
 	</body>

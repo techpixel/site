@@ -1,38 +1,49 @@
 import * as THREE from 'three';
+import { LED_GRID } from './dot-matrix';
 import {
+	PH2_SECTION_PX,
 	RIBBON_HEIGHT_PX,
 	type OutwardSurfaceSampler,
 } from './ribbon-content';
 
 // Figma 17:635 ("PH2"): 1705px wide section directly after PH1 (left = 1705),
-// rendering the 13 static white ">" chevrons using the exact same circular LED pixel
-// grid as HeadlineDotMatrixOverlay (Luminator 8X16: 3.111px x 3.143px pitch, dotRadius 0.4).
+// rendering the tricolor ">" marquee using the circular LED pixel grid.
 const PANEL = {
-	left: 1705,
+	left: PH2_SECTION_PX.left,
 	top: 12,
-	width: 1705,
+	width: PH2_SECTION_PX.right - PH2_SECTION_PX.left,
 	height: 176,
-	// Matches PH1 headline-dotmatrix.ts (1008 / 324 = 3.1111px, 176 / 56 = 3.1429px)
-	cols: 548,
 	rows: 56,
-	dotRadius: 0.4,
 	// Each chevron macro-dot occupies a 7x7 LED pitch (6x6 lit LEDs + 1-LED dark gap):
 	// 13 chevrons * 6 macro-cols => 76 active macro-cols => 76*7 - 1 = 531 LED cols (1652.1px)
 	// 7 macro-rows => 7*7 - 1 = 48 LED rows (150.9px), centered with 4-row margin top & bottom
 	macroPitch: 7,
 	macroLit: 6,
-	startLedCol: 9,
+	chevronPeriodCols: 42, // 6 macro-cols * 7 LEDs per chevron
+	colorCycleCols: 42 * 3, // 3-color chevron sequence repeats seamlessly every 126 LED cols
 	startLedRow: 4,
-	activeMacroCols: 76,
 	activeMacroRows: 7,
-	// Scroll-linked lighting frontier (in active LED columns, 0..530):
-	// At scroll = 0, frontier sits at col 13 (middle of arrow #0) with rampHalfWidth = 26,
-	// so arrow #0 is half-lit (~72% -> 28%, avg 50%) while arrows #1..#12 (col >= 42) stay off.
-	litStartCol: 13,
-	litEndCol: 560,
-	litRampHalfWidth: 26,
-	revealEndRad: 1.65,
+	// Whole-chevron fade distances (in LED columns): each ">" chevron fades in uniformly as a unit
+	// right next to PH1 (MADNESS) and fades out cleanly right before PH3 (Hack Club).
+	edgeFadeCols: 16,
+	rightFadeCols: 10,
+	// Constant rightward LED marquee speed (LED columns per second; 18 cols/s ~= 56px/s)
+	marqueeColsPerSec: 18,
 } as const;
+
+const toRgbVec = (hex: number) =>
+	new THREE.Vector3(
+		((hex >> 16) & 255) / 255,
+		((hex >> 8) & 255) / 255,
+		(hex & 255) / 255,
+	);
+
+// Figma 0:1 palette (C2 Pink, C3 Slate Blue, C1 Peach)
+const ARROW_COLORS = [
+	toRgbVec(0xeb8996), // C2 Pink
+	toRgbVec(0x4f7995), // C3 Slate Blue
+	toRgbVec(0xf8bdaf), // C1 Peach
+] as const;
 
 const VERT_SHADER = /* glsl */ `
 varying vec2 vUv;
@@ -47,11 +58,23 @@ uniform vec2 uGridSize;
 uniform float uDotRadius;
 uniform float uMacroPitch;
 uniform float uMacroLit;
+uniform float uChevronPeriodCols;
 uniform vec2 uStartLed;
-uniform vec2 uActiveMacros;
-uniform float uLitFront;
-uniform float uLitRampHalfWidth;
+uniform float uActiveMacroRows;
+uniform float uShiftLed;
+uniform float uShiftFrac;
+uniform float uEdgeFadeCols;
+uniform float uRightFadeCols;
+uniform vec3 uColor0;
+uniform vec3 uColor1;
+uniform vec3 uColor2;
 varying vec2 vUv;
+
+float chevronWindow(float chevronStart, float chevronEnd, float windowStart, float windowEnd) {
+	float leftFade = smoothstep(0.0, uEdgeFadeCols, chevronStart - windowStart);
+	float rightFade = smoothstep(0.0, uRightFadeCols, windowEnd - chevronEnd);
+	return leftFade * rightFade;
+}
 
 void main() {
 	// Physical LED dot-matrix coordinates matching HeadlineDotMatrixOverlay (top-down rows)
@@ -60,19 +83,18 @@ void main() {
 	float rowIdx = floor(gridPos.y);
 
 	vec2 relLed = vec2(colIdx, rowIdx) - uStartLed;
-	if (relLed.x < 0.0 || relLed.y < 0.0) discard;
+	if (relLed.y < 0.0) discard;
 
-	float macroCol = floor(relLed.x / uMacroPitch);
 	float macroRow = floor(relLed.y / uMacroPitch);
-	if (
-		macroCol >= uActiveMacros.x ||
-		macroRow >= uActiveMacros.y
-	) {
-		discard;
-	}
+	if (macroRow >= uActiveMacroRows) discard;
+
+	// Shift pattern rightward in integer LED columns across the fixed physical LED grid
+	float shiftedX = relLed.x - uShiftLed;
+	float patternX = mod(shiftedX, uChevronPeriodCols);
+	float localMacroCol = floor(patternX / uMacroPitch);
 
 	// 1-LED dark gap between adjacent macro-dots so chevron blocks stay crisp
-	float subX = mod(relLed.x, uMacroPitch);
+	float subX = mod(patternX, uMacroPitch);
 	float subY = mod(relLed.y, uMacroPitch);
 	if (subX >= uMacroLit || subY >= uMacroLit) discard;
 
@@ -82,18 +104,24 @@ void main() {
 		(subY < 0.5 || subY > uMacroLit - 1.5);
 	if (isCorner) discard;
 
-	// 13 ">" chevrons (period 6 macro-columns, 7 macro-rows tall)
-	float localMacroCol = mod(macroCol, 6.0);
+	// Repeating ">" chevrons (period 6 macro-columns, 7 macro-rows tall)
 	float chevronCol = 3.0 - abs(macroRow - 3.0);
 	if (abs(localMacroCol - chevronCol) > 0.25) discard;
 
-	// Per-LED-column brightness ramp driven by scroll (first arrow starts half-lit; subsequent arrows light up on scroll)
-	float lit = 1.0 - smoothstep(
-		uLitFront - uLitRampHalfWidth,
-		uLitFront + uLitRampHalfWidth,
-		relLed.x
-	);
+	// Evaluate fade uniformly per whole ">" chevron (constant across all pixels of a chevron)
+	// so each chevron fades in/out cleanly as a single crisp LED glyph with zero gradient overlay
+	// and zero clipping at either edge.
+	float chevronIdx = floor(shiftedX / uChevronPeriodCols);
+	float chevronStartX = chevronIdx * uChevronPeriodCols + uShiftLed + uShiftFrac;
+	float chevronWidthCols = 3.0 * uMacroPitch + uMacroLit; // 27 LED cols wide
+	float chevronEndX = chevronStartX + chevronWidthCols;
+
+	float lit = chevronWindow(chevronStartX, chevronEndX, 0.0, uGridSize.x);
 	if (lit < 0.01) discard;
+
+	// Cycle each marching chevron cleanly through the 3 palette colors (C2 -> C3 -> C1)
+	float colorSlot = mod(mod(chevronIdx, 3.0) + 3.0, 3.0);
+	vec3 arrowColor = colorSlot < 0.5 ? uColor0 : (colorSlot < 1.5 ? uColor1 : uColor2);
 
 	// Exact same per-fragment circular LED dot SDF as HeadlineDotMatrixOverlay
 	vec2 cellLocal = fract(gridPos) - 0.5;
@@ -102,7 +130,7 @@ void main() {
 	float dotMask = 1.0 - smoothstep(uDotRadius - dotAa, uDotRadius + dotAa, dotDist);
 	if (dotMask < 0.01) discard;
 
-	gl_FragColor = vec4(vec3(lit), dotMask);
+	gl_FragColor = vec4(arrowColor, dotMask * lit);
 }
 `;
 
@@ -119,7 +147,7 @@ function buildArrowsGeometry(
 	);
 	const span = Math.max(0, sEnd - sStart);
 	const uMax = span / (PANEL.width * worldPerPx);
-	const subdivisions = 128;
+	const subdivisions = 160;
 
 	const positions: number[] = [];
 	const uvs: number[] = [];
@@ -198,33 +226,42 @@ function buildArrowsGeometry(
 export class Ph2ArrowsOverlay {
 	readonly mesh: THREE.Mesh;
 	private readonly material: THREE.ShaderMaterial;
+	private readonly reducedMotion: boolean;
+	private marqueeCol = 0;
+	private lastNow = -Infinity;
+	private disposed = false;
 
 	constructor(
 		initialSampler: OutwardSurfaceSampler,
 		radialThickness: number,
 		faceHeight: number,
 	) {
+		this.reducedMotion =
+			typeof matchMedia === 'function' &&
+			matchMedia('(prefers-reduced-motion: reduce)').matches;
+
 		this.material = new THREE.ShaderMaterial({
 			vertexShader: VERT_SHADER,
 			fragmentShader: FRAG_SHADER,
 			transparent: true,
 			depthWrite: false,
 			uniforms: {
-				uGridSize: { value: new THREE.Vector2(PANEL.cols, PANEL.rows) },
-				uDotRadius: { value: PANEL.dotRadius },
+				uGridSize: { value: new THREE.Vector2(PANEL.width / LED_GRID.pitchX, PANEL.rows) },
+				uDotRadius: { value: LED_GRID.dotRadius },
 				uMacroPitch: { value: PANEL.macroPitch },
 				uMacroLit: { value: PANEL.macroLit },
+				uChevronPeriodCols: { value: PANEL.chevronPeriodCols },
 				uStartLed: {
-					value: new THREE.Vector2(PANEL.startLedCol, PANEL.startLedRow),
+					value: new THREE.Vector2(0, PANEL.startLedRow),
 				},
-				uActiveMacros: {
-					value: new THREE.Vector2(
-						PANEL.activeMacroCols,
-						PANEL.activeMacroRows,
-					),
-				},
-				uLitFront: { value: PANEL.litStartCol },
-				uLitRampHalfWidth: { value: PANEL.litRampHalfWidth },
+				uActiveMacroRows: { value: PANEL.activeMacroRows },
+				uShiftLed: { value: 0 },
+				uShiftFrac: { value: 0 },
+				uEdgeFadeCols: { value: PANEL.edgeFadeCols },
+				uRightFadeCols: { value: PANEL.rightFadeCols },
+				uColor0: { value: ARROW_COLORS[0] },
+				uColor1: { value: ARROW_COLORS[1] },
+				uColor2: { value: ARROW_COLORS[2] },
 			},
 		});
 
@@ -234,20 +271,33 @@ export class Ph2ArrowsOverlay {
 			faceHeight,
 		);
 		this.mesh = new THREE.Mesh(geometry, this.material);
-		this.mesh.renderOrder = 0.5;
+		this.mesh.renderOrder = 0.55;
 	}
 
-	setScrollAngle(scrollAngle: number) {
-		const progress = THREE.MathUtils.clamp(
-			scrollAngle / PANEL.revealEndRad,
-			0,
-			1,
-		);
-		this.material.uniforms.uLitFront.value = THREE.MathUtils.lerp(
-			PANEL.litStartCol,
-			PANEL.litEndCol,
-			progress,
-		);
+	needsAnimation(visible: boolean): boolean {
+		return !this.disposed && !this.reducedMotion && visible;
+	}
+
+	update(now: number, visible: boolean): boolean {
+		if (!this.needsAnimation(visible)) {
+			this.lastNow = -Infinity;
+			return false;
+		}
+
+		const dt =
+			this.lastNow >= 0
+				? Math.min(Math.max(0, (now - this.lastNow) / 1000), 0.05)
+				: 0;
+		this.lastNow = now;
+		if (dt <= 0) return false;
+
+		this.marqueeCol =
+			(this.marqueeCol + dt * PANEL.marqueeColsPerSec) %
+			PANEL.colorCycleCols;
+		const intCol = Math.floor(this.marqueeCol);
+		this.material.uniforms.uShiftLed.value = intCol;
+		this.material.uniforms.uShiftFrac.value = this.marqueeCol - intCol;
+		return true;
 	}
 
 	rebuildGeometry(
@@ -264,6 +314,7 @@ export class Ph2ArrowsOverlay {
 	}
 
 	dispose() {
+		this.disposed = true;
 		this.mesh.geometry.dispose();
 		this.material.dispose();
 	}

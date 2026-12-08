@@ -1,6 +1,15 @@
 import * as THREE from 'three';
 
 export const RIBBON_HEIGHT_PX = 200;
+export const PH1_WIDTH_PX = 1705;
+export const PH2_SECTION_PX = {
+	left: PH1_WIDTH_PX,
+	right: PH1_WIDTH_PX + 1705,
+} as const;
+export const PH3_SECTION_PX = {
+	left: PH2_SECTION_PX.right,
+	right: PH2_SECTION_PX.right + 1348,
+} as const;
 const CHUNK_WIDTH_PX = 2048;
 const INTERACTIVE_SELECTOR = 'a[href], button, [data-interactive]';
 
