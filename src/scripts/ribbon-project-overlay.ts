@@ -1,0 +1,693 @@
+import * as THREE from 'three';
+import {
+	createHorizonsMaskUniforms,
+	HORIZONS_MOSAIC_MASK_GLSL,
+	isPortalMaskInView,
+	type HorizonsMaskUniforms,
+} from './horizons-mask';
+import {
+	RIBBON_HEIGHT_PX,
+	type OutwardSurfaceSampler,
+} from './ribbon-content';
+
+interface ProjectTexture {
+	color?: string;
+	images: readonly {
+		src: string;
+		x: number;
+		y: number;
+		width: number;
+		height: number;
+	}[];
+}
+
+export interface RibbonProjectSpec {
+	leftPx: number;
+	widthPx: number;
+	headerColor: number;
+	window: ProjectTexture;
+	backdrop: ProjectTexture;
+	foreground: ProjectTexture;
+}
+
+const PLAID_WINDOW = {
+	inset: 8,
+	top: 8,
+	width: 878,
+	height: 184,
+	radius: 8,
+	scale: 2,
+} as const;
+
+const PORTAL_DESIGN = {
+	width: 950,
+	height: 562,
+	scale: 2,
+} as const;
+
+const MASK_SPEC = {
+	halfWidthRibbonPx: 448,
+	halfHeightRibbonPx: 254,
+	pixelRibbonPx: 4.5,
+	backdropDepthOffset: 3.2,
+	foregroundDepthOffset: -0.45,
+} as const;
+
+const VERT_SHADER = /* glsl */ `
+varying vec2 vUv;
+void main() {
+	vUv = uv;
+	gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+}
+`;
+
+// Curved window on the ribbon
+const WINDOW_FRAG_SHADER = /* glsl */ `
+uniform sampler2D uMap;
+uniform vec2 uWindowSize;
+uniform float uWindowRadius;
+varying vec2 vUv;
+
+void main() {
+	vec2 px = vec2(vUv.x * uWindowSize.x, (1.0 - vUv.y) * uWindowSize.y);
+	vec2 halfSize = uWindowSize * 0.5;
+	vec2 q = abs(px - halfSize) - (halfSize - uWindowRadius);
+	float dist = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - uWindowRadius;
+	float aa = max(fwidth(dist), 0.5);
+	float alpha = 1.0 - smoothstep(-aa, aa, dist);
+	if (alpha < 0.01) discard;
+
+	vec3 rgb = texture2D(uMap, vUv).rgb;
+	gl_FragColor = vec4(rgb, alpha);
+}
+`;
+
+// Screen-parallel backdrop clipped by the mosaic mask
+const PORTAL_BG_FRAG_SHADER = /* glsl */ `
+uniform sampler2D uBgMap;
+${HORIZONS_MOSAIC_MASK_GLSL}
+
+void main() {
+	float mask = horizonsMosaicMask(gl_FragCoord.xy);
+	if (mask < 0.5) discard;
+	vec2 portalUv = (gl_FragCoord.xy - uMaskCenter) / (uMaskHalfSize * 2.0) + 0.5;
+	vec3 bg = texture2D(uBgMap, clamp(portalUv, 0.0, 1.0)).rgb;
+	gl_FragColor = vec4(bg, 1.0);
+}
+`;
+
+// Screen-parallel foreground clipped by the mosaic mask
+const PORTAL_FG_FRAG_SHADER = /* glsl */ `
+uniform sampler2D uFgMap;
+uniform float uFgOpacity;
+${HORIZONS_MOSAIC_MASK_GLSL}
+
+void main() {
+	float mask = horizonsMosaicMask(gl_FragCoord.xy);
+	if (mask < 0.5) discard;
+	vec2 portalUv = (gl_FragCoord.xy - uMaskCenter) / (uMaskHalfSize * 2.0) + 0.5;
+	if (portalUv.y < 0.0 || portalUv.y > 1.0) discard;
+	vec4 fg = texture2D(uFgMap, clamp(portalUv, 0.0, 1.0));
+	fg.a *= uFgOpacity;
+	if (fg.a < 0.01) discard;
+	gl_FragColor = fg;
+}
+`;
+
+function loadImage(src: string): Promise<HTMLImageElement | null> {
+	return new Promise((resolve) => {
+		const img = new Image();
+		img.onload = () => resolve(img);
+		img.onerror = () => resolve(null);
+		img.src = src;
+	});
+}
+
+function makeCanvasTexture(
+	canvas: HTMLCanvasElement,
+	maxAnisotropy: number,
+): THREE.CanvasTexture {
+	const texture = new THREE.CanvasTexture(canvas);
+	texture.anisotropy = maxAnisotropy;
+	texture.minFilter = THREE.LinearMipmapLinearFilter;
+	texture.magFilter = THREE.LinearFilter;
+	texture.wrapS = THREE.ClampToEdgeWrapping;
+	texture.wrapT = THREE.ClampToEdgeWrapping;
+	return texture;
+}
+
+function buildWindowStripGeometry(
+	sampler: OutwardSurfaceSampler,
+	leftPx: number,
+	topPx: number,
+	widthPx: number,
+	heightPx: number,
+	radialThickness: number,
+	faceHeight: number,
+	surfaceOffsetDelta: number,
+): THREE.BufferGeometry {
+	const worldPerPx = faceHeight / RIBBON_HEIGHT_PX;
+	const sStart = leftPx * worldPerPx;
+	const sEnd = Math.min(
+		sampler.totalOutwardLength,
+		(leftPx + widthPx) * worldPerPx,
+	);
+	const span = Math.max(0, sEnd - sStart);
+	const uMax = span / (widthPx * worldPerPx);
+	const subdivisions = 72;
+	const positions: number[] = [];
+	const uvs: number[] = [];
+
+	if (span > 1e-4) {
+		const surfaceOffset = radialThickness * 0.5 + surfaceOffsetDelta;
+		const halfB = faceHeight * 0.5;
+		const yTop = halfB - (topPx / RIBBON_HEIGHT_PX) * faceHeight;
+		const yBot = halfB - ((topPx + heightPx) / RIBBON_HEIGHT_PX) * faceHeight;
+		const topPts: THREE.Vector3[] = [];
+		const botPts: THREE.Vector3[] = [];
+		const uVals: number[] = [];
+		const forwardIsRight = sampler.sampleAtOutwardArc(sStart).forwardIsRight;
+
+		for (let i = 0; i <= subdivisions; i++) {
+			const frac = i / subdivisions;
+			const s = sStart + span * frac;
+			const sample = sampler.sampleAtOutwardArc(s);
+			const base = sample.center
+				.clone()
+				.addScaledVector(sample.U, surfaceOffset);
+			topPts.push(base.clone().addScaledVector(sample.upDir, yTop));
+			botPts.push(base.clone().addScaledVector(sample.upDir, yBot));
+			uVals.push(forwardIsRight ? frac * uMax : (1 - frac) * uMax);
+		}
+
+		const pushTri = (
+			a: THREE.Vector3,
+			ua: number,
+			va: number,
+			b: THREE.Vector3,
+			ub: number,
+			vb: number,
+			c: THREE.Vector3,
+			uc: number,
+			vc: number,
+		) => {
+			positions.push(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z);
+			uvs.push(ua, va, ub, vb, uc, vc);
+		};
+
+		for (let i = 0; i < subdivisions; i++) {
+			const bl = botPts[i];
+			const br = botPts[i + 1];
+			const tr = topPts[i + 1];
+			const tl = topPts[i];
+			const u0 = uVals[i];
+			const u1 = uVals[i + 1];
+			if (forwardIsRight) {
+				pushTri(bl, u0, 0, br, u1, 0, tr, u1, 1);
+				pushTri(bl, u0, 0, tr, u1, 1, tl, u0, 1);
+			} else {
+				pushTri(br, u1, 0, bl, u0, 0, tl, u0, 1);
+				pushTri(br, u1, 0, tl, u0, 1, tr, u1, 1);
+			}
+		}
+	}
+
+	const geometry = new THREE.BufferGeometry();
+	geometry.setAttribute(
+		'position',
+		new THREE.Float32BufferAttribute(positions, 3),
+	);
+	geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+	geometry.computeVertexNormals();
+	return geometry;
+}
+
+export class RibbonProjectOverlay {
+	readonly group = new THREE.Group();
+	readonly maskUniforms: HorizonsMaskUniforms;
+
+	private readonly windowMesh: THREE.Mesh;
+	private readonly portalBgMesh: THREE.Mesh;
+	private readonly portalFgMesh: THREE.Mesh;
+
+	private readonly windowCanvas: HTMLCanvasElement;
+	private readonly windowTexture: THREE.CanvasTexture;
+	private readonly bgCanvas: HTMLCanvasElement;
+	private readonly bgTexture: THREE.CanvasTexture;
+	private readonly fgCanvas: HTMLCanvasElement;
+	private readonly fgTexture: THREE.CanvasTexture;
+
+	private readonly windowMaterial: THREE.ShaderMaterial;
+	private readonly portalBgMaterial: THREE.ShaderMaterial;
+	private readonly portalFgMaterial: THREE.ShaderMaterial;
+
+	private readonly raycaster = new THREE.Raycaster();
+	private readonly ndc = new THREE.Vector2();
+	private readonly midCenterLocal: THREE.Vector3;
+	private readonly midNormalLocal: THREE.Vector3;
+	private readonly topMidLocal: THREE.Vector3;
+	private readonly botMidLocal: THREE.Vector3;
+	private readonly windowSampleCols: {
+		top: THREE.Vector3;
+		bot: THREE.Vector3;
+		normal: THREE.Vector3;
+	}[] = [];
+
+	private readonly tmpWorldCenter = new THREE.Vector3();
+	private readonly tmpWorldNormal = new THREE.Vector3();
+	private readonly tmpWorldTop = new THREE.Vector3();
+	private readonly tmpWorldBot = new THREE.Vector3();
+	private readonly tmpToCam = new THREE.Vector3();
+	private readonly tmpCamForward = new THREE.Vector3();
+	private readonly tmpBufSize = new THREE.Vector2();
+	private readonly anchorVec = new THREE.Vector3();
+
+	private readonly onUpdate?: () => void;
+	private lastFacing = -1;
+	private disposed = false;
+
+	constructor(
+		renderer: THREE.WebGLRenderer,
+		initialSampler: OutwardSurfaceSampler,
+		radialThickness: number,
+		faceHeight: number,
+		private readonly spec: RibbonProjectSpec,
+		onUpdate?: () => void,
+	) {
+		this.onUpdate = onUpdate;
+		this.maskUniforms = createHorizonsMaskUniforms();
+		this.maskUniforms.uMaskHeaderColor.value.set(spec.headerColor);
+		const windowLeft = spec.leftPx + PLAID_WINDOW.inset;
+
+		const maxAnisotropy = Math.min(
+			16,
+			renderer.capabilities.getMaxAnisotropy(),
+		);
+
+		this.windowCanvas = document.createElement('canvas');
+		this.windowCanvas.width = PLAID_WINDOW.width * PLAID_WINDOW.scale;
+		this.windowCanvas.height = PLAID_WINDOW.height * PLAID_WINDOW.scale;
+		this.windowTexture = makeCanvasTexture(this.windowCanvas, maxAnisotropy);
+
+		this.bgCanvas = document.createElement('canvas');
+		this.bgCanvas.width = PORTAL_DESIGN.width * PORTAL_DESIGN.scale;
+		this.bgCanvas.height = PORTAL_DESIGN.height * PORTAL_DESIGN.scale;
+		this.bgTexture = makeCanvasTexture(this.bgCanvas, maxAnisotropy);
+
+		this.fgCanvas = document.createElement('canvas');
+		this.fgCanvas.width = PORTAL_DESIGN.width * PORTAL_DESIGN.scale;
+		this.fgCanvas.height = PORTAL_DESIGN.height * PORTAL_DESIGN.scale;
+		this.fgTexture = makeCanvasTexture(this.fgCanvas, maxAnisotropy);
+
+		this.windowMaterial = new THREE.ShaderMaterial({
+			vertexShader: VERT_SHADER,
+			fragmentShader: WINDOW_FRAG_SHADER,
+			transparent: true,
+			depthTest: true,
+			depthWrite: false,
+			uniforms: {
+				uMap: { value: this.windowTexture },
+				uWindowSize: {
+					value: new THREE.Vector2(PLAID_WINDOW.width, PLAID_WINDOW.height),
+				},
+				uWindowRadius: { value: PLAID_WINDOW.radius },
+			},
+		});
+
+		this.windowMesh = new THREE.Mesh(
+			buildWindowStripGeometry(
+				initialSampler,
+				windowLeft,
+				PLAID_WINDOW.top,
+				PLAID_WINDOW.width,
+				PLAID_WINDOW.height,
+				radialThickness,
+				faceHeight,
+				0.0024,
+			),
+			this.windowMaterial,
+		);
+		this.windowMesh.renderOrder = 0.5;
+
+		this.portalBgMaterial = new THREE.ShaderMaterial({
+			vertexShader: VERT_SHADER,
+			fragmentShader: PORTAL_BG_FRAG_SHADER,
+			transparent: true,
+			depthTest: true,
+			depthFunc: THREE.AlwaysDepth,
+			depthWrite: true,
+			uniforms: {
+				uBgMap: { value: this.bgTexture },
+				...this.maskUniforms,
+			},
+		});
+
+		this.portalFgMaterial = new THREE.ShaderMaterial({
+			vertexShader: VERT_SHADER,
+			fragmentShader: PORTAL_FG_FRAG_SHADER,
+			transparent: true,
+			depthTest: false,
+			depthWrite: false,
+			uniforms: {
+				uFgMap: { value: this.fgTexture },
+				uFgOpacity: { value: 0 },
+				...this.maskUniforms,
+			},
+		});
+
+		this.portalBgMesh = new THREE.Mesh(
+			new THREE.PlaneGeometry(1, 1),
+			this.portalBgMaterial,
+		);
+		this.portalBgMesh.renderOrder = 0.52;
+		this.portalBgMesh.frustumCulled = false;
+
+		this.portalFgMesh = new THREE.Mesh(
+			new THREE.PlaneGeometry(1, 1),
+			this.portalFgMaterial,
+		);
+		this.portalFgMesh.renderOrder = 1.2;
+		this.portalFgMesh.frustumCulled = false;
+
+		const worldPerPx = faceHeight / RIBBON_HEIGHT_PX;
+		const projectStart = spec.leftPx * worldPerPx;
+		const projectEnd = Math.min(
+			initialSampler.totalOutwardLength,
+			projectStart + spec.widthPx * worldPerPx,
+		);
+		const mid = initialSampler.sampleAtOutwardArc((projectStart + projectEnd) * 0.5);
+		const surfaceOffset = radialThickness * 0.5 + 0.0024;
+		const halfB = faceHeight * 0.5;
+
+		this.midCenterLocal = mid.center
+			.clone()
+			.addScaledVector(mid.U, surfaceOffset);
+		this.midNormalLocal = mid.U.clone().normalize();
+		this.topMidLocal = this.midCenterLocal
+			.clone()
+			.addScaledVector(mid.upDir, halfB);
+		this.botMidLocal = this.midCenterLocal
+			.clone()
+			.addScaledVector(mid.upDir, -halfB);
+
+		const winStart = windowLeft * worldPerPx;
+		const winEnd = Math.min(
+			initialSampler.totalOutwardLength,
+			(windowLeft + PLAID_WINDOW.width) * worldPerPx,
+		);
+		const winYTop = halfB - (PLAID_WINDOW.top / RIBBON_HEIGHT_PX) * faceHeight;
+		const winYBot =
+			halfB -
+			((PLAID_WINDOW.top + PLAID_WINDOW.height) / RIBBON_HEIGHT_PX) * faceHeight;
+		const sampleCount = 9;
+		for (let i = 0; i < sampleCount; i++) {
+			const s = winStart + ((winEnd - winStart) * i) / (sampleCount - 1);
+			const sample = initialSampler.sampleAtOutwardArc(s);
+			const base = sample.center
+				.clone()
+				.addScaledVector(sample.U, surfaceOffset);
+			this.windowSampleCols.push({
+				top: base.clone().addScaledVector(sample.upDir, winYTop),
+				bot: base.clone().addScaledVector(sample.upDir, winYBot),
+				normal: sample.U.clone().normalize(),
+			});
+		}
+
+		this.group.add(this.windowMesh, this.portalBgMesh, this.portalFgMesh);
+
+		const images = new Map<string, HTMLImageElement>();
+		this.paintTextures(images);
+		void this.loadAssets(images);
+	}
+
+	get facing(): number {
+		return this.lastFacing;
+	}
+
+	private async loadAssets(images: Map<string, HTMLImageElement>) {
+		const { window, backdrop, foreground } = this.spec;
+		const paths = new Set(
+			[...window.images, ...backdrop.images, ...foreground.images].map(({ src }) => src),
+		);
+		await Promise.all(Array.from(paths, async (src) => {
+			const image = await loadImage(src);
+			if (image) images.set(src, image);
+		}));
+		if (this.disposed) return;
+		this.paintTextures(images);
+		this.onUpdate?.();
+	}
+
+	private paintTextures(images: ReadonlyMap<string, HTMLImageElement>) {
+		this.paintTexture(this.windowCanvas, this.windowTexture, this.spec.window, PLAID_WINDOW.scale, images);
+		this.paintTexture(this.bgCanvas, this.bgTexture, this.spec.backdrop, PORTAL_DESIGN.scale, images);
+		this.paintTexture(this.fgCanvas, this.fgTexture, this.spec.foreground, PORTAL_DESIGN.scale, images);
+	}
+
+	private paintTexture(
+		canvas: HTMLCanvasElement,
+		texture: THREE.CanvasTexture,
+		composition: ProjectTexture,
+		scale: number,
+		images: ReadonlyMap<string, HTMLImageElement>,
+	) {
+		const ctx = canvas.getContext('2d');
+		if (!ctx) return;
+		ctx.clearRect(0, 0, canvas.width, canvas.height);
+		ctx.save();
+		ctx.scale(scale, scale);
+		if (composition.color) {
+			ctx.fillStyle = composition.color;
+			ctx.fillRect(0, 0, canvas.width / scale, canvas.height / scale);
+		}
+		for (const { src, x, y, width, height } of composition.images) {
+			const image = images.get(src);
+			if (image) ctx.drawImage(image, x, y, width, height);
+		}
+		ctx.restore();
+		texture.needsUpdate = true;
+	}
+
+	private positionScreenPlane(
+		mesh: THREE.Mesh,
+		camera: THREE.PerspectiveCamera,
+		zMid: number,
+		depthOffset: number,
+		halfW: number,
+		halfH: number,
+		marginPx: number,
+		bufW: number,
+		bufH: number,
+	) {
+		const planeDepth = Math.max(camera.near + 0.1, zMid + depthOffset);
+		const depthRatio = planeDepth / zMid;
+		mesh.position
+			.copy(camera.position)
+			.addScaledVector(this.tmpToCam, depthRatio);
+		mesh.quaternion.copy(camera.quaternion);
+
+		const viewH =
+			2 * planeDepth * Math.tan(THREE.MathUtils.degToRad(camera.fov * 0.5));
+		const viewW = viewH * camera.aspect;
+		const planeW = ((halfW * 2 + marginPx) / bufW) * viewW;
+		const planeH = ((halfH * 2 + marginPx) / bufH) * viewH;
+		mesh.scale.set(planeW, planeH, 1);
+	}
+
+	syncCamera(
+		camera: THREE.PerspectiveCamera,
+		renderer: THREE.WebGLRenderer,
+		transitionReveal = 0,
+	) {
+		this.tmpWorldCenter.copy(this.midCenterLocal);
+		this.windowMesh.localToWorld(this.tmpWorldCenter);
+
+		this.tmpWorldNormal
+			.copy(this.midNormalLocal)
+			.transformDirection(this.windowMesh.matrixWorld)
+			.normalize();
+		this.tmpToCam.subVectors(camera.position, this.tmpWorldCenter).normalize();
+		const facing = this.tmpWorldNormal.dot(this.tmpToCam);
+		this.lastFacing = facing;
+
+		const reveal = Math.max(transitionReveal, THREE.MathUtils.smoothstep(facing, 0.915, 0.972));
+		this.maskUniforms.uMaskReveal.value = reveal;
+		this.portalFgMaterial.uniforms.uFgOpacity.value =
+			THREE.MathUtils.smoothstep(reveal, 0.2, 0.65);
+
+		const portalVisible = reveal > 0.001;
+		this.portalBgMesh.visible = portalVisible;
+		this.portalFgMesh.visible = portalVisible;
+		if (!portalVisible) return;
+
+		renderer.getDrawingBufferSize(this.tmpBufSize);
+		const bufW = Math.max(1, this.tmpBufSize.x);
+		const bufH = Math.max(1, this.tmpBufSize.y);
+
+		this.tmpWorldTop.copy(this.topMidLocal);
+		this.windowMesh.localToWorld(this.tmpWorldTop);
+		this.tmpWorldBot.copy(this.botMidLocal);
+		this.windowMesh.localToWorld(this.tmpWorldBot);
+
+		const projCenter = this.anchorVec.copy(this.tmpWorldCenter).project(camera);
+		const projTop = this.tmpWorldTop.project(camera);
+		const projBot = this.tmpWorldBot.project(camera);
+
+		const centerX = (projCenter.x * 0.5 + 0.5) * bufW;
+		const centerY = (projCenter.y * 0.5 + 0.5) * bufH;
+		this.maskUniforms.uMaskCenter.value.set(centerX, centerY);
+
+		const ribbonHeightBufPx = Math.max(
+			1,
+			Math.hypot(
+				(projTop.x - projBot.x) * 0.5 * bufW,
+				(projTop.y - projBot.y) * 0.5 * bufH,
+			),
+		);
+		const pxScale = ribbonHeightBufPx / RIBBON_HEIGHT_PX;
+		const halfW = MASK_SPEC.halfWidthRibbonPx * pxScale;
+		const halfH = MASK_SPEC.halfHeightRibbonPx * pxScale;
+		const cellPx = Math.max(2, Math.round(MASK_SPEC.pixelRibbonPx * pxScale));
+
+		let minX = Infinity;
+		let maxX = -Infinity;
+		let minY = Infinity;
+		let maxY = -Infinity;
+		for (const col of this.windowSampleCols) {
+			this.tmpWorldTop.copy(col.top);
+			this.windowMesh.localToWorld(this.tmpWorldTop);
+			this.tmpWorldNormal
+				.copy(col.normal)
+				.transformDirection(this.windowMesh.matrixWorld)
+				.normalize();
+			this.tmpToCam.subVectors(camera.position, this.tmpWorldTop).normalize();
+			if (this.tmpWorldNormal.dot(this.tmpToCam) <= 0.04) continue;
+
+			const ptTop = this.tmpWorldTop.project(camera);
+			const tx = (ptTop.x * 0.5 + 0.5) * bufW;
+			const ty = (ptTop.y * 0.5 + 0.5) * bufH;
+			if (tx < minX) minX = tx;
+			if (tx > maxX) maxX = tx;
+			if (ty < minY) minY = ty;
+			if (ty > maxY) maxY = ty;
+
+			this.tmpWorldBot.copy(col.bot);
+			this.windowMesh.localToWorld(this.tmpWorldBot);
+			const ptBot = this.tmpWorldBot.project(camera);
+			const bx = (ptBot.x * 0.5 + 0.5) * bufW;
+			const by = (ptBot.y * 0.5 + 0.5) * bufH;
+			if (bx < minX) minX = bx;
+			if (bx > maxX) maxX = bx;
+			if (by < minY) minY = by;
+			if (by > maxY) maxY = by;
+		}
+
+		if (minX < maxX && minY < maxY) {
+			const inset = cellPx * 1.5;
+			this.maskUniforms.uMaskStartCenter.value.set(
+				(minX + maxX) * 0.5,
+				(minY + maxY) * 0.5,
+			);
+			this.maskUniforms.uMaskStartHalfSize.value.set(
+				Math.max(2, (maxX - minX) * 0.5 - inset),
+				Math.max(2, (maxY - minY) * 0.5 - inset),
+			);
+		} else {
+			this.maskUniforms.uMaskStartCenter.value.set(centerX, centerY);
+			this.maskUniforms.uMaskStartHalfSize.value.set(
+				Math.max(2, halfW * 0.4),
+				Math.max(2, 82 * pxScale),
+			);
+		}
+
+		this.maskUniforms.uMaskHalfSize.value.set(halfW, halfH);
+		this.maskUniforms.uMaskPixelSize.value = cellPx;
+
+		camera.getWorldDirection(this.tmpCamForward);
+		this.tmpToCam.subVectors(this.tmpWorldCenter, camera.position);
+		const zMid = this.tmpToCam.dot(this.tmpCamForward);
+		if (zMid <= 0.2) {
+			this.maskUniforms.uMaskReveal.value = 0;
+			this.portalBgMesh.visible = false;
+			this.portalFgMesh.visible = false;
+			return;
+		}
+
+		const marginPx = cellPx * 28;
+		this.positionScreenPlane(
+			this.portalBgMesh,
+			camera,
+			zMid,
+			MASK_SPEC.backdropDepthOffset,
+			halfW,
+			halfH,
+			marginPx,
+			bufW,
+			bufH,
+		);
+		this.positionScreenPlane(
+			this.portalFgMesh,
+			camera,
+			zMid,
+			MASK_SPEC.foregroundDepthOffset,
+			halfW,
+			halfH,
+			marginPx,
+			bufW,
+			bufH,
+		);
+	}
+
+	get isPortalInView(): boolean {
+		return this.portalFgMesh.visible && isPortalMaskInView(this.maskUniforms, this.tmpBufSize);
+	}
+
+	hitTest(
+		clientX: number,
+		clientY: number,
+		canvas: HTMLCanvasElement,
+		camera: THREE.Camera,
+		occluders: THREE.Object3D[],
+	): boolean {
+		const rect = canvas.getBoundingClientRect();
+		if (rect.width <= 0 || rect.height <= 0) return false;
+
+		this.ndc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+		this.ndc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+		this.raycaster.setFromCamera(this.ndc, camera);
+
+		const [hit] = this.raycaster.intersectObject(this.windowMesh, false);
+		if (!hit) return false;
+
+		const [occluder] = this.raycaster.intersectObjects(occluders, false);
+		return !(occluder && occluder.distance < hit.distance - 1e-4);
+	}
+
+	handleClick(
+		clientX: number,
+		clientY: number,
+		canvas: HTMLCanvasElement,
+		camera: THREE.Camera,
+		occluders: THREE.Object3D[],
+	): boolean {
+		return this.hitTest(clientX, clientY, canvas, camera, occluders);
+	}
+
+	dispose() {
+		this.disposed = true;
+		for (const mesh of [
+			this.windowMesh,
+			this.portalBgMesh,
+			this.portalFgMesh,
+		]) {
+			mesh.geometry.dispose();
+			this.group.remove(mesh);
+		}
+		this.windowMaterial.dispose();
+		this.portalBgMaterial.dispose();
+		this.portalFgMaterial.dispose();
+		this.windowTexture.dispose();
+		this.bgTexture.dispose();
+		this.fgTexture.dispose();
+	}
+}

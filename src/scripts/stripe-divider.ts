@@ -1,19 +1,20 @@
 import * as THREE from 'three';
 import {
+	PH3_PAPERS_WIDTH_PX,
 	PH3_SECTION_PX,
 	RIBBON_HEIGHT_PX,
 	type OutwardSurfaceSampler,
 } from './ribbon-content';
 
-// Figma 22:2299 / 22:2300 ("DVD1A", 19-panel full-section span) + 19:1053 (3-color interlocking stripes):
-// 19 thin 3D panels pinned along their vertical center Y axis inside sealed very-dark-grey pockets.
-// All 19 panels start flush solid black (#000000) and cascade-flip slowly around Y into the
+// Figma 22:2299 / 22:2300 ("DVD1A", 23-panel full-section span) + 19:1053 (3-color interlocking stripes):
+// 23 thin 3D panels pinned along their vertical center Y axis inside sealed very-dark-grey pockets.
+// All 23 panels start flush solid black (#000000) and cascade-flip slowly around Y into the
 // interlocking 3-color diagonal stripe pattern as each panel enters front view on scroll, with
 // continuous gentle stripe drift and heavy grab-and-fling physics.
 const DVD1_START_PX = PH3_SECTION_PX.right;
 
 const PANEL = {
-	count: 19,
+	count: 23,
 	gapPx: 12,
 	blockWidthPx: 85,
 	pitchPx: 97, // 85px panel + 12px gap
@@ -40,9 +41,9 @@ export const DVD1_WINDOW_PX = {
 	widthPx: PANEL.blockWidthPx,
 } as const;
 
-// Scroll-driven reveal choreography for the 19-panel DVD1 span:
-// Panel 0 starts flipping Black -> Stripes when the 3rd panel enters (~2.32 rad), cascading
-// smoothly across all 19 panels with a slow, critically damped spring (always settles 100% flush).
+// Scroll-driven reveal choreography for the 23-panel DVD1 span:
+// Panel 0 starts flipping Black -> Stripes when the 3rd panel enters, cascading
+// smoothly across all 23 panels with a slow, critically damped spring (always settles 100% flush).
 const SCROLL_CHOREO = {
 	revealStartRad: 2.32,
 	revealStaggerRad: 0.084, // Matches ~97px panel angular pitch along the helix
@@ -51,6 +52,12 @@ const SCROLL_CHOREO = {
 	firstArrowTriggerPanel: 6,
 	exitLeadPanels: 2,
 } as const;
+// The last panels sit in the front view at rest, so they start flipped to stripes, then flip to black
+// (same index cascade as the reveal) as the spiral scrolls past the Horizons/Midnight view.
+const RESTING_FLIPPED_FROM = 17;
+const RESTING_UNFLIP_RAD = 0.95;
+const revealStartRad = SCROLL_CHOREO.revealStartRad +
+	(PH3_PAPERS_WIDTH_PX / PANEL.pitchPx) * SCROLL_CHOREO.revealStaggerRad;
 
 // Heavy grab-and-fling stripe physics ported from main:src/components/Sidebar.astro
 const PHYSICS = {
@@ -501,7 +508,7 @@ export class StripeDividerOverlay {
 
 			this.group.add(pivotGroup);
 			this.hitTargets.push(frontMesh, backMesh);
-			const initStep = this.reducedMotion ? 1 : 0;
+			const initStep = this.reducedMotion || k >= RESTING_FLIPPED_FROM ? 1 : 0;
 			this.tiles.push({
 				index: k,
 				arrowPhase: 0,
@@ -706,12 +713,16 @@ export class StripeDividerOverlay {
 		const latestEntry = lastVisiblePanel - (SCROLL_CHOREO.firstArrowTriggerPanel - 1);
 		let anyMoving = false;
 		for (const tile of this.tiles) {
-			const inArrowGroup = tile.index <= latestEntry && tile.index > latestEntry - 3;
-			// Start the return flip while the panel is still visible at the trailing edge.
+			// The far end of the spiral is in frame at rest, so only count entries once scroll has reached DVD1.
+			const inArrowGroup = scrollAngle >= revealStartRad &&
+				tile.index <= latestEntry && tile.index > latestEntry - 3;
 			const pastExit = tile.index < firstVisiblePanel + SCROLL_CHOREO.exitLeadPanels;
 			tile.arrowTarget = Number(scrollActive && inArrowGroup && !pastExit);
-			const revealAt = SCROLL_CHOREO.revealStartRad + tile.index * SCROLL_CHOREO.revealStaggerRad;
-			const face = Number(!pastExit && (scrollAngle >= revealAt || inArrowGroup));
+			const revealAt = revealStartRad + tile.index * SCROLL_CHOREO.revealStaggerRad;
+			// Panels stay flipped to stripes once past DVD1 instead of returning to black.
+			const unflipAt = RESTING_UNFLIP_RAD + (tile.index - RESTING_FLIPPED_FROM) * SCROLL_CHOREO.revealStaggerRad;
+			const restingFlipped = tile.index >= RESTING_FLIPPED_FROM && scrollAngle < unflipAt;
+			const face = Number(restingFlipped || scrollAngle >= revealAt || inArrowGroup);
 			if (tile.targetStep % 2 !== face) {
 				const nextStep = Math.ceil(tile.currentStep);
 				tile.targetStep = nextStep % 2 === face ? nextStep : nextStep + 1;

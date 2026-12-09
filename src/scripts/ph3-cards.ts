@@ -12,7 +12,7 @@ import {
 	type OutwardSurfaceSampler,
 } from './ribbon-content';
 
-// Figma 18:837 ("PH3"): 1348x200 section immediately after PH2.
+// The two experience cards at the start of PH3 (Figma 18:837).
 const CARD_TOP_PX = 8;
 const CARD_HEIGHT_PX = 184;
 const CARD_RADIUS_PX = 8;

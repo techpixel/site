@@ -7,27 +7,38 @@ import {
 	TRICOLOR_CHEVRON,
 } from './dot-matrix';
 import {
-	PH3_SECTION_PX,
+	createProjectMaskUniforms,
+	PROJECT_MOSAIC_MASKS_GLSL,
+	type ProjectMaskUniforms,
+} from './horizons-mask';
+import {
 	RIBBON_HEIGHT_PX,
 	type OutwardSurfaceSampler,
 } from './ribbon-content';
 
-export const WORK_HEADER_PX = {
-	width: PH3_SECTION_PX.right - PH3_SECTION_PX.left,
+export const SECTION_HEADER_PX = {
 	height: 60,
 	border: 4,
 	extraTop: 56, // height - border raised above the standard 200px ribbon top
 } as const;
 
+export interface SectionHeaderSpec {
+	label: string;
+	leftPx: number;
+	widthPx: number;
+	invertMask?: ProjectMaskUniforms;
+}
+
 const MARQUEE = {
-	cols: 59,
-	colorCycleCols: 59 * 3,
-	rows: Math.floor(WORK_HEADER_PX.height / LED_GRID.pitchY),
+	scratchCols: 256,
+	gapBeforeDotCols: 7,
+	dotWidthCols: 4,
+	gapAfterDotCols: 6,
+	rows: Math.floor(SECTION_HEADER_PX.height / LED_GRID.pitchY),
 	initialOffsetCols: 3,
 	colsPerSecond: 18,
 	dotRadius: 0.45,
 	textStartRow: 2,
-	separatorCol: 51,
 	separatorRow: 10,
 } as const;
 
@@ -50,9 +61,11 @@ uniform float uMarqueeOffset;
 uniform vec3 uColor0;
 uniform vec3 uColor1;
 uniform vec3 uColor2;
+uniform float uUseInvertMask;
 varying vec2 vUv;
 
 ${LED_DOT_MASK_GLSL}
+${PROJECT_MOSAIC_MASKS_GLSL}
 
 void main() {
 	vec2 headerPx = vec2(vUv.x, 1.0 - vUv.y) * uHeaderSize;
@@ -77,23 +90,28 @@ void main() {
 	float colorSlot = mod(mod(tileIdx, 3.0) + 3.0, 3.0);
 	vec3 tileColor = colorSlot < 0.5 ? uColor0 : (colorSlot < 1.5 ? uColor1 : uColor2);
 	vec3 ledColor = sampleCell.r > 0.5 ? tileColor : vec3(1.0);
+	if (uUseInvertMask > 0.5) {
+		ledColor = projectMosaicHeaderColor(gl_FragCoord.xy, ledColor);
+	}
 	gl_FragColor = vec4(ledColor, alpha);
 }
 `;
 
 function buildHeaderGeometry(
 	sampler: OutwardSurfaceSampler,
+	leftPx: number,
+	widthPx: number,
 	radialThickness: number,
 	faceHeight: number,
 ): THREE.BufferGeometry {
 	const worldPerPx = faceHeight / RIBBON_HEIGHT_PX;
-	const sStart = PH3_SECTION_PX.left * worldPerPx;
+	const sStart = leftPx * worldPerPx;
 	const sEnd = Math.min(
 		sampler.totalOutwardLength,
-		PH3_SECTION_PX.right * worldPerPx,
+		(leftPx + widthPx) * worldPerPx,
 	);
 	const span = Math.max(0, sEnd - sStart);
-	const uMax = span / (WORK_HEADER_PX.width * worldPerPx);
+	const uMax = span / (widthPx * worldPerPx);
 	const subdivisions = 84;
 
 	const positions: number[] = [];
@@ -104,8 +122,8 @@ function buildHeaderGeometry(
 		const halfB = faceHeight * 0.5;
 		const surfaceOffset = halfA + 0.0022;
 
-		const yBot = halfB - WORK_HEADER_PX.border * worldPerPx;
-		const yTop = yBot + WORK_HEADER_PX.height * worldPerPx;
+		const yBot = halfB - SECTION_HEADER_PX.border * worldPerPx;
+		const yTop = yBot + SECTION_HEADER_PX.height * worldPerPx;
 
 		const topPts: THREE.Vector3[] = [];
 		const botPts: THREE.Vector3[] = [];
@@ -169,36 +187,40 @@ function buildHeaderGeometry(
 	return geometry;
 }
 
-export class WorkHeaderOverlay {
+export class SectionHeaderOverlay {
 	readonly mesh: THREE.Mesh;
-	private readonly cellData = new Uint8Array(MARQUEE.cols * MARQUEE.rows * 4);
-	private readonly cellsTexture: THREE.DataTexture;
+	private readonly label: string;
+	private cellsTexture: THREE.DataTexture;
 	private readonly material: THREE.ShaderMaterial;
 	private readonly reducedMotion: boolean;
 	private readonly onUpdate?: () => void;
+	private colorCycleCols = 3;
 	private marqueeOffsetCols: number = MARQUEE.initialOffsetCols;
 	private lastNow = -Infinity;
 	private disposed = false;
 
 	constructor(
+		spec: SectionHeaderSpec,
 		initialSampler: OutwardSurfaceSampler,
 		radialThickness: number,
 		faceHeight: number,
 		onUpdate?: () => void,
 	) {
+		this.label = spec.label;
 		this.onUpdate = onUpdate;
 		this.reducedMotion =
 			typeof matchMedia === 'function' &&
 			matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 		this.cellsTexture = new THREE.DataTexture(
-			this.cellData,
-			MARQUEE.cols,
+			new Uint8Array(1 * MARQUEE.rows * 4),
+			1,
 			MARQUEE.rows,
 			THREE.RGBAFormat,
 		);
 		this.cellsTexture.needsUpdate = true;
 
+		const maskUniforms = spec.invertMask ?? createProjectMaskUniforms();
 		this.material = new THREE.ShaderMaterial({
 			vertexShader: VERT_SHADER,
 			fragmentShader: FRAG_SHADER,
@@ -207,21 +229,25 @@ export class WorkHeaderOverlay {
 			uniforms: {
 				uCellsMap: { value: this.cellsTexture },
 				uHeaderSize: {
-					value: new THREE.Vector2(WORK_HEADER_PX.width, WORK_HEADER_PX.height),
+					value: new THREE.Vector2(spec.widthPx, SECTION_HEADER_PX.height),
 				},
-				uTileSize: { value: new THREE.Vector2(MARQUEE.cols, MARQUEE.rows) },
+				uTileSize: { value: new THREE.Vector2(1, MARQUEE.rows) },
 				uDotPitch: { value: new THREE.Vector2(LED_GRID.pitchX, LED_GRID.pitchY) },
 				uDotRadius: { value: MARQUEE.dotRadius },
-				uBorder: { value: WORK_HEADER_PX.border },
+				uBorder: { value: SECTION_HEADER_PX.border },
 				uMarqueeOffset: { value: this.marqueeOffsetCols },
 				uColor0: { value: TRICOLOR_CHEVRON.colors[0] },
 				uColor1: { value: TRICOLOR_CHEVRON.colors[1] },
 				uColor2: { value: TRICOLOR_CHEVRON.colors[2] },
+				uUseInvertMask: { value: spec.invertMask ? 1 : 0 },
+				...maskUniforms,
 			},
 		});
 
 		const geometry = buildHeaderGeometry(
 			initialSampler,
+			spec.leftPx,
+			spec.widthPx,
 			radialThickness,
 			faceHeight,
 		);
@@ -235,25 +261,58 @@ export class WorkHeaderOverlay {
 		await loadLuminatorFont();
 		if (this.disposed) return;
 
-		bakeLuminatorLine(
-			{ text: 'WORK', rgb: [255, 255, 255], startRow: MARQUEE.textStartRow },
-			this.cellData,
-			MARQUEE,
+		const scratch = new Uint8Array(MARQUEE.scratchCols * MARQUEE.rows * 4);
+		const maxCol = bakeLuminatorLine(
+			{ text: this.label, rgb: [255, 255, 255], startRow: MARQUEE.textStartRow },
+			scratch,
+			{ cols: MARQUEE.scratchCols, rows: MARQUEE.rows },
 		);
+
+		const textCols = maxCol + 1;
+		const dotLeft = textCols + MARQUEE.gapBeforeDotCols;
+		const tileCols = Math.min(
+			MARQUEE.scratchCols,
+			dotLeft + MARQUEE.dotWidthCols + MARQUEE.gapAfterDotCols,
+		);
+
+		const cellData = new Uint8Array(tileCols * MARQUEE.rows * 4);
+		for (let row = 0; row < MARQUEE.rows; row++) {
+			const srcOffset = row * MARQUEE.scratchCols * 4;
+			const dstOffset = row * tileCols * 4;
+			cellData.set(
+				scratch.subarray(srcOffset, srcOffset + tileCols * 4),
+				dstOffset,
+			);
+		}
+
 		// Rounded 4x4 LED separator dot (r=0 signals neutral white in the fragment shader)
-		for (let dy = 0; dy < 4; dy++) {
-			for (let dx = 0; dx < 4; dx++) {
+		for (let dy = 0; dy < MARQUEE.dotWidthCols; dy++) {
+			for (let dx = 0; dx < MARQUEE.dotWidthCols; dx++) {
 				if ((dx === 0 || dx === 3) && (dy === 0 || dy === 3)) continue;
 				const row = MARQUEE.separatorRow - 2 + dy;
-				const col = MARQUEE.separatorCol - 2 + dx;
-				const idx = (row * MARQUEE.cols + col) * 4;
-				this.cellData[idx] = 0;
-				this.cellData[idx + 1] = 0;
-				this.cellData[idx + 2] = 0;
-				this.cellData[idx + 3] = 255;
+				const col = dotLeft + dx;
+				if (row < 0 || row >= MARQUEE.rows || col < 0 || col >= tileCols) continue;
+				const idx = (row * tileCols + col) * 4;
+				cellData[idx] = 0;
+				cellData[idx + 1] = 0;
+				cellData[idx + 2] = 0;
+				cellData[idx + 3] = 255;
 			}
 		}
-		this.cellsTexture.needsUpdate = true;
+
+		const nextTexture = new THREE.DataTexture(
+			cellData,
+			tileCols,
+			MARQUEE.rows,
+			THREE.RGBAFormat,
+		);
+		nextTexture.needsUpdate = true;
+
+		this.cellsTexture.dispose();
+		this.cellsTexture = nextTexture;
+		this.colorCycleCols = tileCols * 3;
+		this.material.uniforms.uCellsMap.value = nextTexture;
+		this.material.uniforms.uTileSize.value.set(tileCols, MARQUEE.rows);
 		this.onUpdate?.();
 	}
 
@@ -273,7 +332,7 @@ export class WorkHeaderOverlay {
 
 		this.marqueeOffsetCols =
 			(this.marqueeOffsetCols + (dt / 1000) * MARQUEE.colsPerSecond) %
-			MARQUEE.colorCycleCols;
+			this.colorCycleCols;
 		const uniform = this.material.uniforms.uMarqueeOffset;
 		const column = Math.floor(this.marqueeOffsetCols);
 		if (uniform.value !== column) {

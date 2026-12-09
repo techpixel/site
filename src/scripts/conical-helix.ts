@@ -1,4 +1,3 @@
-import { timeline } from '../timeline/timeline.svelte';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
@@ -18,10 +17,23 @@ import { ScrollHintOverlay } from './scroll-hint';
 import { Ph2ArrowsOverlay } from './ph2-arrows';
 import { SocialStickersOverlay } from './social-stickers';
 import { Ph3CardsOverlay } from './ph3-cards';
-import type { CardPopoverHover } from './card-popover';
-import { WORK_HEADER_PX, WorkHeaderOverlay } from './work-header';
+import { Ph3PapersOverlay } from './ph3-papers';
+import { FIXED_PROJECT_POPOVERS, PROJECT_FACE_ANGLE, type CardPopoverHover, type FixedProjectId } from './card-popover';
+import { SECTION_HEADER_PX, SectionHeaderOverlay } from './work-header';
 import { DVD1_WINDOW_PX, StripeDividerOverlay } from './stripe-divider';
+import {
+	createProjectMaskUniforms,
+	PROJECT_MOSAIC_MASKS_GLSL,
+	projectMaskUniform,
+} from './horizons-mask';
 import { PJ1_LEFT_PX, PJ1_WIDTH_PX, Pj1HorizonsOverlay } from './pj1-horizons';
+import { PJ2_LEFT_PX, PJ2_WIDTH_PX, Pj2MidnightOverlay } from './pj2-midnight';
+import { BLOOM_PROJECT, PJ3_LEFT_PX, PJ3_WIDTH_PX } from './pj3-bloom';
+import { PROJECTS_END_PX, PJ4_LEFT_PX, PJ4_WIDTH_PX, WARP_PROJECT } from './pj4-warp';
+import { RibbonProjectOverlay } from './ribbon-project-overlay';
+import { BacksideOverlay } from './backside-overlay';
+import { PH4_SECTION_PX, Ph4Overlay } from './ph4-bento';
+import { DVD2_SECTION_PX, Dvd2FlipDotsOverlay } from './dvd2-flipdots';
 
 const COIL_CONFIG: HelixConfig = {
 	turns: 3,
@@ -291,11 +303,13 @@ function buildConicalHelixData(cfg: HelixConfig): HelixMeshData {
 		},
 	};
 
-	// Build longitudinal helix spans so PH3 steps up into a 256px-tall spiral section
-	// that carries the Work marquee directly on its black outward face.
-	const extraTopWorld = WORK_HEADER_PX.extraTop * worldPerPx;
-	const tWorkStart = findTAtArc(PH3_SECTION_PX.left * worldPerPx);
-	const tWorkEnd = findTAtArc(PH3_SECTION_PX.right * worldPerPx);
+	// Build longitudinal helix spans so PH3 (Work) and PJ1 (Projects/Horizons) step up into
+	// 256px-tall spiral sections that carry their LED marquees directly on the black outward face.
+	const extraTopWorld = SECTION_HEADER_PX.extraTop * worldPerPx;
+	const raisedSections = [
+		{ leftPx: PH3_SECTION_PX.left, rightPx: PH3_SECTION_PX.right },
+		{ leftPx: PJ1_LEFT_PX, rightPx: PROJECTS_END_PX },
+	];
 
 	interface SpanRing {
 		ring: THREE.Vector3[];
@@ -361,17 +375,26 @@ function buildConicalHelixData(cfg: HelixConfig): HelixMeshData {
 		return result;
 	};
 
-	const spans: { rings: SpanRing[]; raised: boolean }[] = [
-		{ rings: collectSpanRings(0, tWorkStart, 0, false), raised: false },
-		{
-			rings: collectSpanRings(tWorkStart, tWorkEnd, PH3_SECTION_PX.left * worldPerPx, true),
-			raised: true,
-		},
-		{
-			rings: collectSpanRings(tWorkEnd, 1, PH3_SECTION_PX.right * worldPerPx, false),
-			raised: false,
-		},
-	];
+	const spans: { rings: SpanRing[]; raised: boolean }[] = [];
+	let cursorT = 0;
+	let cursorArc = 0;
+	for (const section of raisedSections) {
+		const startArc = section.leftPx * worldPerPx;
+		const endArc = Math.min(totalOutwardLength, section.rightPx * worldPerPx);
+		const tStart = findTAtArc(startArc);
+		const tEnd = findTAtArc(endArc);
+		if (tStart > cursorT + 1e-6) {
+			spans.push({ rings: collectSpanRings(cursorT, tStart, cursorArc, false), raised: false });
+		}
+		if (tEnd > tStart + 1e-6) {
+			spans.push({ rings: collectSpanRings(tStart, tEnd, startArc, true), raised: true });
+		}
+		cursorT = tEnd;
+		cursorArc = endArc;
+	}
+	if (cursorT < 1 - 1e-6) {
+		spans.push({ rings: collectSpanRings(cursorT, 1, cursorArc, false), raised: false });
+	}
 
 	const outwardPos: number[] = [];
 	const outwardUv: number[] = [];
@@ -437,7 +460,7 @@ function buildConicalHelixData(cfg: HelixConfig): HelixMeshData {
 				pushTri(target, v00, v11, v10);
 
 				if (f === 0) {
-					const topRow = span.raised ? -WORK_HEADER_PX.extraTop : 0;
+					const topRow = span.raised ? -SECTION_HEADER_PX.extraTop : 0;
 					const row0 = r0[0].y >= r0[1].y ? topRow : RIBBON_HEIGHT_PX;
 					const row1 = r0[0].y >= r0[1].y ? RIBBON_HEIGHT_PX : topRow;
 					outwardUv.push(
@@ -478,14 +501,19 @@ function buildConicalHelixData(cfg: HelixConfig): HelixMeshData {
 		pushEdge(d, a);
 	};
 
-	// Step-up cap at PH3 start and step-down cap at PH3 end
-	const span0Last = spans[0].rings[spans[0].rings.length - 1];
-	const span1First = spans[1].rings[0];
-	pushStepCap(span0Last, span1First, span0Last.tangent.clone().negate());
-
-	const span1Last = spans[1].rings[spans[1].rings.length - 1];
-	const span2First = spans[2].rings[0];
-	pushStepCap(span1Last, span2First, span1Last.tangent);
+	// Step-up and step-down caps at every raised section boundary
+	for (let i = 0; i < spans.length - 1; i++) {
+		const prev = spans[i];
+		const next = spans[i + 1];
+		if (prev.raised === next.raised) continue;
+		const prevLast = prev.rings[prev.rings.length - 1];
+		const nextFirst = next.rings[0];
+		if (!prev.raised && next.raised) {
+			pushStepCap(prevLast, nextFirst, prevLast.tangent.clone().negate());
+		} else {
+			pushStepCap(prevLast, nextFirst, prevLast.tangent);
+		}
+	}
 
 	// Start cap (t = 0, outward normal = -T) -> WHITE
 	const startRing = spans[0].rings[0].ring;
@@ -493,7 +521,8 @@ function buildConicalHelixData(cfg: HelixConfig): HelixMeshData {
 	pushTri(otherPos, startRing[0], startRing[2], startRing[1]);
 
 	// End cap (t = 1, outward normal = +T) -> WHITE
-	const endRing = spans[2].rings[spans[2].rings.length - 1].ring;
+	const lastSpan = spans[spans.length - 1];
+	const endRing = lastSpan.rings[lastSpan.rings.length - 1].ring;
 	pushTri(otherPos, endRing[0], endRing[1], endRing[2]);
 	pushTri(otherPos, endRing[0], endRing[2], endRing[3]);
 
@@ -705,11 +734,6 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 
 	const data: HelixMeshData = buildConicalHelixData(COIL_CONFIG);
 	const scrollDirSign = COIL_CONFIG.reverse ? 1 : -1;
-	const ribbonAzimuth = (leftPx: number) => {
-		const arc = leftPx * COIL_CONFIG.faceHeight / RIBBON_HEIGHT_PX;
-		const { center } = data.outwardSampler.sampleAtOutwardArc(arc);
-		return Math.atan2(center.x, center.z);
-	};
 
 	setCameraSpherical(
 		CAMERA_CONFIG.distance,
@@ -722,8 +746,11 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 	const helixGroup = new THREE.Group();
 	scene.add(helixGroup);
 
+	// All visible project masks cut through the spiral and preserve its wireframe.
+	const projectMaskUniforms = createProjectMaskUniforms();
+
 	// Solid black outward face (opens a panel's 85px slot ONLY while that specific panel is mid-flip;
-	// every resting panel sits on a 100% airtight black surface with zero interior bay bleed)
+	// discards inside the screen-parallel Horizons mosaic mask so the spiral reads as a wireframe)
 	const initialSlotFlags = new Float32Array(DVD1_WINDOW_PX.count);
 	const outwardMaterial = new THREE.ShaderMaterial({
 		vertexShader: /* glsl */ `
@@ -738,7 +765,11 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			uniform vec2 uSlotMetrics;
 			uniform float uSlotOpen[${DVD1_WINDOW_PX.count}];
 			varying vec2 vRibbonPx;
+			${PROJECT_MOSAIC_MASKS_GLSL}
 			void main() {
+				if (projectMosaicCoverage(gl_FragCoord.xy) > 0.5) {
+					discard;
+				}
 				if (
 					vRibbonPx.x > uHoleRect.x &&
 					vRibbonPx.x < uHoleRect.y &&
@@ -773,40 +804,127 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 				value: new THREE.Vector2(DVD1_WINDOW_PX.pitchPx, DVD1_WINDOW_PX.widthPx),
 			},
 			uSlotOpen: { value: initialSlotFlags },
+			...projectMaskUniforms,
 		},
 		polygonOffset: true,
 		polygonOffsetFactor: 2,
 		polygonOffsetUnits: 2,
 	});
 
-	const otherFacesMaterial = new THREE.MeshBasicMaterial({
-		color: 0xffffff,
+	const otherFacesMaterial = new THREE.ShaderMaterial({
+		vertexShader: /* glsl */ `
+			void main() {
+				gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+			}
+		`,
+		fragmentShader: /* glsl */ `
+			${PROJECT_MOSAIC_MASKS_GLSL}
+			void main() {
+				if (projectMosaicCoverage(gl_FragCoord.xy) > 0.5) {
+					discard;
+				}
+				gl_FragColor = vec4(1.0, 1.0, 1.0, 1.0);
+			}
+		`,
+		uniforms: {
+			...projectMaskUniforms,
+		},
 		polygonOffset: true,
 		polygonOffsetFactor: 2,
 		polygonOffsetUnits: 2,
 	});
 
-	// Crisp constant-pixel-width black edges (hardware MSAA handles smoothing without slow alphaToCoverage resolve)
+	// Crisp constant-pixel-width black edges (transparent: true so renderOrder=1 draws after portalBgMesh=0.52)
 	const edgeMaterial = new LineMaterial({
 		color: 0x000000,
 		linewidth: EDGE_WIDTH,
 		worldUnits: false,
 		alphaToCoverage: false,
+		transparent: true,
 		depthTest: true,
 		depthWrite: false,
 	});
 	edgeMaterial.resolution.set(initialSize.width, initialSize.height);
+	// Edges inside a project mask flip to white when that project's header is light (PJ4 Warp).
+	edgeMaterial.uniforms.uProjectMasks = projectMaskUniforms.uProjectMasks;
+	edgeMaterial.fragmentShader = edgeMaterial.fragmentShader
+		.replace('void main() {', `${PROJECT_MOSAIC_MASKS_GLSL}\nvoid main() {`)
+		.replace(
+			'gl_FragColor = vec4( diffuseColor.rgb, alpha );',
+			`vec3 maskTone = projectMosaicHeaderColor(gl_FragCoord.xy, diffuseColor.rgb);
+			vec3 edgeRgb = dot(maskTone, vec3(0.299, 0.587, 0.114)) > 0.5 ? vec3(1.0) : diffuseColor.rgb;
+			gl_FragColor = vec4( edgeRgb, alpha );`,
+		);
+	edgeMaterial.needsUpdate = true;
 
 	const outwardMesh = new THREE.Mesh(data.outwardGeometry, outwardMaterial);
 	const otherFacesMesh = new THREE.Mesh(
 		data.otherFacesGeometry,
 		otherFacesMaterial,
 	);
+
+	// Depth-only hidden-line occluder inside the project mosaic masks: writes front-coil depth
+	// (no color) right after portalBgMesh (0.52) so hidden inner/back edges of the prism are
+	// cleanly removed just like on the opaque parts of the spiral.
+	const wireframeDepthMaterial = new THREE.ShaderMaterial({
+		vertexShader: /* glsl */ `
+			void main() {
+				gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+			}
+		`,
+		fragmentShader: /* glsl */ `
+			${PROJECT_MOSAIC_MASKS_GLSL}
+			void main() {
+				if (projectMosaicCoverage(gl_FragCoord.xy) < 0.5) {
+					discard;
+				}
+				gl_FragColor = vec4(0.0);
+			}
+		`,
+		uniforms: {
+			...projectMaskUniforms,
+		},
+		transparent: true,
+		colorWrite: false,
+		depthTest: true,
+		depthWrite: true,
+		polygonOffset: true,
+		polygonOffsetFactor: 2,
+		polygonOffsetUnits: 2,
+	});
+	const outwardDepthMesh = new THREE.Mesh(
+		data.outwardGeometry,
+		wireframeDepthMaterial,
+	);
+	const otherFacesDepthMesh = new THREE.Mesh(
+		data.otherFacesGeometry,
+		wireframeDepthMaterial,
+	);
+	outwardDepthMesh.renderOrder = 0.54;
+	otherFacesDepthMesh.renderOrder = 0.54;
+
 	const staticEdgeGeo = new LineSegmentsGeometry();
 	staticEdgeGeo.setPositions(data.staticEdgePositions);
 	const staticEdges = new LineSegments2(staticEdgeGeo, edgeMaterial);
 	staticEdges.renderOrder = 1;
-	helixGroup.add(outwardMesh, otherFacesMesh, staticEdges);
+	helixGroup.add(
+		outwardMesh,
+		otherFacesMesh,
+		outwardDepthMesh,
+		otherFacesDepthMesh,
+		staticEdges,
+	);
+
+	// Static black-on-white backside artwork on the inner (-U) face (Figma 49:5222 / 49:5240 / 49:5259 / 49:5272)
+	const backsideOverlay = new BacksideOverlay(
+		renderer,
+		data.outwardSampler,
+		COIL_CONFIG.radialThickness,
+		COIL_CONFIG.faceHeight,
+		projectMaskUniforms,
+		requestRender,
+	);
+	helixGroup.add(backsideOverlay.group);
 
 	// HTML/CSS band rasterized onto the curved outward face with raycasted hover & click
 	const bandSourceEl = document.getElementById('band-source');
@@ -875,9 +993,22 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		requestRender,
 	);
 	helixGroup.add(ph3Cards.group);
+	const ph3Papers = new Ph3PapersOverlay(
+		renderer,
+		data.outwardSampler,
+		COIL_CONFIG.radialThickness,
+		COIL_CONFIG.faceHeight,
+		requestRender,
+	);
+	helixGroup.add(ph3Papers.group);
 
 	// Work marquee across the full width of the raised PH3 spiral section.
-	const workHeader = new WorkHeaderOverlay(
+	const workHeader = new SectionHeaderOverlay(
+		{
+			label: 'WORK',
+			leftPx: PH3_SECTION_PX.left,
+			widthPx: PH3_SECTION_PX.right - PH3_SECTION_PX.left,
+		},
 		data.outwardSampler,
 		COIL_CONFIG.radialThickness,
 		COIL_CONFIG.faceHeight,
@@ -895,7 +1026,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 	outwardMaterial.uniforms.uSlotOpen.value = stripeDivider.slotOpenFlags;
 	helixGroup.add(stripeDivider.group);
 
-	// Hack Club Horizons project banner + rising orange header (Figma 19:1072 + 32:2970) after DVD1
+	// Project artwork across the raised Projects section.
 	const pj1Horizons = new Pj1HorizonsOverlay(
 		renderer,
 		data.outwardSampler,
@@ -904,6 +1035,143 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		requestRender,
 	);
 	helixGroup.add(pj1Horizons.group);
+	const pj2Midnight = new Pj2MidnightOverlay(
+		renderer,
+		data.outwardSampler,
+		COIL_CONFIG.radialThickness,
+		COIL_CONFIG.faceHeight,
+		requestRender,
+	);
+	helixGroup.add(pj2Midnight.group);
+	const pj3Bloom = new RibbonProjectOverlay(
+		renderer,
+		data.outwardSampler,
+		COIL_CONFIG.radialThickness,
+		COIL_CONFIG.faceHeight,
+		BLOOM_PROJECT,
+		requestRender,
+	);
+	helixGroup.add(pj3Bloom.group);
+	const pj4Warp = new RibbonProjectOverlay(
+		renderer,
+		data.outwardSampler,
+		COIL_CONFIG.radialThickness,
+		COIL_CONFIG.faceHeight,
+		WARP_PROJECT,
+		requestRender,
+	);
+	helixGroup.add(pj4Warp.group);
+	const moreProjectsLink = document.querySelector<HTMLAnchorElement>('#more-projects');
+	const dvd2 = moreProjectsLink
+		? new Ph4Overlay(
+			data.outwardSampler,
+			COIL_CONFIG.radialThickness,
+			COIL_CONFIG.faceHeight,
+			projectMaskUniforms,
+			moreProjectsLink,
+			requestRender,
+		)
+		: null;
+	if (dvd2) helixGroup.add(dvd2.mesh);
+	const flipDots = new Dvd2FlipDotsOverlay(
+		data.outwardSampler,
+		COIL_CONFIG.radialThickness,
+		COIL_CONFIG.faceHeight,
+		projectMaskUniforms,
+		requestRender,
+	);
+	helixGroup.add(flipDots.mesh);
+	const projectsHeader = new SectionHeaderOverlay(
+		{
+			label: 'PROJECTS',
+			leftPx: PJ1_LEFT_PX,
+			widthPx: PROJECTS_END_PX - PJ1_LEFT_PX,
+			invertMask: projectMaskUniforms,
+		},
+		data.outwardSampler,
+		COIL_CONFIG.radialThickness,
+		COIL_CONFIG.faceHeight,
+		requestRender,
+	);
+	helixGroup.add(projectsHeader.mesh);
+
+	const scrollAngleAtRibbonPosition = (positionPx: number) => {
+		const arc = positionPx * COIL_CONFIG.faceHeight / RIBBON_HEIGHT_PX;
+		const { center } = data.outwardSampler.sampleAtOutwardArc(arc);
+		const startAngle = THREE.MathUtils.degToRad(CAMERA_CONFIG.startRot);
+		return (Math.atan2(center.x, center.z) - startAngle) * scrollDirSign;
+	};
+	const firstProjectStartAngle = THREE.MathUtils.euclideanModulo(
+		scrollAngleAtRibbonPosition(PJ1_LEFT_PX),
+		2 * Math.PI,
+	);
+	let previousCenterAngle = firstProjectStartAngle;
+	const projectPortals = ([
+		{ id: 'horizons', portal: pj1Horizons, leftPx: PJ1_LEFT_PX, widthPx: PJ1_WIDTH_PX },
+		{ id: 'midnight', portal: pj2Midnight, leftPx: PJ2_LEFT_PX, widthPx: PJ2_WIDTH_PX },
+		{ id: 'bloom', portal: pj3Bloom, leftPx: PJ3_LEFT_PX, widthPx: PJ3_WIDTH_PX },
+		{ id: 'warp', portal: pj4Warp, leftPx: PJ4_LEFT_PX, widthPx: PJ4_WIDTH_PX },
+	] as const).map(({ id, portal, leftPx, widthPx }) => {
+		const angle = scrollAngleAtRibbonPosition(leftPx + widthPx * 0.5);
+		// Keep the centers in ribbon order even when the azimuth wraps around a full turn.
+		const centerAngle = previousCenterAngle + THREE.MathUtils.euclideanModulo(
+			angle - previousCenterAngle,
+			2 * Math.PI,
+		);
+		previousCenterAngle = centerAngle;
+		return { id, portal, centerAngle };
+	});
+	const firstProjectAngle = projectPortals[0].centerAngle;
+	const lastProjectAngle = projectPortals[projectPortals.length - 1].centerAngle;
+	const dvd2CenterAngle = lastProjectAngle + THREE.MathUtils.euclideanModulo(
+		scrollAngleAtRibbonPosition(PH4_SECTION_PX.left + PH4_SECTION_PX.width / 2) - lastProjectAngle,
+		2 * Math.PI,
+	);
+	// Ribbon pixels travelled per radian of scroll: one turn of the coil is 2πr of face length.
+	const RIBBON_PX_PER_RAD = COIL_CONFIG.radius * RIBBON_HEIGHT_PX / COIL_CONFIG.faceHeight;
+	const flipDotsCenterAngle = lastProjectAngle + THREE.MathUtils.euclideanModulo(
+		scrollAngleAtRibbonPosition(DVD2_SECTION_PX.left + DVD2_SECTION_PX.width / 2) - lastProjectAngle,
+		2 * Math.PI,
+	);
+	const morphScrollAngle = firstProjectAngle - firstProjectStartAngle;
+	const morphProgress = (startAngle: number) =>
+		THREE.MathUtils.clamp((currentScrollAngle - startAngle) / morphScrollAngle, 0, 1);
+	const handoffProgress = (outgoingAngle: number, incomingAngle: number) =>
+		morphProgress((outgoingAngle + incomingAngle - morphScrollAngle) * 0.5);
+	projectMaskUniforms.uProjectMasks.value = projectPortals.map(({ portal }) => projectMaskUniform(portal.maskUniforms));
+	const syncProjectPortals = (): FixedProjectId | null => {
+		let active = projectPortals[0];
+		const betweenProjects = currentScrollAngle >= firstProjectAngle && currentScrollAngle <= lastProjectAngle;
+		for (const [index, project] of projectPortals.entries()) {
+			const previous = projectPortals[index - 1];
+			const next = projectPortals[index + 1];
+			let transitionReveal = 0;
+			if (betweenProjects) {
+				if (currentScrollAngle <= project.centerAngle && previous) {
+					transitionReveal = handoffProgress(previous.centerAngle, project.centerAngle);
+				} else if (currentScrollAngle >= project.centerAngle && next) {
+					transitionReveal = 1 - handoffProgress(project.centerAngle, next.centerAngle);
+				}
+			} else if (index === 0 && currentScrollAngle < firstProjectAngle) {
+				transitionReveal = morphProgress(firstProjectStartAngle);
+			}
+			project.portal.syncCamera(camera, renderer, transitionReveal);
+			if (
+				project.portal.maskUniforms.uMaskReveal.value >
+				active.portal.maskUniforms.uMaskReveal.value
+			) {
+				active = project;
+			}
+		}
+		if (betweenProjects) {
+			return projectPortals.reduce((nearest, project) =>
+				Math.abs(project.centerAngle - currentScrollAngle) <=
+				Math.abs(nearest.centerAngle - currentScrollAngle) ? project : nearest,
+			).id;
+		}
+		return active.portal.isPortalInView ? active.id : null;
+	};
+	syncProjectPortals();
 	stripeDivider.setScrollAngle(currentScrollAngle, camera);
 
 	// Morphing white banner (Figma 14:434 -> 17:541) with shader-animated wordmark & dot color cycle
@@ -1023,8 +1291,9 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			CAMERA_CONFIG.offsetY,
 		);
 		camera.updateMatrixWorld();
+		syncProjectPortals();
 		stripeDivider.setScrollAngle(currentScrollAngle, camera, arrowsScrollActive);
-		needsRender = true;
+		requestRender();
 	};
 	window.addEventListener('resize', onResize);
 	const resizeObserver = new ResizeObserver(onResize);
@@ -1036,39 +1305,29 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 	const pitchPerRad =
 		COIL_CONFIG.height / (Math.PI * 2 * Math.max(0.5, COIL_CONFIG.turns));
 
-	// A boundary is reached when its ribbon edge faces the camera. Unwrap successive
-	// azimuths so the divider and project keep their order across a full turn.
-	let previousAngle = CAMERA_CONFIG.startRot * Math.PI / 180;
-	let travel = 0;
-	function phaseBoundary(leftPx: number) {
-		const angle = ribbonAzimuth(leftPx);
-		const delta = angle - previousAngle;
-		travel += Math.atan2(Math.sin(delta), Math.cos(delta)) * scrollDirSign;
-		previousAngle = angle;
-		return maxScrollAngle ? THREE.MathUtils.clamp(travel / maxScrollAngle * 100, 0, 100) : 0;
-	}
-	const ph2 = phaseBoundary(PH2_SECTION_PX.left);
-	const ph3 = phaseBoundary(PH3_SECTION_PX.left);
-	const divider = phaseBoundary(PH3_SECTION_PX.right);
-	const project = phaseBoundary(PJ1_LEFT_PX);
-	timeline.phases = [
-		{ id: 'PH1', label: 'Introduction', start: 0, end: ph2 },
-		{ id: 'PH2', label: 'Social links', start: ph2, end: ph3 },
-		{ id: 'PH3', label: 'Work', start: ph3, end: divider },
-		{ id: 'DVD1', label: 'Stripe divider', start: divider, end: project },
-		{ id: 'PJ1', label: 'Horizons', start: project, end: phaseBoundary(PJ1_LEFT_PX + PJ1_WIDTH_PX) },
-	];
-	timeline.position = 0;
-	let seeking = false;
-	timeline.onSeek = (percent) => {
-		targetScrollAngle = maxScrollAngle * percent / 100;
-		seeking = true;
-		lastWheelTime = performance.now();
-		scrollHint.acknowledgeScroll(lastWheelTime);
-		scheduleFrame();
+	// Show the site wordmark when the start of the social links faces the camera.
+	const socialLinksArc = PH2_SECTION_PX.left * COIL_CONFIG.faceHeight / RIBBON_HEIGHT_PX;
+	const { center } = data.outwardSampler.sampleAtOutwardArc(socialLinksArc);
+	const delta = Math.atan2(center.x, center.z) - THREE.MathUtils.degToRad(CAMERA_CONFIG.startRot);
+	const wordmarkExitAngle = THREE.MathUtils.clamp(
+		Math.atan2(Math.sin(delta), Math.cos(delta)) * scrollDirSign,
+		0,
+		maxScrollAngle,
+	);
+	const siteWordmarkEl = document.getElementById('site-wordmark');
+	let siteWordmarkVisible = false;
+	const syncSiteWordmark = () => {
+		const visible = currentScrollAngle >= wordmarkExitAngle;
+		if (visible === siteWordmarkVisible) return;
+		siteWordmarkVisible = visible;
+		if (siteWordmarkEl) {
+			siteWordmarkEl.dataset.visible = visible ? 'true' : 'false';
+			siteWordmarkEl.setAttribute('aria-hidden', visible ? 'false' : 'true');
+		}
 	};
+	syncSiteWordmark();
+
 	const onWheel = (e: WheelEvent) => {
-		if (e.target instanceof Element && e.target.closest('.tl-root, .tl-theme, .tl-comments')) return;
 		e.preventDefault();
 		let delta = e.deltaY;
 		if (e.deltaMode === WheelEvent.DOM_DELTA_LINE) delta *= 16;
@@ -1090,31 +1349,6 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 	window.addEventListener('wheel', onWheel, { passive: false });
 
 	const occluders: THREE.Object3D[] = [outwardMesh, otherFacesMesh];
-	timeline.captureArea = (area) => {
-		const x = (area.x + area.width / 2) * window.innerWidth;
-		const y = (area.y + area.height / 2) * window.innerHeight;
-		const args = [x, y, canvas, camera, occluders] as const;
-		const target = socialStickers.handlePointerMove(...args)?.replace(' ↗', '') ??
-			ph3Cards.handlePointerMove(...args)?.label ??
-			pj1Horizons.handlePointerMove(...args)?.popover.title ??
-			(stripeDivider.handleHover(...args) ? 'Stripe divider' : 'Selected area');
-
-		// Read the WebGL drawing buffer immediately after rendering, before it is cleared.
-		const thumb = document.createElement('canvas');
-		const scale = Math.min(224 / (area.width * canvas.width), 144 / (area.height * canvas.height), 1);
-		thumb.width = Math.max(1, Math.round(area.width * canvas.width * scale));
-		thumb.height = Math.max(1, Math.round(area.height * canvas.height * scale));
-		const ctx = thumb.getContext('2d');
-		if (!ctx) return { target };
-		try {
-			renderer.render(scene, camera);
-			ctx.drawImage(canvas, area.x * canvas.width, area.y * canvas.height,
-				area.width * canvas.width, area.height * canvas.height, 0, 0, thumb.width, thumb.height);
-			return { target, preview: thumb.toDataURL('image/webp', 0.78) };
-		} catch {
-			return { target };
-		}
-	};
 
 	let pointerDownPos: { x: number; y: number } | null = null;
 	let lastPointerPos: { x: number; y: number } | null = null;
@@ -1123,6 +1357,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 	const cursorBadgeEl =
 		cursorPillEl?.querySelector<HTMLElement>('.cursor-pill-badge') ?? null;
 	let activeCursorLabel: string | null = null;
+	let copiedUntil = 0;
 
 	const cardPopoverEl = document.getElementById('card-popover');
 	const cardPopoverSurfaceEl =
@@ -1134,9 +1369,17 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 	const cardPopoverImgEl =
 		cardPopoverEl?.querySelector<HTMLImageElement>('.card-popover-media img') ??
 		null;
+	const projectPopoverEl = document.getElementById('project-popover');
+	const projectPopoverPanels = projectPopoverEl?.querySelectorAll<HTMLElement>('.card-popover-panel');
+	const projectPopoverMedia = projectPopoverEl?.querySelector<HTMLElement>('.project-popover-media');
+	const projectBillboard = projectPopoverMedia?.querySelector<HTMLElement>('.project-popover-billboard');
+	const projectStills = projectPopoverMedia?.querySelectorAll<HTMLImageElement>('.project-popover-still');
+	const projectPopoverIds = Object.keys(FIXED_PROJECT_POPOVERS);
 	const reducedMotion =
 		typeof matchMedia === 'function' &&
 		matchMedia('(prefers-reduced-motion: reduce)').matches;
+	let fixedProjectId: FixedProjectId | null = null;
+	let projectFlip = 0;
 	let activePopoverId: CardPopoverHover['id'] | null = null;
 	let popoverVisible = false;
 	let popoverHideTimer: number | null = null;
@@ -1170,6 +1413,14 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		}
 	};
 
+	ph3Papers.onCopy = () => {
+		copiedUntil = performance.now() + 1400;
+		updateCursorPill('Copied ✓', lastPointerPos?.x ?? 0, lastPointerPos?.y ?? 0);
+		window.setTimeout(() => {
+			if (activeCursorLabel === 'Copied ✓') updateCursorPill(null, 0, 0);
+		}, 1400);
+	};
+
 	const clearPopoverHideTimer = () => {
 		if (popoverHideTimer !== null) {
 			window.clearTimeout(popoverHideTimer);
@@ -1178,47 +1429,51 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 	};
 
 	const updateCardPopover = (
-		hover: CardPopoverHover | null,
+		card: CardPopoverHover | null,
 		immediateHide = false,
 	) => {
 		if (!cardPopoverEl || !cardPopoverSurfaceEl) return;
-		if (hover) {
+		if (card) {
 			clearPopoverHideTimer();
 			const wasVisible = popoverVisible;
 			const switchedCard =
-				wasVisible && activePopoverId !== null && hover.id !== activePopoverId;
+				wasVisible && activePopoverId !== null && card.id !== activePopoverId;
 
-			if (hover.id !== activePopoverId) {
+			if (card.id !== activePopoverId) {
 				if (cardPopoverTitleEl) {
-					cardPopoverTitleEl.textContent = hover.popover.title;
+					cardPopoverTitleEl.textContent = card.popover.title;
 				}
 				if (cardPopoverDescEl) {
-					cardPopoverDescEl.textContent = hover.popover.description;
+				cardPopoverDescEl.textContent = card.popover.description ?? '';
 				}
 				if (cardPopoverImgEl) {
-					if (cardPopoverImgEl.getAttribute('src') !== hover.popover.imageSrc) {
-						cardPopoverImgEl.src = hover.popover.imageSrc;
+					if (cardPopoverImgEl.getAttribute('src') !== card.popover.imageSrc) {
+						cardPopoverImgEl.src = card.popover.imageSrc;
 					}
-					cardPopoverImgEl.alt = hover.popover.imageAlt;
+					cardPopoverImgEl.alt = card.popover.imageAlt;
 				}
 				if (switchedCard && !reducedMotion) {
 					cardPopoverSurfaceEl.classList.remove('is-swapping');
 					void cardPopoverSurfaceEl.offsetWidth;
 					cardPopoverSurfaceEl.classList.add('is-swapping');
 				}
-				activePopoverId = hover.id;
+				activePopoverId = card.id;
 			}
 
+			popoverVisible = true;
+			cardPopoverEl.dataset.visible = 'true';
+			cardPopoverEl.setAttribute('aria-hidden', 'false');
+
 			const pad = 12;
-			const popW = cardPopoverSurfaceEl.offsetWidth || 482;
-			const popH = cardPopoverSurfaceEl.offsetHeight || 476;
+			const popW = cardPopoverSurfaceEl.offsetWidth;
+			const popH = cardPopoverSurfaceEl.offsetHeight;
 			const x = THREE.MathUtils.clamp(
-				Math.round(hover.anchorX - popW * 0.5),
+				Math.round(card.anchorX - popW * 0.5),
 				pad,
 				Math.max(pad, window.innerWidth - popW - pad),
 			);
 			const y = THREE.MathUtils.clamp(
-				Math.round(hover.anchorY + 2),
+				Math.round(card.anchorY + 2),
 				pad,
 				Math.max(pad, window.innerHeight - popH - pad),
 			);
@@ -1239,9 +1494,6 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 				popoverCurrentY = y;
 				cardPopoverEl.style.transform = `translate3d(${x}px, ${y}px, 0)`;
 			}
-
-			popoverVisible = true;
-			cardPopoverEl.dataset.visible = 'true';
 		} else if (immediateHide) {
 			clearPopoverHideTimer();
 			if (popoverVisible || activePopoverId !== null) {
@@ -1249,6 +1501,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 				popoverGliding = false;
 				activePopoverId = null;
 				cardPopoverEl.dataset.visible = 'false';
+				cardPopoverEl.setAttribute('aria-hidden', 'true');
 				cardPopoverSurfaceEl.classList.remove('is-swapping');
 			}
 		} else if (popoverVisible && popoverHideTimer === null) {
@@ -1260,17 +1513,60 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 				popoverGliding = false;
 				activePopoverId = null;
 				cardPopoverEl.dataset.visible = 'false';
+				cardPopoverEl.setAttribute('aria-hidden', 'true');
 				cardPopoverSurfaceEl.classList.remove('is-swapping');
 			}, 160);
 		}
 	};
 
+	const updateFixedProjectPopover = (projectId: FixedProjectId | null) => {
+		if (projectId === fixedProjectId || !projectPopoverEl || !projectPopoverPanels) return;
+		if (projectId) {
+			if (!fixedProjectId) updateCardPopover(null, true);
+			if (projectBillboard && projectPopoverMedia && projectStills) {
+				const flip = ++projectFlip;
+				const nextFace = projectPopoverIds.indexOf(projectId);
+				if (fixedProjectId) {
+					const previousFace = projectPopoverIds.indexOf(fixedProjectId);
+					projectBillboard.dataset.direction = nextFace > previousFace ? 'forward' : 'backward';
+				} else {
+					delete projectBillboard.dataset.direction;
+				}
+				projectBillboard.style.setProperty('--prism-rotation', `${nextFace * -PROJECT_FACE_ANGLE}deg`);
+				for (const still of projectStills) still.hidden = still.dataset.card !== projectId;
+				const animations = projectBillboard.getAnimations({ subtree: true });
+				projectPopoverMedia.toggleAttribute('data-flipping', animations.length > 0);
+				if (animations.length > 0) {
+					void Promise.allSettled(animations.map((animation) => animation.finished)).then(() => {
+						if (projectFlip === flip) projectPopoverMedia.removeAttribute('data-flipping');
+					});
+				}
+			}
+			projectPopoverMedia?.setAttribute('aria-label', FIXED_PROJECT_POPOVERS[projectId].imageAlt);
+			for (const panel of projectPopoverPanels) {
+				const active = panel.dataset.card === projectId;
+				panel.dataset.active = String(active);
+				panel.setAttribute('aria-hidden', String(!active));
+			}
+		}
+		fixedProjectId = projectId;
+		projectPopoverEl.dataset.visible = String(projectId !== null);
+		projectPopoverEl.setAttribute('aria-hidden', String(projectId === null));
+	};
+
 	const onPointerDown = (e: PointerEvent) => {
-		if (stripeDivider.handlePointerDown(e, canvas, camera, occluders)) {
+		if (
+			stripeDivider.handlePointerDown(e, canvas, camera, occluders)
+		) {
 			updateCursorPill(null, 0, 0);
 			updateCardPopover(null, true);
 			canvas.style.cursor = 'grabbing';
 			pointerDownPos = null;
+			return;
+		}
+		if (flipDots.handlePointerDown(e, canvas, camera, occluders)) {
+			pointerDownPos = null;
+			scheduleFrame();
 			return;
 		}
 		pointerDownPos = { x: e.clientX, y: e.clientY };
@@ -1281,6 +1577,10 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		if (stripeDivider.handlePointerDrag(e)) {
 			lastPointerPos = { x: e.clientX, y: e.clientY };
 			canvas.style.cursor = 'grabbing';
+			return;
+		}
+		if (flipDots.handlePointerDrag(e, canvas, camera, occluders)) {
+			scheduleFrame();
 			return;
 		}
 		if (e.buttons === 0) {
@@ -1294,6 +1594,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 	};
 
 	const onPointerUp = (e: PointerEvent) => {
+		if (flipDots.handlePointerRelease(e.pointerId, canvas)) return;
 		if (stripeDivider.handlePointerRelease(e.pointerId, canvas)) {
 			lastPointerPos = { x: e.clientX, y: e.clientY };
 			pendingHover = lastPointerPos;
@@ -1307,42 +1608,25 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		);
 		pointerDownPos = null;
 		if (dist < 5) {
+			const clickArgs = [e.clientX, e.clientY, canvas, camera, occluders] as const;
+			if (e.button === 0 && dvd2?.hitTest(...clickArgs) === 'button') {
+				dvd2.open();
+				return;
+			}
 			if (
-				!socialStickers.handleClick(
-					e.clientX,
-					e.clientY,
-					canvas,
-					camera,
-					occluders,
-				) &&
-				!pj1Horizons.handleClick(
-					e.clientX,
-					e.clientY,
-					canvas,
-					camera,
-					occluders,
-				) &&
-				!ph3Cards.handleClick(
-					e.clientX,
-					e.clientY,
-					canvas,
-					camera,
-					occluders,
-				)
+				!socialStickers.handleClick(...clickArgs) &&
+				!projectPortals.some(({ portal }) => portal.handleClick(...clickArgs)) &&
+				(e.button !== 0 || !ph3Papers.handleClick(...clickArgs)) &&
+				!ph3Cards.handleClick(...clickArgs)
 			) {
-				htmlRibbon?.handleClick(
-					e.clientX,
-					e.clientY,
-					canvas,
-					camera,
-					occluders,
-				);
+				htmlRibbon?.handleClick(...clickArgs);
 			}
 		}
 	};
 
 	const onPointerCancel = (e: PointerEvent) => {
 		stripeDivider.handlePointerRelease(e.pointerId, canvas);
+		flipDots.handlePointerRelease(e.pointerId, canvas);
 		pointerDownPos = null;
 		canvas.style.cursor = '';
 	};
@@ -1351,8 +1635,13 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		if (stripeDivider.isHeld) return;
 		pendingHover = null;
 		lastPointerPos = null;
+		ph3Papers.clearHover();
 		updateCursorPill(null, 0, 0);
 		updateCardPopover(null, true);
+		if (siteWordmarkEl) {
+			siteWordmarkEl.dataset.visible = 'false';
+			siteWordmarkEl.setAttribute('aria-hidden', 'true');
+		}
 		htmlRibbon?.handlePointerLeave();
 		canvas.style.cursor = '';
 	};
@@ -1378,11 +1667,17 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 	document.addEventListener('visibilitychange', onVisibilityChange);
 
 	let lastFrameTime: number | null = null;
+	let lastPapersScrollAngle = currentScrollAngle;
 	let waveVisible = true;
 	let headlineVisible = true;
 	let arrowsVisible = true;
 	let workVisible = false;
+	let projectsVisible = false;
 	let stripesVisible = false;
+	let dvd2Visible = false;
+	let flipDotsVisible = false;
+	let flipDotsLastAngle = currentScrollAngle;
+	let flipDotsScrollAngle = currentScrollAngle;
 	function animate(now: number) {
 		rafId = null;
 		const dt = lastFrameTime === null
@@ -1393,9 +1688,9 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		let scrolledThisFrame = false;
 		if (Math.abs(diff) > 1e-6) {
 			scrolledThisFrame = true;
-			const step = !seeking && Math.abs(diff) > 1e-4 ? diff * (1 - Math.pow(0.88, dt * 60)) : diff;
+			const step = Math.abs(diff) > 1e-4 ? diff * (1 - Math.pow(0.88, dt * 60)) : diff;
 			currentScrollAngle += step;
-			timeline.position = currentScrollAngle / maxScrollAngle * 100;
+			syncSiteWordmark();
 			const ramp = (start: number, end: number) => THREE.MathUtils.smoothstep(currentScrollAngle, start, end);
 			wordmarkWave.setScrollAngle(currentScrollAngle);
 			headlineDotMatrix.setScrollAngle(currentScrollAngle);
@@ -1403,7 +1698,6 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			if (headlineDotMatrix.showsArrows) {
 				headlineDotMatrix.syncMarquee(marqueeClock);
 			}
-			pj1Horizons.setRise(ramp(3.5, 3.65));
 			ph3Cards.setMorphs(ramp(1.56, 2.52), ramp(2.14, 3.1));
 			const dyScroll = -step * pitchPerRad;
 
@@ -1418,7 +1712,6 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			needsRender = true;
 		}
 
-		seeking = false;
 		if (controls.autoRotate) {
 			controls.update(dt);
 			needsRender = true;
@@ -1427,14 +1720,31 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 
 		if (needsRender) {
 			camera.updateMatrixWorld();
+			updateFixedProjectPopover(syncProjectPortals());
 			projScreenMatrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
 			frustum.setFromProjectionMatrix(projScreenMatrix);
 			waveVisible = frustum.intersectsObject(wordmarkWave.mesh);
 			headlineVisible = frustum.intersectsObject(headlineDotMatrix.mesh);
 			arrowsVisible = frustum.intersectsObject(ph2Arrows.mesh);
 			workVisible = frustum.intersectsObject(workHeader.mesh);
+			projectsVisible = frustum.intersectsObject(projectsHeader.mesh);
 			stripesVisible = stripeDivider.isInFrustum(frustum);
+			dvd2Visible = dvd2 !== null && frustum.intersectsObject(dvd2.mesh) &&
+				Math.abs(currentScrollAngle - dvd2CenterAngle) < Math.PI / 2;
+			const flipDotsInView = frustum.intersectsObject(flipDots.mesh) &&
+				Math.abs(currentScrollAngle - flipDotsCenterAngle) < Math.PI / 2;
+			if (flipDotsInView !== flipDotsVisible) {
+				flipDotsVisible = flipDotsInView;
+				if (flipDotsInView) flipDots.reveal(currentScrollAngle < flipDotsLastAngle);
+				else flipDots.rearm();
+			}
+			flipDotsLastAngle = currentScrollAngle;
 		}
+		const animateDvd2Button = dvd2Visible && !reducedMotion;
+		if (animateDvd2Button && dvd2?.update(dt)) needsRender = true;
+		if (flipDotsVisible) flipDots.onScroll((currentScrollAngle - flipDotsScrollAngle) * RIBBON_PX_PER_RAD);
+		flipDotsScrollAngle = currentScrollAngle;
+		if (flipDots.update()) needsRender = true;
 		if (wordmarkWave.update(now, waveVisible)) needsRender = true;
 		syncWordmarkClip();
 
@@ -1445,55 +1755,40 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			needsRender = true;
 		}
 		if (pendingHover && !stripeDivider.isHeld) {
-			const stickerLabel =
-				socialStickers.handlePointerMove(
-					pendingHover.x,
-					pendingHover.y,
-					canvas,
-					camera,
-					occluders,
-				);
-			const cardHover =
-				stickerLabel === null
-					? pj1Horizons.handlePointerMove(
-							pendingHover.x,
-							pendingHover.y,
-							canvas,
-							camera,
-							occluders,
-						) ?? ph3Cards.handlePointerMove(
-							pendingHover.x,
-							pendingHover.y,
-							canvas,
-							camera,
-							occluders,
-						)
-					: null;
-			const overlayHovered = stickerLabel !== null || cardHover !== null;
+			const hoverArgs = [pendingHover.x, pendingHover.y, canvas, camera, occluders] as const;
+			const stickerLabel = socialStickers.handlePointerMove(...hoverArgs);
+			const projectHovered = stickerLabel === null &&
+				projectPortals.some(({ portal }) => portal.hitTest(...hoverArgs));
+			const cardHover = stickerLabel === null && !projectHovered
+				? ph3Cards.handlePointerMove(...hoverArgs)
+				: null;
+			const dvd2Surface = dvd2?.hitTest(...hoverArgs);
+			const overlayHovered = stickerLabel !== null || projectHovered || cardHover !== null ||
+				Boolean(dvd2Surface) || flipDots.hitTest(...hoverArgs) !== null || ph3Papers.hitTest(...hoverArgs);
 			const stripesHovered =
-				!overlayHovered &&
-				stripeDivider.handleHover(
-					pendingHover.x,
-					pendingHover.y,
-					canvas,
-					camera,
-					occluders,
-				);
+				!overlayHovered && stripeDivider.handleHover(...hoverArgs);
 			const ribbonHovered =
 				!overlayHovered && !stripesHovered && htmlRibbon
-					? htmlRibbon.handlePointerMove(
-							pendingHover.x,
-							pendingHover.y,
-							canvas,
-							camera,
-							occluders,
-						)
+					? htmlRibbon.handlePointerMove(...hoverArgs)
 					: false;
 			if (overlayHovered || stripesHovered) {
 				htmlRibbon?.handlePointerLeave();
 			}
-			updateCursorPill(stickerLabel, pendingHover.x, pendingHover.y);
-			updateCardPopover(cardHover, stickerLabel !== null || stripesHovered);
+			const paperHoverLabel = ph3Papers.hover(...hoverArgs);
+			const paperLabel = stickerLabel === null && !projectHovered && cardHover === null
+				? paperHoverLabel
+				: null;
+			updateCursorPill(
+				performance.now() < copiedUntil ? 'Copied ✓' : (stickerLabel ?? paperLabel),
+				pendingHover.x,
+				pendingHover.y,
+			);
+			if (!fixedProjectId) {
+				updateCardPopover(
+					cardHover,
+					stickerLabel !== null || stripesHovered,
+				);
+			}
 			canvas.style.cursor = stripesHovered
 				? 'grab'
 				: overlayHovered || ribbonHovered
@@ -1524,7 +1819,12 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			needsRender = true;
 		}
 		if (workHeader.update(now, workVisible)) needsRender = true;
+		ph3Papers.setScrollSpeed((currentScrollAngle - lastPapersScrollAngle) / dt);
+		lastPapersScrollAngle = currentScrollAngle;
+		if (ph3Papers.update(now, workVisible)) needsRender = true;
+		if (projectsHeader.update(now, projectsVisible)) needsRender = true;
 		if (stripeDivider.update(now, stripesVisible)) needsRender = true;
+		if (pj1Horizons.update(now)) needsRender = true;
 
 		if (needsRender) {
 			needsRender = false;
@@ -1541,7 +1841,12 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			scrollHint.needsAnimation(waveVisible) ||
 			(!marqueeClock.reducedMotion && marqueeActive) ||
 			workHeader.needsAnimation(workVisible) ||
-			stripeDivider.needsAnimation(stripesVisible)
+			ph3Papers.needsAnimation(workVisible) ||
+			projectsHeader.needsAnimation(projectsVisible) ||
+			stripeDivider.needsAnimation(stripesVisible) ||
+			animateDvd2Button ||
+			flipDots.isAnimating ||
+			pj1Horizons.needsAnimation()
 		) {
 			scheduleFrame();
 		} else {
@@ -1552,8 +1857,6 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 
 	return () => {
 		disposed = true;
-		timeline.onSeek = undefined;
-		timeline.captureArea = undefined;
 		if (rafId !== null) cancelAnimationFrame(rafId);
 		document.removeEventListener('visibilitychange', onVisibilityChange);
 		window.removeEventListener('wheel', onWheel);
@@ -1565,6 +1868,11 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		canvas.removeEventListener('pointerleave', onPointerLeave);
 		updateCursorPill(null, 0, 0);
 		updateCardPopover(null, true);
+		updateFixedProjectPopover(null);
+		if (siteWordmarkEl) {
+			siteWordmarkEl.dataset.visible = 'false';
+			siteWordmarkEl.setAttribute('aria-hidden', 'true');
+		}
 		resizeObserver.disconnect();
 		controls.dispose();
 		outwardMesh.geometry.dispose();
@@ -1576,13 +1884,19 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		ph2Arrows.dispose();
 		socialStickers.dispose();
 		ph3Cards.dispose();
+		ph3Papers.dispose();
 		workHeader.dispose();
+		projectsHeader.dispose();
 		stripeDivider.dispose();
-		pj1Horizons.dispose();
+		dvd2?.dispose();
+		flipDots.dispose();
+		for (const { portal } of projectPortals) portal.dispose();
+		backsideOverlay.dispose();
 		staticEdges.geometry.dispose();
 		silGeo.dispose();
 		outwardMaterial.dispose();
 		otherFacesMaterial.dispose();
+		wireframeDepthMaterial.dispose();
 		edgeMaterial.dispose();
 		renderer.dispose();
 	};

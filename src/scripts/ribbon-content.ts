@@ -6,10 +6,12 @@ export const PH2_SECTION_PX = {
 	left: PH1_WIDTH_PX,
 	right: PH1_WIDTH_PX + 1705,
 } as const;
+export const PH3_CARDS_WIDTH_PX = 1348;
 export const PH3_SECTION_PX = {
 	left: PH2_SECTION_PX.right,
-	right: PH2_SECTION_PX.right + 1348,
+	right: PH2_SECTION_PX.right + 1772,
 } as const;
+export const PH3_PAPERS_WIDTH_PX = PH3_SECTION_PX.right - PH3_SECTION_PX.left - PH3_CARDS_WIDTH_PX;
 const CHUNK_WIDTH_PX = 2048;
 const INTERACTIVE_SELECTOR = 'a[href], button, [data-interactive]';
 

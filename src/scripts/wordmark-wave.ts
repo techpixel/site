@@ -18,8 +18,8 @@ const MORPH = {
 	startWordmarkCenterX: 1689 * 0.5 + 1, // Figma 14:420: calc(50% + 1px)
 	endWordmarkCenterX: 656 * 0.5, // Figma 41:3334: left-1/2
 	holdMs: 200,
-	colorMorphMs: 800,
-	shrinkStartMs: 560, // Overlap shrink with the dot morph so the full banner doesn't linger
+	colorMorphMs: 1400,
+	shrinkStartMs: 830, // Overlap shrink with the dot morph so the full banner doesn't linger
 	durationMs: 850,
 	revealHeadlineAt: 0.22, // Start dot-matrix slide-in as the card edge sweeps across the headline
 } as const;
@@ -269,6 +269,8 @@ export class WordmarkWaveOverlay {
 	};
 	private dotPhase: 'hold' | 'morph' = 'hold';
 	private dotTimerMs = 0;
+	private scrollDrivingDots = false;
+	private scrollDotAnchor = 0;
 	private lastDotNow = -Infinity;
 
 	constructor(
@@ -417,6 +419,41 @@ export class WordmarkWaveOverlay {
 		);
 	}
 
+	private setDotColors(idx: number, progress: number) {
+		const nextIdx = (idx + 1) % PALETTE.length;
+		const u = this.material.uniforms;
+		u.uPrevBg.value.copy(PALETTE[idx].bg);
+		u.uPrevInk.value.copy(PALETTE[idx].ink);
+		u.uNextBg.value.copy(PALETTE[nextIdx].bg);
+		u.uNextInk.value.copy(PALETTE[nextIdx].ink);
+		u.uDotProgress.value = progress;
+		this.colorState.prev.copy(PALETTE[idx].bg);
+		this.colorState.next.copy(PALETTE[nextIdx].bg);
+		this.colorState.progress = progress;
+	}
+
+	// While the wordmark extends/retracts, the dot morph is scrubbed by that same motion (faster scroll = faster morph).
+	// Reaching the opposite end commits the new color; returning to the start end cancels it. The auto loop resumes after.
+	private driveDotsFromScroll(prevExtend: number, extend: number) {
+		if (!this.morphDone || this.reducedMotion) return;
+		if (extend > 0 && extend < 1) {
+			if (!this.scrollDrivingDots) {
+				this.scrollDrivingDots = true;
+				this.scrollDotAnchor = prevExtend >= 0.5 ? 1 : 0;
+			}
+			this.setDotColors(this.colorIdx, Math.abs(extend - this.scrollDotAnchor));
+		} else if (this.scrollDrivingDots) {
+			this.scrollDrivingDots = false;
+			if (extend === 1 - this.scrollDotAnchor) {
+				this.colorIdx = (this.colorIdx + 1) % PALETTE.length;
+			}
+			this.setDotColors(this.colorIdx, 0);
+			this.dotTimerMs = 0;
+			this.dotPhase = 'hold';
+			this.lastDotNow = -Infinity;
+		}
+	}
+
 	setScrollAngle(angle: number) {
 		if (this.disposed) return;
 		const nextExtend = THREE.MathUtils.smoothstep(
@@ -425,8 +462,10 @@ export class WordmarkWaveOverlay {
 			SCROLL_EXTEND.endRad,
 		);
 		if (nextExtend === this.scrollExtend) return;
+		const prevExtend = this.scrollExtend;
 		this.scrollExtend = nextExtend;
 		this.applyLayout();
+		this.driveDotsFromScroll(prevExtend, nextExtend);
 	}
 
 	rebuildGeometry(
@@ -519,7 +558,7 @@ export class WordmarkWaveOverlay {
 		}
 
 		// 2. Scaling morphing dot color cycle (Figma 17:510 -> 17:525) after banner morph finishes
-		if (this.morphDone && !this.reducedMotion) {
+		if (this.morphDone && !this.reducedMotion && !this.scrollDrivingDots) {
 			if (!visible) {
 				this.lastDotNow = -Infinity;
 			} else {

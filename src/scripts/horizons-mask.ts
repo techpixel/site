@@ -1,0 +1,190 @@
+import * as THREE from 'three';
+import { FIXED_PROJECT_POPOVERS } from './card-popover';
+
+export interface HorizonsMaskUniforms {
+	uMaskStartCenter: { value: THREE.Vector2 };
+	uMaskCenter: { value: THREE.Vector2 };
+	uMaskStartHalfSize: { value: THREE.Vector2 };
+	uMaskHalfSize: { value: THREE.Vector2 };
+	uMaskPixelSize: { value: number };
+	uMaskReveal: { value: number };
+	uMaskHeaderColor: { value: THREE.Color };
+}
+
+export function createHorizonsMaskUniforms(): HorizonsMaskUniforms {
+	return {
+		uMaskStartCenter: { value: new THREE.Vector2(-9999, -9999) },
+		uMaskCenter: { value: new THREE.Vector2(-9999, -9999) },
+		uMaskStartHalfSize: { value: new THREE.Vector2(200, 76) },
+		uMaskHalfSize: { value: new THREE.Vector2(448, 254) },
+		uMaskPixelSize: { value: 4 },
+		uMaskReveal: { value: 0 },
+		uMaskHeaderColor: { value: new THREE.Color(0x333333) },
+	};
+}
+
+const PROJECT_MASK_COUNT = Object.keys(FIXED_PROJECT_POPOVERS).length;
+
+export function projectMaskUniform(uniforms: HorizonsMaskUniforms) {
+	return {
+		startCenter: uniforms.uMaskStartCenter.value,
+		center: uniforms.uMaskCenter.value,
+		startHalfSize: uniforms.uMaskStartHalfSize.value,
+		halfSize: uniforms.uMaskHalfSize.value,
+		headerColor: uniforms.uMaskHeaderColor.value,
+		get pixelSize() { return uniforms.uMaskPixelSize.value; },
+		get reveal() { return uniforms.uMaskReveal.value; },
+	};
+}
+
+export function createProjectMaskUniforms() {
+	return {
+		uProjectMasks: {
+			value: Array.from({ length: PROJECT_MASK_COUNT }, () => projectMaskUniform(createHorizonsMaskUniforms())),
+		},
+	};
+}
+
+export type ProjectMaskUniforms = ReturnType<typeof createProjectMaskUniforms>;
+
+export function isPortalMaskInView(uniforms: HorizonsMaskUniforms, bufferSize: THREE.Vector2): boolean {
+	const { x, y } = uniforms.uMaskCenter.value;
+	// The portal should be above the card at the viewport midpoint.
+	return uniforms.uMaskReveal.value >= 0.14 &&
+		x > 0 && x < bufferSize.x && y > bufferSize.y * 0.5 && y < bufferSize.y;
+}
+
+// Screen-parallel organic mosaic/dithered mask (Bayer 4x4 + 2-octave organic value-noise SDF).
+// Morphs smoothly from the actual projected screen bounding box of the curved 878x184 plaid window
+// (uMaskStartCenter, uMaskStartHalfSize) into the full organic mosaic portal (uMaskCenter, uMaskHalfSize).
+const MOSAIC_MASK_GLSL = /* glsl */ `
+float horizonsHash21(vec2 p) {
+	p = fract(p * vec2(123.34, 456.21));
+	p += dot(p, p + 45.32);
+	return fract(p.x * p.y);
+}
+
+float horizonsValueNoise(vec2 p) {
+	vec2 i = floor(p);
+	vec2 f = fract(p);
+	vec2 u = f * f * (3.0 - 2.0 * f);
+	float a = horizonsHash21(i);
+	float b = horizonsHash21(i + vec2(1.0, 0.0));
+	float c = horizonsHash21(i + vec2(0.0, 1.0));
+	float d = horizonsHash21(i + vec2(1.0, 1.0));
+	return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+
+float horizonsBayer4(vec2 cell) {
+	vec2 m = mod(floor(cell), 4.0);
+	int x = int(floor(m.x + 0.5));
+	int y = int(floor(m.y + 0.5));
+	if (x >= 4) x = 0;
+	if (y >= 4) y = 0;
+	int idx = y * 4 + x;
+	if (idx == 0)  return  0.5 / 16.0;
+	if (idx == 1)  return  8.5 / 16.0;
+	if (idx == 2)  return  2.5 / 16.0;
+	if (idx == 3)  return 10.5 / 16.0;
+	if (idx == 4)  return 12.5 / 16.0;
+	if (idx == 5)  return  4.5 / 16.0;
+	if (idx == 6)  return 14.5 / 16.0;
+	if (idx == 7)  return  6.5 / 16.0;
+	if (idx == 8)  return  3.5 / 16.0;
+	if (idx == 9)  return 11.5 / 16.0;
+	if (idx == 10) return  1.5 / 16.0;
+	if (idx == 11) return  9.5 / 16.0;
+	if (idx == 12) return 15.5 / 16.0;
+	if (idx == 13) return  7.5 / 16.0;
+	if (idx == 14) return 13.5 / 16.0;
+	return 5.5 / 16.0;
+}
+
+float mosaicMask(vec2 fragCoord, vec2 startCenter, vec2 center,
+	vec2 startHalfSize, vec2 halfSize, float pixelSize, float reveal) {
+	if (reveal <= 0.001) return 0.0;
+	float cellPx = max(2.0, pixelSize);
+	float morph = smoothstep(0.0, 1.0, reveal);
+
+	// Interpolate center & half-size from the actual projected curved plaid window to the full portal
+	vec2 activeCenter = mix(startCenter, center, morph);
+	vec2 rel = fragCoord - activeCenter;
+	vec2 cell = floor(rel / cellPx);
+	vec2 cellCenter = (cell + 0.5) * cellPx;
+
+	vec2 hs = max(mix(startHalfSize, halfSize, morph), vec2(1.0));
+	float startR = min(startHalfSize.x, startHalfSize.y) * 0.1;
+	float endR = min(halfSize.x, halfSize.y) * 0.34;
+	float cornerR = mix(startR, endR, morph);
+
+	vec2 inner = hs - vec2(cornerR);
+	vec2 q = abs(cellCenter) - inner;
+	float sdfPx = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - cornerR;
+
+	vec2 nCoord = cellCenter / max(halfSize, vec2(1.0));
+	float n1 = horizonsValueNoise(nCoord * 4.2 + vec2(3.7, 1.9)) - 0.5;
+	float n2 = horizonsValueNoise(nCoord * 9.5 + vec2(8.1, 5.3)) - 0.5;
+	float wobble = (n1 * 0.72 + n2 * 0.28) * min(hs.x, hs.y) * (0.22 * morph);
+
+	float feather = cellPx * mix(1.5, 11.0, morph);
+	float coverage = 1.0 - smoothstep(-feather * 0.65, feather * 0.55, sdfPx + wobble);
+	coverage *= smoothstep(0.0, 0.25, reveal);
+	if (coverage <= 0.001) return 0.0;
+	if (coverage >= 0.999) return 1.0;
+
+	return step(horizonsBayer4(cell), coverage);
+}
+`;
+
+export const HORIZONS_MOSAIC_MASK_GLSL = /* glsl */ `
+${MOSAIC_MASK_GLSL}
+uniform vec2 uMaskStartCenter;
+uniform vec2 uMaskCenter;
+uniform vec2 uMaskStartHalfSize;
+uniform vec2 uMaskHalfSize;
+uniform float uMaskPixelSize;
+uniform float uMaskReveal;
+
+float horizonsMosaicMask(vec2 fragCoord) {
+	return mosaicMask(fragCoord, uMaskStartCenter, uMaskCenter,
+		uMaskStartHalfSize, uMaskHalfSize, uMaskPixelSize, uMaskReveal);
+}
+`;
+
+export const PROJECT_MOSAIC_MASKS_GLSL = /* glsl */ `
+${MOSAIC_MASK_GLSL}
+struct ProjectMask {
+	vec2 startCenter;
+	vec2 center;
+	vec2 startHalfSize;
+	vec2 halfSize;
+	vec3 headerColor;
+	float pixelSize;
+	float reveal;
+};
+uniform ProjectMask uProjectMasks[${PROJECT_MASK_COUNT}];
+
+float projectMosaicMask(vec2 fragCoord, ProjectMask mask) {
+	return mosaicMask(fragCoord, mask.startCenter, mask.center,
+		mask.startHalfSize, mask.halfSize, mask.pixelSize, mask.reveal);
+}
+
+float projectMosaicCoverage(vec2 fragCoord) {
+	for (int i = 0; i < ${PROJECT_MASK_COUNT}; i++) {
+		if (projectMosaicMask(fragCoord, uProjectMasks[i]) > 0.5) return 1.0;
+	}
+	return 0.0;
+}
+
+vec3 projectMosaicHeaderColor(vec2 fragCoord, vec3 color) {
+	float maxReveal = 0.0;
+	for (int i = 0; i < ${PROJECT_MASK_COUNT}; i++) {
+		ProjectMask mask = uProjectMasks[i];
+		if (mask.reveal > maxReveal && projectMosaicMask(fragCoord, mask) > 0.5) {
+			maxReveal = mask.reveal;
+			color = mask.headerColor;
+		}
+	}
+	return color;
+}
+`;

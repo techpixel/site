@@ -1,6 +1,13 @@
 ---
 import BandContent from '../components/BandContent.astro';
-import { HORIZONS_POPOVER } from '../scripts/card-popover';
+import { FIXED_PROJECT_POPOVERS, HORIZONS_POPOVER, PROJECT_FACE_ANGLE, type CardPopoverSpec } from '../scripts/card-popover';
+
+const popovers = [
+	{ id: 'card-popover', fixed: false, cards: [['hover', HORIZONS_POPOVER]] as const },
+	{ id: 'project-popover', fixed: true, cards: Object.entries<CardPopoverSpec>(FIXED_PROJECT_POPOVERS) },
+];
+const projectPrismCount = 18;
+const projectPrismDepth = 0.5 / Math.tan(PROJECT_FACE_ANGLE * Math.PI / 360);
 ---
 
 <!doctype html>
@@ -48,6 +55,7 @@ import { HORIZONS_POPOVER } from '../scripts/card-popover';
 				width: 100%;
 				height: 100%;
 				overflow: hidden;
+				overscroll-behavior: none;
 				background: #ffffff;
 			}
 
@@ -69,6 +77,43 @@ import { HORIZONS_POPOVER } from '../scripts/card-popover';
 				height: 100vh;
 				cursor: default;
 				touch-action: none;
+			}
+
+			.more-projects-link {
+				position: fixed;
+				left: 16px;
+				bottom: 16px;
+				z-index: 30;
+				padding: 12px 20px;
+				border-radius: 9.5px;
+				background: #eb8996;
+				color: #d7132d;
+				font: 500 24px 'Allo', sans-serif;
+				text-decoration: none;
+			}
+
+			.more-projects-link:not(:focus-visible) {
+				clip-path: inset(50%);
+			}
+
+			.site-wordmark {
+				position: fixed;
+				top: 24px;
+				left: 16px;
+				z-index: 15;
+				pointer-events: none;
+				opacity: 0;
+				transition: opacity 260ms ease-out;
+			}
+
+			.site-wordmark[data-visible='true'] {
+				opacity: 1;
+			}
+
+			.site-wordmark img {
+				display: block;
+				width: 238.014px;
+				height: 40px;
 			}
 
 			.cursor-pill {
@@ -119,6 +164,12 @@ import { HORIZONS_POPOVER } from '../scripts/card-popover';
 				will-change: transform;
 			}
 
+			.card-popover[data-position='viewport'] {
+				top: 50%;
+				left: 50%;
+				transform: translate(-50%, min(0px, calc(50dvh - 100% - 12px)));
+			}
+
 			.card-popover-surface {
 				width: 482px;
 				max-width: calc(100vw - 24px);
@@ -127,9 +178,8 @@ import { HORIZONS_POPOVER } from '../scripts/card-popover';
 				border: 2px solid #000000;
 				border-radius: 12px;
 				padding: 7px;
-				display: flex;
-				flex-direction: column;
-				gap: 8px;
+				display: grid;
+				grid-template-columns: minmax(0, 1fr);
 				overflow: hidden;
 				opacity: 0;
 				transform: translateY(-6px) scale(0.97);
@@ -142,6 +192,22 @@ import { HORIZONS_POPOVER } from '../scripts/card-popover';
 			.card-popover[data-visible='true'] .card-popover-surface {
 				opacity: 1;
 				transform: translateY(0) scale(1);
+			}
+
+			.card-popover-panel {
+				display: flex;
+				flex-direction: column;
+				gap: 8px;
+			}
+
+			.card-popover[data-position='viewport'] .card-popover-panel {
+				grid-area: 1 / 1;
+				opacity: 0;
+				transition: opacity 240ms ease-in-out;
+			}
+
+			.card-popover[data-position='viewport'] .card-popover-panel[data-active='true'] {
+				opacity: 1;
 			}
 
 			@keyframes popover-content-swap {
@@ -204,9 +270,134 @@ import { HORIZONS_POPOVER } from '../scripts/card-popover';
 				object-fit: cover;
 			}
 
+			.card-popover[data-layout='project'] .card-popover-surface {
+				width: 972px;
+				grid-template-columns: minmax(0, 420fr) minmax(0, 526fr);
+				align-items: start;
+				gap: 8px;
+			}
+
+			.card-popover[data-layout='project'] .card-popover-copy {
+				gap: 8px;
+			}
+
+			.card-popover-heading {
+				display: flex;
+				align-items: center;
+				gap: 8px;
+			}
+
+			.card-popover-badge {
+				flex: none;
+				box-sizing: border-box;
+				position: relative;
+				width: 30px;
+				height: 30px;
+			}
+
+			.card-popover-panel[data-card='midnight'] .card-popover-badge {
+				background: #f24b4b;
+				border: 0.833px solid #000;
+				border-radius: 7.2px;
+				overflow: hidden;
+			}
+
+			.card-popover-panel[data-card='midnight'] .card-popover-badge img {
+				position: absolute;
+				top: 4.9px;
+				left: 2.3px;
+				width: auto;
+				height: auto;
+			}
+
+			.project-popover-media {
+				position: relative;
+				grid-area: 1 / 2;
+				aspect-ratio: 526 / 317;
+				container-type: inline-size;
+			}
+
+			.project-popover-media .project-popover-still {
+				position: absolute;
+				inset: 0;
+				object-fit: contain;
+			}
+
+			.project-popover-media .project-popover-still[hidden] {
+				display: none;
+			}
+
+			.project-popover-media[data-flipping] .project-popover-still,
+			.project-popover-media:not([data-flipping]) .project-popover-billboard {
+				visibility: hidden;
+			}
+
+			.project-popover-billboard {
+				display: grid;
+				grid-template-columns: repeat(var(--prism-count), minmax(0, 1fr));
+				height: 100%;
+				perspective: 900px;
+				--prism-width: calc(100cqw / var(--prism-count));
+				--prism-bleed: 1px;
+				--prism-depth: calc(var(--prism-width) * var(--prism-depth-factor));
+			}
+
+			.project-popover-prism {
+				position: relative;
+				transform-style: preserve-3d;
+				translate: 0 0 calc(-1 * var(--prism-depth));
+				transform: rotateY(var(--prism-rotation, 0deg));
+			}
+
+			.project-popover-billboard[data-direction] .project-popover-prism {
+				transition: transform 520ms cubic-bezier(0.4, 0, 0.2, 1);
+				transition-delay: calc(var(--prism-column) * 8ms);
+			}
+
+			.project-popover-billboard[data-direction='backward'] .project-popover-prism {
+				transition-delay: calc((var(--prism-count) - 1 - var(--prism-column)) * 8ms);
+			}
+
+			.project-popover-prism-face {
+				position: absolute;
+				/* Overlap face edges slightly as the prisms turn. */
+				inset: 0 calc(-1 * var(--prism-bleed));
+				overflow: hidden;
+				background: #fff;
+				backface-visibility: hidden;
+				transform: rotateY(var(--face-rotation)) translateZ(var(--prism-depth));
+			}
+
+			.project-popover-prism-face img {
+				position: absolute;
+				top: 0;
+				left: calc(var(--prism-bleed) - var(--prism-width) * var(--prism-column));
+				width: 100cqw;
+				max-width: none;
+				object-fit: contain;
+			}
+
+			.project-popover-media img:is([data-card='midnight'], [data-card='bloom'], [data-card='warp']) {
+				height: 100%;
+				object-fit: cover;
+			}
+
+			@media (max-width: 600px) {
+				.card-popover[data-layout='project'] .card-popover-surface {
+					grid-template-columns: minmax(0, 1fr);
+				}
+
+				.project-popover-media {
+					grid-area: 2 / 1;
+				}
+			}
+
 			@media (prefers-reduced-motion: reduce) {
+				.site-wordmark,
 				.cursor-pill-badge,
-				.card-popover-surface {
+				.card-popover-surface,
+				.card-popover[data-position='viewport'] .card-popover-panel,
+				.project-popover-billboard[data-direction] .project-popover-prism {
 					transition: none;
 				}
 				.card-popover-surface.is-swapping .card-popover-copy,
@@ -221,32 +412,75 @@ import { HORIZONS_POPOVER } from '../scripts/card-popover';
 			<BandContent />
 		</div>
 		<canvas id="helix-canvas" aria-label="Downward conical helix rectangular prism"></canvas>
+		<a
+			id="more-projects"
+			class="more-projects-link"
+			href="https://github.com/techpixel?tab=repositories"
+			target="_blank"
+			rel="noopener noreferrer"
+		>More Projects ↗</a>
+		<div id="site-wordmark" class="site-wordmark" aria-hidden="true">
+			<img src="/images/manitej-wordmark.svg" alt="Manitej Boorgu" width="238" height="40" />
+		</div>
 		<div id="cursor-pill" class="cursor-pill" aria-hidden="true">
 			<span class="cursor-pill-badge"></span>
 		</div>
-		<div id="card-popover" class="card-popover" aria-hidden="true">
-			<div class="card-popover-surface">
-				<div class="card-popover-copy">
-					<p class="card-popover-title">{HORIZONS_POPOVER.title}</p>
-					<p class="card-popover-desc">{HORIZONS_POPOVER.description}</p>
-				</div>
-				<div class="card-popover-media">
-					<img src={HORIZONS_POPOVER.imageSrc} alt={HORIZONS_POPOVER.imageAlt} />
+		{popovers.map(({ id, fixed, cards }) => (
+			<div
+				id={id}
+				class="card-popover"
+				data-position={fixed ? 'viewport' : undefined}
+				data-layout={fixed ? 'project' : undefined}
+				aria-hidden="true"
+			>
+				<div class="card-popover-surface">
+					{cards.map(([cardId, card]) => (
+						<div class="card-popover-panel" data-card={cardId} aria-hidden={fixed ? 'true' : undefined}>
+							<div class="card-popover-copy">
+								<div class="card-popover-heading">
+									{fixed && card.badgeSrc && (
+										<span class="card-popover-badge">
+											<img src={card.badgeSrc} alt="" width="30" height="30" />
+										</span>
+									)}
+									<p class="card-popover-title">{card.title}</p>
+								</div>
+								{card.description && <p class="card-popover-desc">{card.description}</p>}
+							</div>
+							{!fixed && (
+								<div class="card-popover-media">
+									<img src={card.imageSrc} alt={card.imageAlt} />
+								</div>
+							)}
+						</div>
+					))}
+					{fixed && (
+						<div class="card-popover-media project-popover-media" role="img" aria-label={cards[0][1].imageAlt}>
+							{cards.map(([cardId, card], index) => (
+								<img class="project-popover-still" data-card={cardId} src={card.imageSrc} alt="" hidden={index !== 0} />
+							))}
+							<div class="project-popover-billboard" aria-hidden="true" style={`--prism-count: ${projectPrismCount}; --prism-depth-factor: ${projectPrismDepth}`}>
+								{Array.from({ length: projectPrismCount }, (_, column) => (
+									<div class="project-popover-prism" style={`--prism-column: ${column}`}>
+										{cards.map(([cardId, card], face) => (
+											<div class="project-popover-prism-face" style={`--face-rotation: ${face * PROJECT_FACE_ANGLE}deg`}>
+												<img data-card={cardId} src={card.imageSrc} alt="" />
+											</div>
+										))}
+									</div>
+								))}
+							</div>
+						</div>
+					)}
 				</div>
 			</div>
-		</div>
+		))}
 		<script>
 			import { mountConicalHelix } from '../scripts/conical-helix';
 
 			const canvas = document.getElementById('helix-canvas');
 			if (canvas instanceof HTMLCanvasElement) {
 				mountConicalHelix(canvas);
-				if (import.meta.env.DEV || new URLSearchParams(location.search).has('timeline')) {
-					const [{ mount }, { default: TimelineRoot }] = await Promise.all([
-						import('svelte'), import('../timeline/TimelineRoot.svelte'),
-					]);
-					mount(TimelineRoot, { target: document.body });
-				}
 			}
 		</script>
 	</body>
