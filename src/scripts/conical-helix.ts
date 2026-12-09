@@ -34,6 +34,22 @@ import { RibbonProjectOverlay } from './ribbon-project-overlay';
 import { BacksideOverlay } from './backside-overlay';
 import { PH4_SECTION_PX, Ph4Overlay } from './ph4-bento';
 import { DVD2_SECTION_PX, Dvd2FlipDotsOverlay } from './dvd2-flipdots';
+import { PH5_SECTION_PX, Ph5Overlay } from './ph5-song';
+import { DVD3_SECTION_PX, Dvd3Overlay } from './dvd3-square';
+import { PH6_SECTION_PX, Ph6Overlay } from './ph6-photos';
+import { DVD4_SECTION_PX, Dvd4Overlay } from './dvd4-photo';
+
+// DVD4's reveal starts this far (in scroll radians) before the strip centers, and runs for DVD4_REVEAL_RAD.
+const DVD4_REVEAL_LEAD_RAD = 0.8;
+const DVD4_REVEAL_RAD = 1.4;
+// PH5's text slides in once the strip is within PH5_SLIDE_GATE_RAD of center and its display is within
+// PH5_SLIDE_ENTER_NDC of the screen center (-1..1 across the viewport); it slides out to the right when the display
+// drifts past PH5_SLIDE_EXIT_NDC or the strip is more than PH5_SLIDE_EXIT_RAD away. Screen position alone can't decide
+// this: a different turn of the coil can put the strip at the same x.
+const PH5_SLIDE_GATE_RAD = 1;
+const PH5_SLIDE_EXIT_RAD = 1.6;
+const PH5_SLIDE_ENTER_NDC = 0.4;
+const PH5_SLIDE_EXIT_NDC = 0.45;
 
 const COIL_CONFIG: HelixConfig = {
 	turns: 3,
@@ -1081,6 +1097,37 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		requestRender,
 	);
 	helixGroup.add(flipDots.mesh);
+	const ph5 = new Ph5Overlay(
+		data.outwardSampler,
+		COIL_CONFIG.radialThickness,
+		COIL_CONFIG.faceHeight,
+		projectMaskUniforms,
+		requestRender,
+	);
+	helixGroup.add(ph5.mesh);
+	const dvd3 = new Dvd3Overlay(
+		data.outwardSampler,
+		COIL_CONFIG.radialThickness,
+		COIL_CONFIG.faceHeight,
+		projectMaskUniforms,
+	);
+	helixGroup.add(dvd3.mesh);
+	const ph6 = new Ph6Overlay(
+		data.outwardSampler,
+		COIL_CONFIG.radialThickness,
+		COIL_CONFIG.faceHeight,
+		projectMaskUniforms,
+		requestRender,
+	);
+	helixGroup.add(ph6.mesh, ph6.group);
+	const dvd4 = new Dvd4Overlay(
+		data.outwardSampler,
+		COIL_CONFIG.radialThickness,
+		COIL_CONFIG.faceHeight,
+		projectMaskUniforms,
+		requestRender,
+	);
+	helixGroup.add(dvd4.mesh);
 	const projectsHeader = new SectionHeaderOverlay(
 		{
 			label: 'PROJECTS',
@@ -1133,6 +1180,26 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		scrollAngleAtRibbonPosition(DVD2_SECTION_PX.left + DVD2_SECTION_PX.width / 2) - lastProjectAngle,
 		2 * Math.PI,
 	);
+	const ph5CenterAngle = lastProjectAngle + THREE.MathUtils.euclideanModulo(
+		scrollAngleAtRibbonPosition(PH5_SECTION_PX.left + PH5_SECTION_PX.width / 2) - lastProjectAngle,
+		2 * Math.PI,
+	);
+	const dvd3CenterAngle = lastProjectAngle + THREE.MathUtils.euclideanModulo(
+		scrollAngleAtRibbonPosition(DVD3_SECTION_PX.left + DVD3_SECTION_PX.width / 2) - lastProjectAngle,
+		2 * Math.PI,
+	);
+	const ph6CenterAngle = lastProjectAngle + THREE.MathUtils.euclideanModulo(
+		scrollAngleAtRibbonPosition(PH6_SECTION_PX.left + PH6_SECTION_PX.width / 2) - lastProjectAngle,
+		2 * Math.PI,
+	);
+	const dvd4CenterPx = DVD4_SECTION_PX.left + DVD4_SECTION_PX.width / 2;
+	const dvd4CenterAngle = lastProjectAngle + THREE.MathUtils.euclideanModulo(
+		scrollAngleAtRibbonPosition(dvd4CenterPx) - lastProjectAngle,
+		2 * Math.PI,
+	);
+	// Scroll angle at which the very end of the ribbon faces the camera.
+	const ribbonEndAngle = dvd4CenterAngle +
+		(data.outwardSampler.totalOutwardLength * RIBBON_HEIGHT_PX / COIL_CONFIG.faceHeight - dvd4CenterPx) / RIBBON_PX_PER_RAD;
 	const morphScrollAngle = firstProjectAngle - firstProjectStartAngle;
 	const morphProgress = (startAngle: number) =>
 		THREE.MathUtils.clamp((currentScrollAngle - startAngle) / morphScrollAngle, 0, 1);
@@ -1301,7 +1368,8 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 
 	const Y_AXIS = new THREE.Vector3(0, 1, 0);
 	const scrollOffset = new THREE.Vector3();
-	const maxScrollAngle = Math.max(0, COIL_CONFIG.turns - 1) * Math.PI * 2;
+	// Scroll until the end of the ribbon faces the camera, at least the coil's turns.
+	const maxScrollAngle = Math.max(Math.max(0, COIL_CONFIG.turns - 1) * Math.PI * 2, ribbonEndAngle);
 	const pitchPerRad =
 		COIL_CONFIG.height / (Math.PI * 2 * Math.max(0.5, COIL_CONFIG.turns));
 
@@ -1366,9 +1434,11 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		cardPopoverEl?.querySelector<HTMLElement>('.card-popover-title') ?? null;
 	const cardPopoverDescEl =
 		cardPopoverEl?.querySelector<HTMLElement>('.card-popover-desc') ?? null;
-	const cardPopoverImgEl =
-		cardPopoverEl?.querySelector<HTMLImageElement>('.card-popover-media img') ??
+	const cardPopoverBadgeEl =
+		cardPopoverEl?.querySelector<HTMLImageElement>('.card-popover-badge img') ??
 		null;
+	const cardPopoverLinkEl =
+		cardPopoverEl?.querySelector<HTMLElement>('.card-popover-link u') ?? null;
 	const projectPopoverEl = document.getElementById('project-popover');
 	const projectPopoverPanels = projectPopoverEl?.querySelectorAll<HTMLElement>('.card-popover-panel');
 	const projectPopoverMedia = projectPopoverEl?.querySelector<HTMLElement>('.project-popover-media');
@@ -1446,11 +1516,11 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 				if (cardPopoverDescEl) {
 				cardPopoverDescEl.textContent = card.popover.description ?? '';
 				}
-				if (cardPopoverImgEl) {
-					if (cardPopoverImgEl.getAttribute('src') !== card.popover.imageSrc) {
-						cardPopoverImgEl.src = card.popover.imageSrc;
-					}
-					cardPopoverImgEl.alt = card.popover.imageAlt;
+				if (cardPopoverBadgeEl && card.popover.badgeSrc) {
+					cardPopoverBadgeEl.src = card.popover.badgeSrc;
+				}
+				if (cardPopoverLinkEl) {
+					cardPopoverLinkEl.textContent = card.popover.linkLabel ?? '';
 				}
 				if (switchedCard && !reducedMotion) {
 					cardPopoverSurfaceEl.classList.remove('is-swapping');
@@ -1613,6 +1683,11 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 				dvd2.open();
 				return;
 			}
+			const dvd3Hit = e.button === 0 ? dvd3.hitTest(...clickArgs) : null;
+			if (dvd3Hit) {
+				dvd3.open(dvd3Hit);
+				return;
+			}
 			if (
 				!socialStickers.handleClick(...clickArgs) &&
 				!projectPortals.some(({ portal }) => portal.handleClick(...clickArgs)) &&
@@ -1635,6 +1710,8 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		if (stripeDivider.isHeld) return;
 		pendingHover = null;
 		lastPointerPos = null;
+		dvd3.clearHover();
+		needsRender = true;
 		ph3Papers.clearHover();
 		updateCursorPill(null, 0, 0);
 		updateCardPopover(null, true);
@@ -1676,8 +1753,11 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 	let stripesVisible = false;
 	let dvd2Visible = false;
 	let flipDotsVisible = false;
-	let flipDotsLastAngle = currentScrollAngle;
 	let flipDotsScrollAngle = currentScrollAngle;
+	let ph5InView = false;
+	let ph5Revealed = false;
+	let dvd3Visible = false;
+	let ph6Visible = false;
 	function animate(now: number) {
 		rafId = null;
 		const dt = lastFrameTime === null
@@ -1735,16 +1815,36 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 				Math.abs(currentScrollAngle - flipDotsCenterAngle) < Math.PI / 2;
 			if (flipDotsInView !== flipDotsVisible) {
 				flipDotsVisible = flipDotsInView;
-				if (flipDotsInView) flipDots.reveal(currentScrollAngle < flipDotsLastAngle);
+				if (flipDotsInView) flipDots.reveal();
 				else flipDots.rearm();
 			}
-			flipDotsLastAngle = currentScrollAngle;
+			ph5InView = frustum.intersectsObject(ph5.mesh) && Math.abs(currentScrollAngle - ph5CenterAngle) < Math.PI / 2;
+			dvd3Visible = frustum.intersectsObject(dvd3.mesh) && Math.abs(currentScrollAngle - dvd3CenterAngle) < Math.PI / 2;
+			ph6Visible = frustum.intersectsObject(ph6.mesh) && Math.abs(currentScrollAngle - ph6CenterAngle) < Math.PI / 2;
 		}
 		const animateDvd2Button = dvd2Visible && !reducedMotion;
 		if (animateDvd2Button && dvd2?.update(dt)) needsRender = true;
-		if (flipDotsVisible) flipDots.onScroll((currentScrollAngle - flipDotsScrollAngle) * RIBBON_PX_PER_RAD);
+		flipDots.setLooping(flipDotsVisible);
+		flipDots.advanceBlackout(ph5InView ? (currentScrollAngle - flipDotsScrollAngle) * RIBBON_PX_PER_RAD : null);
 		flipDotsScrollAngle = currentScrollAngle;
 		if (flipDots.update()) needsRender = true;
+		const animateDvd3 = dvd3Visible && dvd3.isAnimating;
+		if (animateDvd3 && dvd3.update(dt)) needsRender = true;
+		const animatePh6 = ph6Visible && ph6.isAnimating;
+		if (animatePh6 && ph6.update(performance.now())) needsRender = true;
+		// DVD4's pixels sweep in from the top left once the strip is part-way into view.
+		if (dvd4.setProgress((currentScrollAngle - (dvd4CenterAngle - DVD4_REVEAL_LEAD_RAD)) / DVD4_REVEAL_RAD)) needsRender = true;
+		// PH5's text slides in from the display's left edge when the strip nears center and out to the right when it leaves.
+		const ph5Offset = Math.abs(currentScrollAngle - ph5CenterAngle);
+		const ph5Ndc = Math.abs(ph5.displayNdcX(camera));
+		ph5.setVisible(
+			ph5Revealed
+				? ph5Offset < PH5_SLIDE_EXIT_RAD && ph5Ndc < PH5_SLIDE_EXIT_NDC
+				: ph5Offset < PH5_SLIDE_GATE_RAD && ph5Ndc < PH5_SLIDE_ENTER_NDC,
+			now,
+		);
+		ph5Revealed = ph5.isVisible;
+		if (ph5.update(now)) needsRender = true;
 		if (wordmarkWave.update(now, waveVisible)) needsRender = true;
 		syncWordmarkClip();
 
@@ -1763,8 +1863,9 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 				? ph3Cards.handlePointerMove(...hoverArgs)
 				: null;
 			const dvd2Surface = dvd2?.hitTest(...hoverArgs);
+			const dvd3Hovered = dvd3.hover(...hoverArgs) !== null;
 			const overlayHovered = stickerLabel !== null || projectHovered || cardHover !== null ||
-				Boolean(dvd2Surface) || flipDots.hitTest(...hoverArgs) !== null || ph3Papers.hitTest(...hoverArgs);
+				Boolean(dvd2Surface) || dvd3Hovered || flipDots.hitTest(...hoverArgs) !== null || ph3Papers.hitTest(...hoverArgs);
 			const stripesHovered =
 				!overlayHovered && stripeDivider.handleHover(...hoverArgs);
 			const ribbonHovered =
@@ -1836,6 +1937,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			arrowsScrollActive ||
 			Math.abs(targetScrollAngle - currentScrollAngle) > 1e-6 ||
 			popoverGliding ||
+			ph5.isAnimating ||
 			wordmarkWave.needsAnimation(waveVisible) ||
 			headlineDotMatrix.isAnimating ||
 			scrollHint.needsAnimation(waveVisible) ||
@@ -1845,6 +1947,8 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			projectsHeader.needsAnimation(projectsVisible) ||
 			stripeDivider.needsAnimation(stripesVisible) ||
 			animateDvd2Button ||
+			(dvd3Visible && dvd3.isAnimating) ||
+			animatePh6 ||
 			flipDots.isAnimating ||
 			pj1Horizons.needsAnimation()
 		) {
@@ -1890,6 +1994,10 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		stripeDivider.dispose();
 		dvd2?.dispose();
 		flipDots.dispose();
+		ph5.dispose();
+		dvd3.dispose();
+		ph6.dispose();
+		dvd4.dispose();
 		for (const { portal } of projectPortals) portal.dispose();
 		backsideOverlay.dispose();
 		staticEdges.geometry.dispose();

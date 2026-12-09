@@ -1,36 +1,70 @@
 import * as THREE from 'three';
 import { PROJECT_MOSAIC_MASKS_GLSL, type ProjectMaskUniforms } from './horizons-mask';
-import { PH4_SECTION_PX } from './ph4-bento';
+import { COLUMN_GAP, PH4_SECTION_PX } from './ph4-bento';
 import { buildRibbonStripGeometry, RIBBON_HEIGHT_PX, type OutwardSurfaceSampler } from './ribbon-content';
 
 // Figma DVD2 51:7904: a flip-dot display (mask 51:7907) beside three colour swatches (58:8198).
-// Black gap between the last PH4 card and the first dot.
-const PH4_GAP_PX = 14;
-export const DVD2_SECTION_PX = { left: PH4_SECTION_PX.left + PH4_SECTION_PX.width, width: 1703 + PH4_GAP_PX } as const;
 
 const TEXTURE_SCALE = 2;
 const COLORS = ['#f8bdaf', '#eb8996', '#4f7995'] as const; // C1 peach, C2 pink, C3 slate
-export const DVD2_GRID = { cols: 59, rows: 7, pitch: 27.7447, x: PH4_GAP_PX + 8 + 9.9, y: 4.266 + 12.5, radius: 10.275 } as const;
+// The selector leads the section, one bento gap after the last PH4 card; the dots follow after a 16px gap.
+export const DVD2_SWATCH_X = COLUMN_GAP;
+const SWATCH_W = 50;
+const SWATCH_DOT_GAP = 16;
+export const DVD2_GRID = { cols: 59, rows: 7, pitch: 27.7447, x: DVD2_SWATCH_X + SWATCH_W + SWATCH_DOT_GAP + 10.275, y: 4.266 + 12.5, radius: 10.275 } as const;
+/** Black margin after the last dot; PH5's own 8px inset makes the visible gap 16px. */
+const END_MARGIN_PX = 8;
+export const DVD2_SECTION_PX = {
+	left: PH4_SECTION_PX.left + PH4_SECTION_PX.width,
+	width: DVD2_GRID.x + (DVD2_GRID.cols - 1) * DVD2_GRID.pitch + DVD2_GRID.radius + END_MARGIN_PX,
+} as const;
 // The selected swatch is the tall one; the others stay short (Figma 58:8198).
-const SWATCH = { x: PH4_GAP_PX + 1645, w: 50, top: 6, gap: 8, selectedH: 111, restH: 30, radius: 4 } as const;
+const SWATCH = { x: DVD2_SWATCH_X, w: SWATCH_W, top: 8, gap: 7.871, selectedH: 109.219, restH: 29.519, radius: 4 } as const;
 const SWATCH_SLIDE_MS = 240;
 export const DVD2_BACKSIDE_SWATCHES = [
-	{ y: 6, h: 56.886 },
-	{ y: 71.99, h: 58.024 },
-	{ y: 139.11, h: 56.886 },
+	{ y: 8, h: 55.09 },
+	{ y: 71.904, h: 56.192 },
+	{ y: 136.91, h: 55.09 },
 ] as const;
 const FLIP_MS = 260;
-const DIAGONALS_PER_SCROLL_PX = 1 / 12;
+// The blackout is driven purely by scroll: this much scroll after PH5 arrives turns every dot black.
+const BLACKOUT_SCROLL_PX = 3000;
+// A dot's flip to or from black, started by the scroll-driven wave front reaching it and always played out in full.
+const BLACK_FLIP_MS = 300;
+// Where the blackout front rests once the user takes over: the middle row black for its last two dots.
+const SETTLED_BLACKOUT_FRONT = 4.5;
+const SWEEP_DOTS_PER_SEC = 10;
 const MAX_SWEEP_LINES_PER_FRAME = 12;
+// Chevrons sweeping at once, evenly spread along the grid.
+const SWEEP_LINES = 4;
+// In the black area a chevron shows as this many consecutive colour bands.
+const TRICOLOR_BANDS = 3;
+// Every wave is chevron shaped: the middle row leads and each row away from it trails by one dot.
+const MID_ROW = (DVD2_GRID.rows - 1) / 2;
+const chevronOffset = (row: number) => Math.abs(row - MID_ROW);
 const DOUBLE_CLICK_MS = 350;
 const EXPLOSION_RADIUS_DOTS = 4.5;
 const EXPLOSION_RIPPLE_MS = 45;
+/** A dot's face: 0-2 index COLORS, BLACK shows nothing. */
+const BLACK = 3;
 const easeInOut = (t: number) => t * t * (3 - 2 * t);
 
+/**
+ * One flip pipeline for every source of flips (reveal, sweep loop, painting, explosion, blackout): a dot
+ * only ever turns from `from` to `face`, and a request that arrives mid-flip waits in `pending` until the
+ * flip in progress has finished, so flips never cut each other off.
+ */
 interface Dot {
-	color: number;
+	face: number;
 	from: number;
+	/** Infinity parks the dot on `from` until a reveal schedules its flip. */
 	flipStart: number;
+	dur: number;
+	pending: { face: number; delay: number; dur: number } | null;
+	/** The colour the dot shows when nothing overrides it. */
+	base: number;
+	/** Taken by the blackout wave. */
+	blacked: boolean;
 }
 
 type Hit = { kind: 'dot'; col: number; row: number } | { kind: 'swatch'; index: number };
@@ -45,9 +79,14 @@ export class Dvd2FlipDotsOverlay {
 	private readonly dots: Dot[] = [];
 	private readonly reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 	private selected = 0;
+	private blackProgress = 0;
+	private sweepPhase = 0;
+	private looping = false;
+	/** Set by the first press on the dots: the sweep and the blackout stop and the display settles as is. */
+	private settled = false;
+	private lastLoopTime = 0;
 	private flipping = 0;
 	private painting = false;
-	private scrollPhase = 0;
 	private swatchSlideStart = -Infinity;
 	private swatchFromH: number[] = [SWATCH.selectedH, SWATCH.restH, SWATCH.restH];
 	private lastDotPress: { col: number; row: number; time: number } | null = null;
@@ -73,7 +112,7 @@ export class Dvd2FlipDotsOverlay {
 			for (let col = 0; col < DVD2_GRID.cols; col++) {
 				const wave = Math.sin(col * 0.21 + row * 0.9) + Math.sin(col * 0.067 - row * 0.4 + 2) + (Math.random() - 0.5) * 1.1;
 				const color = wave < -0.5 ? 2 : wave < 0.55 ? 1 : 0;
-				this.dots.push({ color, from: color, flipStart: -Infinity });
+				this.dots.push({ face: color, from: color, flipStart: -Infinity, dur: FLIP_MS, pending: null, base: color, blacked: false });
 			}
 		}
 		this.arm();
@@ -105,55 +144,155 @@ export class Dvd2FlipDotsOverlay {
 		this.paint(performance.now());
 	}
 
-	/** Parks every dot on its back face (a colour other than its own) until the next reveal. */
-	private arm() {
-		for (const dot of this.dots) {
-			dot.from = (dot.color + 1 + Math.floor(Math.random() * 2)) % COLORS.length;
-			dot.flipStart = Infinity;
-		}
+	private flipInProgress(dot: Dot, now: number) {
+		return now < dot.flipStart + dot.dur;
 	}
 
-	/** Flips every dot to its colour in a staggered wave, from the left when scrolling down and from the right when scrolling up. */
-	reveal(fromRight = false) {
+	private targetOf(dot: Dot) {
+		return dot.pending?.face ?? dot.face;
+	}
+
+	private startFlip(dot: Dot, face: number, start: number, dur: number) {
+		dot.from = dot.face;
+		dot.face = face;
+		dot.flipStart = start;
+		dot.dur = dur;
+		dot.pending = null;
+	}
+
+	/** Asks a dot to end up on `face`; mid-flip it finishes the flip it is in first. */
+	private flipTo(dot: Dot, face: number, now: number, delay = 0, dur = FLIP_MS) {
+		if (this.reducedMotion) {
+			Object.assign(dot, { face, from: face, flipStart: -Infinity, pending: null });
+			return;
+		}
+		if (dot.flipStart === Infinity) {
+			// Still parked before its reveal: just change where the reveal lands.
+			dot.face = face;
+			if (dot.from === face) dot.from = (face + 1) % COLORS.length;
+			return;
+		}
+		if (face === this.targetOf(dot)) return;
+		if (face === dot.face) {
+			dot.pending = null;
+			return;
+		}
+		if (this.flipInProgress(dot, now)) dot.pending = { face, delay, dur };
+		else this.startFlip(dot, face, now + delay, dur);
+	}
+
+	/** What a dot should be showing: the blackout wins, then its own colour. */
+	private desiredFace(dot: Dot) {
+		if (dot.blacked) return BLACK;
+		return dot.base;
+	}
+
+	/** Parks every dot on its back face (a colour other than its own) until the next reveal. */
+	private arm() {
+		this.dots.forEach((dot) => {
+			if (dot.blacked) return;
+			dot.pending = null;
+			dot.face = dot.base;
+			dot.from = (dot.base + 1 + Math.floor(Math.random() * 2)) % COLORS.length;
+			dot.flipStart = Infinity;
+			dot.dur = FLIP_MS;
+		});
+	}
+
+	/** Flips every parked dot to its colour in a staggered wave travelling right. */
+	reveal() {
 		const now = performance.now();
 		this.dots.forEach((dot, i) => {
-			const col = fromRight ? DVD2_GRID.cols - 1 - (i % DVD2_GRID.cols) : i % DVD2_GRID.cols;
+			if (dot.flipStart !== Infinity) return;
+			const col = i % DVD2_GRID.cols;
 			const row = Math.floor(i / DVD2_GRID.cols);
-			dot.flipStart = now + col * 14 + row * 22 + Math.random() * 90;
+			dot.flipStart = now + col * 14 + chevronOffset(row) * 22 + Math.random() * 90;
 		});
 		this.paint(now);
 		this.requestRender();
 	}
 
-	/** Scrolling sweeps a diagonal line of flips across the dots, forward or back with the scroll direction. */
-	onScroll(signedDistancePx: number) {
-		if (this.reducedMotion || !signedDistancePx) return;
-		const before = Math.floor(this.scrollPhase);
-		this.scrollPhase += signedDistancePx * DIAGONALS_PER_SCROLL_PX;
-		const after = Math.floor(this.scrollPhase);
-		const span = DVD2_GRID.cols + DVD2_GRID.rows - 1;
+	/**
+	 * Scroll-driven blackout: a wave front travelling left (from the right edge, its chevron pointing right: the middle row trails) reaches the dots as you scroll on while PH5 is in view,
+	 * and each dot it reaches flips to black (back to its colour when you scroll back).
+	 * Pass null once PH5 is out of view to reset. The front only decides which dots should flip; flips in progress always finish.
+	 */
+	advanceBlackout(scrollPx: number | null) {
+		if (scrollPx === null) this.settled = false;
+		else if (this.settled) return;
+		this.setBlackout(scrollPx === null ? 0 : this.blackProgress + scrollPx / BLACKOUT_SCROLL_PX);
+	}
+
+	/** Moves the blackout front to `progress` (0-1), flipping every dot it crosses. */
+	private setBlackout(progress: number) {
+		const next = THREE.MathUtils.clamp(progress, 0, 1);
+		if (next === this.blackProgress) return;
+		this.blackProgress = next;
+		const travel = DVD2_GRID.cols - 1 + MID_ROW;
+		const front = next * travel;
 		const now = performance.now();
-		const step = Math.sign(after - before);
-		const steps = Math.min(Math.abs(after - before), MAX_SWEEP_LINES_PER_FRAME);
-		for (let i = 1; i <= steps; i++) {
-			const line = (((before + i * step) % span) + span) % span;
-			for (let row = 0; row < DVD2_GRID.rows; row++) {
-				const col = line - row;
-				if (col < 0 || col >= DVD2_GRID.cols) continue;
-				const dot = this.dots[row * DVD2_GRID.cols + col];
-				if (!Number.isFinite(dot.flipStart) || now - dot.flipStart < FLIP_MS) continue;
-				dot.from = dot.color;
-				dot.color = (dot.color + 1) % COLORS.length;
-				dot.flipStart = now;
-			}
-		}
-		if (!steps) return;
+		this.dots.forEach((dot, i) => {
+			const col = i % DVD2_GRID.cols;
+			const row = Math.floor(i / DVD2_GRID.cols);
+			const black = next > 0 && front >= DVD2_GRID.cols - 1 - col + (MID_ROW - chevronOffset(row));
+			if (black === dot.blacked) return;
+			dot.blacked = black;
+			this.flipTo(dot, this.desiredFace(dot), now, 0, BLACK_FLIP_MS);
+		});
 		this.paint(now);
 		this.requestRender();
 	}
 
+	/** Runs the sweep loop (only while the section is on screen). */
+	setLooping(on: boolean) {
+		const looping = on && !this.reducedMotion && !this.settled;
+		if (looping === this.looping) return;
+		this.looping = looping;
+		this.lastLoopTime = performance.now();
+	}
+
+	/** Several chevrons of colour flips sweep rightward across the dots, looping constantly, one flip per dot per pass. */
+	private sweep(now: number) {
+		const dt = Math.min(now - this.lastLoopTime, 100);
+		this.lastLoopTime = now;
+		const before = Math.floor(this.sweepPhase);
+		this.sweepPhase += dt / 1000 * SWEEP_DOTS_PER_SEC;
+		const after = Math.floor(this.sweepPhase);
+		const span = DVD2_GRID.cols + MID_ROW;
+		const steps = Math.min(after - before, MAX_SWEEP_LINES_PER_FRAME);
+		for (let i = 1; i <= steps; i++) {
+			for (let k = 0; k < SWEEP_LINES; k++) {
+				const line = (after - steps + i + Math.round(k * span / SWEEP_LINES)) % span;
+				const tail = (line - TRICOLOR_BANDS + span) % span;
+				for (let row = 0; row < DVD2_GRID.rows; row++) {
+					const col = line - chevronOffset(row);
+					const tailCol = tail - chevronOffset(row);
+					if (tailCol >= 0 && tailCol < DVD2_GRID.cols) {
+						const tailDot = this.dots[row * DVD2_GRID.cols + tailCol];
+						if (tailDot.blacked) this.flipTo(tailDot, BLACK, now);
+					}
+					if (col < 0 || col >= DVD2_GRID.cols) continue;
+					const index = row * DVD2_GRID.cols + col;
+					const dot = this.dots[index];
+					// In the black area the chevron is a tri-colour band on black rather than a colour change.
+					if (dot.blacked) {
+						this.flipTo(dot, line % COLORS.length, now);
+						continue;
+					}
+					if (this.flipInProgress(dot, now)) continue;
+					dot.base = (dot.base + 1) % COLORS.length;
+					this.flipTo(dot, this.desiredFace(dot), now);
+				}
+			}
+		}
+		if (!steps) return false;
+		this.paint(now);
+		return true;
+	}
+
 	/** Called once the section has scrolled away, so the next scroll-in plays the reveal again. */
 	rearm() {
+		this.settled = false;
 		if (this.painting) return;
 		this.arm();
 		this.paint(performance.now());
@@ -164,24 +303,19 @@ export class Dvd2FlipDotsOverlay {
 	}
 
 	get isAnimating() {
-		return this.flipping > 0 || this.swatchSliding(performance.now());
+		return this.flipping > 0 || this.looping || this.swatchSliding(performance.now());
 	}
 
 	private paintDot(cx: number, cy: number, dot: Dot, now: number) {
 		const { ctx } = this;
 		const { radius } = DVD2_GRID;
-		const progress = this.reducedMotion ? 1 : (now - dot.flipStart) / FLIP_MS;
-		if (progress >= 1 || progress <= 0) {
-			ctx.fillStyle = COLORS[progress >= 1 ? dot.color : dot.from];
-			ctx.beginPath();
-			ctx.arc(cx, cy, radius, 0, Math.PI * 2);
-			ctx.fill();
-			return;
-		}
+		const progress = this.reducedMotion ? 1 : (now - dot.flipStart) / dot.dur;
 		// The disc turns half a revolution about its vertical axis: it narrows to an edge-on sliver,
-		// then widens again showing its other face.
-		const turn = easeInOut(progress) * Math.PI;
-		ctx.fillStyle = COLORS[turn < Math.PI / 2 ? dot.from : dot.color];
+		// then widens again showing its other face. A black face is simply no disc.
+		const turn = easeInOut(THREE.MathUtils.clamp(progress, 0, 1)) * Math.PI;
+		const face = turn < Math.PI / 2 ? dot.from : dot.face;
+		if (face === BLACK) return;
+		ctx.fillStyle = COLORS[face];
 		ctx.beginPath();
 		ctx.ellipse(cx, cy, Math.max(radius * Math.abs(Math.cos(turn)), 0.4), radius, 0, 0, Math.PI * 2);
 		ctx.fill();
@@ -221,7 +355,10 @@ export class Dvd2FlipDotsOverlay {
 		for (let row = 0; row < DVD2_GRID.rows; row++) {
 			for (let col = 0; col < DVD2_GRID.cols; col++) {
 				const dot = this.dots[row * DVD2_GRID.cols + col];
-				if (Number.isFinite(dot.flipStart) && now - dot.flipStart < FLIP_MS && !this.reducedMotion) flipping++;
+				if (dot.pending && now >= dot.flipStart + dot.dur) {
+					this.startFlip(dot, dot.pending.face, now + dot.pending.delay, dot.pending.dur);
+				}
+				if (Number.isFinite(dot.flipStart) && !this.reducedMotion && this.flipInProgress(dot, now)) flipping++;
 				this.paintDot(DVD2_GRID.x + col * DVD2_GRID.pitch, DVD2_GRID.y + row * DVD2_GRID.pitch, dot, now);
 			}
 		}
@@ -230,10 +367,12 @@ export class Dvd2FlipDotsOverlay {
 		this.texture.needsUpdate = true;
 	}
 
-	/** Repaints while any dot is mid-flip. */
+	/** Advances the sweep loop and repaints while any dot is mid-flip. */
 	update(): boolean {
-		if (!this.flipping && !this.swatchSliding(performance.now())) return false;
-		this.paint(performance.now());
+		const now = performance.now();
+		const swept = this.looping && this.sweep(now);
+		if (!this.flipping && !this.swatchSliding(now)) return swept;
+		this.paint(now);
 		return true;
 	}
 
@@ -282,6 +421,7 @@ export class Dvd2FlipDotsOverlay {
 			return true;
 		}
 		const now = performance.now();
+		this.settle(now);
 		const last = this.lastDotPress;
 		if (last && now - last.time < DOUBLE_CLICK_MS && Math.abs(last.col - hit.col) <= 1 && Math.abs(last.row - hit.row) <= 1) {
 			this.lastDotPress = null;
@@ -297,6 +437,18 @@ export class Dvd2FlipDotsOverlay {
 		return true;
 	}
 
+	/** Stops the sweep and the blackout, wherever they are, and settles the blackout to a small chevron of black at the right end. */
+	private settle(now: number) {
+		if (this.settled) return;
+		this.settled = true;
+		this.looping = false;
+		this.dots.forEach((dot) => {
+			if (dot.blacked) this.flipTo(dot, BLACK, now);
+		});
+		this.blackProgress = -1;
+		this.setBlackout(SETTLED_BLACKOUT_FRONT / (DVD2_GRID.cols - 1 + MID_ROW));
+	}
+
 	/** Double click: every dot within a radius flips to the selected colour, rippling out from the centre. */
 	private explode(col: number, row: number, now: number) {
 		for (let r = 0; r < DVD2_GRID.rows; r++) {
@@ -304,10 +456,9 @@ export class Dvd2FlipDotsOverlay {
 				const distance = Math.hypot(c - col, r - row);
 				if (distance > EXPLOSION_RADIUS_DOTS) continue;
 				const dot = this.dots[r * DVD2_GRID.cols + c];
-				if (dot.color === this.selected && Number.isFinite(dot.flipStart)) continue;
-				dot.from = dot.color;
-				dot.color = this.selected;
-				dot.flipStart = now + distance * EXPLOSION_RIPPLE_MS;
+				if (dot.blacked) continue;
+				dot.base = this.selected;
+				this.flipTo(dot, this.desiredFace(dot), now, distance * EXPLOSION_RIPPLE_MS);
 			}
 		}
 		this.paint(now);
@@ -347,11 +498,9 @@ export class Dvd2FlipDotsOverlay {
 
 	private setDot(col: number, row: number, now: number) {
 		const dot = this.dots[row * DVD2_GRID.cols + col];
-		if (dot.color === this.selected) return;
-		dot.from = dot.color;
-		dot.color = this.selected;
-		dot.flipStart = now;
-		this.flipping++;
+		if (dot.blacked) return;
+		dot.base = this.selected;
+		this.flipTo(dot, this.desiredFace(dot), now);
 		this.paint(now);
 	}
 

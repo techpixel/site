@@ -510,7 +510,9 @@ export class RibbonProjectOverlay {
 		const facing = this.tmpWorldNormal.dot(this.tmpToCam);
 		this.lastFacing = facing;
 
-		const reveal = Math.max(transitionReveal, THREE.MathUtils.smoothstep(facing, 0.915, 0.972));
+		// Scroll-driven handoffs must not fire when the camera is orbited away from (or behind) the window.
+		const scrollReveal = transitionReveal * THREE.MathUtils.smoothstep(facing, 0.75, 0.9);
+		const reveal = Math.max(scrollReveal, THREE.MathUtils.smoothstep(facing, 0.915, 0.972));
 		this.maskUniforms.uMaskReveal.value = reveal;
 		this.portalFgMaterial.uniforms.uFgOpacity.value =
 			THREE.MathUtils.smoothstep(reveal, 0.2, 0.65);

@@ -1,9 +1,9 @@
 ---
 import BandContent from '../components/BandContent.astro';
-import { FIXED_PROJECT_POPOVERS, HORIZONS_POPOVER, PROJECT_FACE_ANGLE, type CardPopoverSpec } from '../scripts/card-popover';
+import { FIXED_PROJECT_POPOVERS, HACKCLUB_POPOVER, PROJECT_FACE_ANGLE, type CardPopoverSpec } from '../scripts/card-popover';
 
 const popovers = [
-	{ id: 'card-popover', fixed: false, cards: [['hover', HORIZONS_POPOVER]] as const },
+	{ id: 'card-popover', fixed: false, cards: [['hover', HACKCLUB_POPOVER]] as const },
 	{ id: 'project-popover', fixed: true, cards: Object.entries<CardPopoverSpec>(FIXED_PROJECT_POPOVERS) },
 ];
 const projectPrismCount = 18;
@@ -44,6 +44,22 @@ const projectPrismDepth = 0.5 / Math.tan(PROJECT_FACE_ANGLE * Math.PI / 360);
 				font-family: 'Allo';
 				src: url('/fonts/allo-medium.otf') format('opentype');
 				font-weight: 500;
+				font-style: normal;
+				font-display: swap;
+			}
+
+			@font-face {
+				font-family: 'DSEG14 Classic';
+				src: url('/fonts/dseg14-classic.ttf') format('truetype');
+				font-weight: 400;
+				font-style: normal;
+				font-display: swap;
+			}
+
+			@font-face {
+				font-family: 'Fragment Mono';
+				src: url('/fonts/fragment-mono.ttf') format('truetype');
+				font-weight: 400;
 				font-style: normal;
 				font-display: swap;
 			}
@@ -254,6 +270,25 @@ const projectPrismDepth = 0.5 / Math.tan(PROJECT_FACE_ANGLE * Math.PI / 360);
 				color: #474747;
 			}
 
+			.card-popover-desc {
+				white-space: pre-line;
+			}
+
+			.card-popover-link {
+				margin: 0;
+				padding-top: 12px;
+				font-size: 16px;
+				font-weight: 500;
+				line-height: 20.114px;
+				color: #000000;
+			}
+
+			.card-popover-link u {
+				text-decoration: underline;
+				text-decoration-skip-ink: none;
+				text-underline-position: from-font;
+			}
+
 			.card-popover-media {
 				width: 100%;
 				aspect-ratio: 3356 / 2024;
@@ -438,7 +473,7 @@ const projectPrismDepth = 0.5 / Math.tan(PROJECT_FACE_ANGLE * Math.PI / 360);
 						<div class="card-popover-panel" data-card={cardId} aria-hidden={fixed ? 'true' : undefined}>
 							<div class="card-popover-copy">
 								<div class="card-popover-heading">
-									{fixed && card.badgeSrc && (
+									{card.badgeSrc && (
 										<span class="card-popover-badge">
 											<img src={card.badgeSrc} alt="" width="30" height="30" />
 										</span>
@@ -446,8 +481,11 @@ const projectPrismDepth = 0.5 / Math.tan(PROJECT_FACE_ANGLE * Math.PI / 360);
 									<p class="card-popover-title">{card.title}</p>
 								</div>
 								{card.description && <p class="card-popover-desc">{card.description}</p>}
+								{!fixed && (
+									<p class="card-popover-link">Click to visit <u>{card.linkLabel}</u></p>
+								)}
 							</div>
-							{!fixed && (
+							{!fixed && card.imageSrc && (
 								<div class="card-popover-media">
 									<img src={card.imageSrc} alt={card.imageAlt} />
 								</div>

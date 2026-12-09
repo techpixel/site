@@ -15,7 +15,20 @@ import { PJ1_LEFT_PX, PJ1_WIDTH_PX } from './pj1-horizons';
 import { PJ2_LEFT_PX, PJ2_WIDTH_PX } from './pj2-midnight';
 import { PJ3_LEFT_PX, PJ3_WIDTH_PX } from './pj3-bloom';
 import { PH4_SECTION_PX } from './ph4-bento';
-import { DVD2_BACKSIDE_SWATCHES, DVD2_GRID, DVD2_SECTION_PX } from './dvd2-flipdots';
+import { DVD2_BACKSIDE_SWATCHES, DVD2_GRID, DVD2_SECTION_PX, DVD2_SWATCH_X } from './dvd2-flipdots';
+import {
+	drawSegments,
+	loadImage as loadPh5Image,
+	PH5_ART,
+	PH5_CODE,
+	PH5_CODE_BACK_URL,
+	PH5_DISPLAY,
+	PH5_FONT,
+	PH5_SECTION_PX,
+} from './ph5-song';
+import { DVD3_SECTION_PX } from './dvd3-square';
+import { DVD4_BORDER_PX, DVD4_PHOTO_URL, DVD4_SECTION_PX, paintDvd4Back } from './dvd4-photo';
+import { PH6_LABEL, PH6_LABEL_ORIGIN, PH6_PHOTO_RADIUS, PH6_PHOTOS, PH6_SECTION_PX, PH6_TILE } from './ph6-photos';
 import { PROJECTS_END_PX, PJ4_LEFT_PX, PJ4_WIDTH_PX } from './pj4-warp';
 import {
 	PH1_WIDTH_PX,
@@ -339,6 +352,10 @@ export class BacksideOverlay {
 	private readonly dvd1: BacksideSection;
 	private readonly ph4: BacksideSection;
 	private readonly dvd2: BacksideSection;
+	private readonly ph5: BacksideSection;
+	private readonly dvd3: BacksideSection;
+	private readonly ph6: BacksideSection;
+	private readonly dvd4: BacksideSection;
 	private readonly workHeader: BacksideSection;
 	private readonly projectsHeader: BacksideSection;
 	private readonly sections: BacksideSection[];
@@ -433,6 +450,10 @@ export class BacksideOverlay {
 		);
 		this.ph4 = makeSection(PH4_SECTION_PX.left, PH4_SECTION_PX.width);
 		this.dvd2 = makeSection(DVD2_SECTION_PX.left, DVD2_SECTION_PX.width);
+		this.ph5 = makeSection(PH5_SECTION_PX.left, PH5_SECTION_PX.width);
+		this.dvd3 = makeSection(DVD3_SECTION_PX.left, DVD3_SECTION_PX.width);
+		this.ph6 = makeSection(PH6_SECTION_PX.left, PH6_SECTION_PX.width);
+		this.dvd4 = makeSection(DVD4_SECTION_PX.left, DVD4_SECTION_PX.width);
 		this.workHeader = makeSection(
 			PH3_SECTION_PX.left,
 			PH3_SECTION_PX.right - PH3_SECTION_PX.left,
@@ -460,6 +481,10 @@ export class BacksideOverlay {
 			this.dvd1,
 			this.ph4,
 			this.dvd2,
+			this.ph5,
+			this.dvd3,
+			this.ph6,
+			this.dvd4,
 			this.workHeader,
 			this.projectsHeader,
 			horizons,
@@ -474,6 +499,12 @@ export class BacksideOverlay {
 		this.paintDvd1();
 		this.paintPh4();
 		this.paintDvd2();
+		this.paintPh5();
+		this.paintDvd3();
+		this.paintPh6();
+		this.paintDvd4();
+		void this.loadPh5Assets();
+		void this.loadDvd4Photo();
 		this.paintSectionHeader(this.workHeader, 'Work');
 		this.paintSectionHeader(this.projectsHeader, 'Projects');
 		this.paintProjectCard(horizons);
@@ -493,7 +524,7 @@ export class BacksideOverlay {
 		ctx.scale(canvas.width / widthPx, canvas.height / heightPx);
 		ctx.fillStyle = '#ffffff';
 		ctx.fillRect(0, 0, widthPx, heightPx);
-		for (const [x, y, w, h] of [[8, 6, 300, 190], [318, 6, 218, 190], [546, 5, 275, 191], [831, 6, 218, 190]]) {
+		for (const [x, y, w, h] of [[8, 8.963, 300, 183.037], [318, 8.963, 218, 183.037], [546, 8, 275, 184], [831, 8.963, 218, 183.037]]) {
 			strokeInsetCard(ctx, widthPx - x - w, y, w, h, 8, 4);
 		}
 		ctx.restore();
@@ -519,11 +550,111 @@ export class BacksideOverlay {
 		}
 		for (const { y, h } of DVD2_BACKSIDE_SWATCHES) {
 			ctx.beginPath();
-			ctx.roundRect(8, y, 50, h, 4);
+			ctx.roundRect(widthPx - DVD2_SWATCH_X - 50, y, 50, h, 4);
 			ctx.fill();
 		}
 		ctx.restore();
 		texture.needsUpdate = true;
+	}
+
+	// Figma 61:8533 ("PH5 Backside"): unlit display cells, an outlined art slot and the Spotify code, mirrored behind PH5.
+	private paintPh5(code?: HTMLImageElement | null) {
+		const { canvas, texture, widthPx, heightPx } = this.ph5;
+		const ctx = canvas.getContext('2d');
+		if (!ctx) return;
+		ctx.save();
+		ctx.scale(canvas.width / widthPx, canvas.height / heightPx);
+		ctx.fillStyle = '#ffffff';
+		ctx.fillRect(0, 0, widthPx, heightPx);
+		strokeInsetCard(ctx, widthPx - PH5_ART.x - PH5_ART.size, PH5_ART.y, PH5_ART.size, PH5_ART.size, PH5_ART.radius, 4);
+		if (code) ctx.drawImage(code, widthPx - PH5_CODE.x - PH5_CODE.w, PH5_CODE.y, PH5_CODE.w, PH5_CODE.h);
+		ctx.font = PH5_FONT;
+		ctx.textAlign = 'left';
+		ctx.textBaseline = 'alphabetic';
+		ctx.fillStyle = '#000000';
+		const left = widthPx - PH5_DISPLAY.x - PH5_DISPLAY.cols * PH5_DISPLAY.pitch;
+		for (let row = 0; row < PH5_DISPLAY.rows; row++) {
+			drawSegments(ctx, '~'.repeat(PH5_DISPLAY.cols), left, PH5_DISPLAY.y + row * PH5_DISPLAY.rowPitch + PH5_DISPLAY.cap);
+		}
+		ctx.restore();
+		texture.needsUpdate = true;
+	}
+
+	// The square's card outlined, centred so the mirror leaves it where it is.
+	private paintDvd3() {
+		const { canvas, texture, widthPx, heightPx } = this.dvd3;
+		const ctx = canvas.getContext('2d');
+		if (!ctx) return;
+		ctx.save();
+		ctx.scale(canvas.width / widthPx, canvas.height / heightPx);
+		ctx.fillStyle = '#ffffff';
+		ctx.fillRect(0, 0, widthPx, heightPx);
+		strokeInsetCard(ctx, 8, 8, 184, 184, 8, 4);
+		ctx.restore();
+		texture.needsUpdate = true;
+	}
+
+	// Figma PH6 Backside 62:8975: the front mirrored, with the photo slots and label tiles outlined.
+	private paintPh6() {
+		const { canvas, texture, widthPx, heightPx } = this.ph6;
+		const ctx = canvas.getContext('2d');
+		if (!ctx) return;
+		ctx.save();
+		ctx.scale(canvas.width / widthPx, canvas.height / heightPx);
+		ctx.fillStyle = '#ffffff';
+		ctx.fillRect(0, 0, widthPx, heightPx);
+		for (const { x, y, w, h } of PH6_PHOTOS) {
+			strokeInsetCard(ctx, widthPx - x - w, y, w, h, PH6_PHOTO_RADIUS, 4);
+		}
+		ctx.lineWidth = PH6_TILE.border;
+		ctx.strokeStyle = '#000000';
+		for (let i = 0; i < PH6_LABEL.length; i++) {
+			const x = widthPx - PH6_LABEL_ORIGIN.x - PH6_TILE.w - i * (PH6_TILE.w + PH6_TILE.gap);
+			ctx.beginPath();
+			ctx.roundRect(
+				x + PH6_TILE.border / 2,
+				PH6_LABEL_ORIGIN.y + PH6_TILE.border / 2,
+				PH6_TILE.w - PH6_TILE.border,
+				PH6_TILE.h - PH6_TILE.border,
+				PH6_TILE.radius,
+			);
+			ctx.stroke();
+		}
+		ctx.restore();
+		texture.needsUpdate = true;
+	}
+
+	// The photo strip's back: the photo mirrored in black and white inside a 4px border.
+	private paintDvd4(photo?: HTMLImageElement | null) {
+		const { canvas, texture, widthPx, heightPx } = this.dvd4;
+		const ctx = canvas.getContext('2d');
+		if (!ctx) return;
+		ctx.save();
+		ctx.scale(canvas.width / widthPx, canvas.height / heightPx);
+		if (photo) {
+			paintDvd4Back(ctx, photo, widthPx, heightPx);
+		} else {
+			ctx.fillStyle = '#ffffff';
+			ctx.fillRect(0, 0, widthPx, heightPx);
+			strokeInsetCard(ctx, 0, 0, widthPx, heightPx, 0, DVD4_BORDER_PX);
+		}
+		ctx.restore();
+		texture.needsUpdate = true;
+	}
+
+	private async loadDvd4Photo() {
+		const photo = await loadImage(DVD4_PHOTO_URL);
+		this.paintDvd4(photo);
+		this.onUpdate?.();
+	}
+
+	private async loadPh5Assets() {
+		const [code] = await Promise.all([
+			loadPh5Image(PH5_CODE_BACK_URL),
+			document.fonts.load(PH5_FONT, '~').catch(() => []),
+		]);
+		this.paintPh5(code);
+		this.onUpdate?.();
 	}
 
 	private async loadProjectArtwork(

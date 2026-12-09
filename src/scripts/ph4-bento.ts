@@ -4,11 +4,10 @@ import { PROJECTS_END_PX } from './pj4-warp';
 import { buildRibbonStripGeometry, RIBBON_HEIGHT_PX, type OutwardSurfaceSampler } from './ribbon-content';
 
 // Figma PH4 58:8151, PH4 Morphed 58:8166 / 58:8176, backside 58:8210.
-export const PH4_SECTION_PX = { left: PROJECTS_END_PX, width: 1049 } as const;
+export const PH4_SECTION_PX = { left: PROJECTS_END_PX, width: 1057 } as const;
 
 const TEXTURE_SCALE = 2;
 const CARD_RADIUS = 8;
-const BUTTON_RADIUS = 4.021;
 const BUTTON_FILL = '#eb8996';
 const BUTTON_INK = '#d7132d';
 const BUTTON_FONT = '500 27.958px Allo, sans-serif';
@@ -20,28 +19,36 @@ type Rect = readonly [x: number, y: number, w: number, h: number];
 // slot widths of Figma 58:8151 but each entering column draws a random layout from the Figma
 // variants (58:8151 / 58:8166 / 58:8176), with exactly one "More Projects" button per four columns.
 // Rects are column-relative [x, y, w, h].
-const COLUMN_GAP = 10;
-const SLOTS = [{ x: 8, w: 300 }, { x: 318, w: 218 }, { x: 546, w: 275 }, { x: 831, w: 218 }] as const;
+export const COLUMN_GAP = 10;
+/** Black gap between PH4 and the project card before it. */
+export const PH4_LEADING_GAP = 16;
+const SLOTS = [
+	{ x: PH4_LEADING_GAP, w: 300 },
+	{ x: PH4_LEADING_GAP + 310, w: 218 },
+	{ x: PH4_LEADING_GAP + 538, w: 275 },
+	{ x: PH4_LEADING_GAP + 823, w: 218 },
+] as const;
 interface ColumnLayout {
 	button?: Rect;
 	cards: readonly Rect[];
 }
 // Only the shapes drawn in the Figma frames (58:8151, 58:8166, 58:8176).
+// Every gap, horizontal and vertical, is COLUMN_GAP; cards span y 8..192 (Figma PH4 inset frame).
 const CARD_LAYOUTS: Record<number, readonly ColumnLayout[]> = {
 	300: [
-		{ cards: [[0, 6, 300, 190]] },
-		{ cards: [[0, 6, 142, 190], [149, 5, 151, 92], [149, 104, 151, 92]] },
+		{ cards: [[0, 8, 300, 184]] },
+		{ cards: [[0, 8, 142, 184], [152, 8, 148, 87], [152, 105, 148, 87]] },
 	],
-	218: [{ cards: [[0, 6, 218, 190]] }],
+	218: [{ cards: [[0, 8, 218, 184]] }],
 	275: [
-		{ cards: [[0, 5, 275, 120], [0, 134, 275, 61]] },
-		{ cards: [[0, 5, 275, 64], [0, 79, 275, 116]] },
+		{ cards: [[0, 8, 275, 116], [0, 134, 275, 58]] },
+		{ cards: [[0, 8, 275, 64], [0, 82, 275, 110]] },
 	],
 };
 const BUTTON_LAYOUTS: Record<number, ColumnLayout> = {
-	300: { button: [0, 7, 300, 54], cards: [[0, 69, 300, 127]] },
-	218: { button: [0, 143, 218, 54], cards: [[0, 6, 218, 126]] },
-	275: { button: [0, 143, 275, 54], cards: [[0, 6, 275, 126]] },
+	300: { button: [0, 8, 300, 54], cards: [[0, 72, 300, 120]] },
+	218: { button: [0, 138, 218, 54], cards: [[0, 8, 218, 120]] },
+	275: { button: [0, 138, 275, 54], cards: [[0, 8, 275, 120]] },
 };
 const PERIOD_PX = SLOTS.reduce((sum, { w }) => sum + w + COLUMN_GAP, 0);
 const HOLD_MS = 1800;
@@ -63,7 +70,7 @@ const pick = <T,>(items: readonly T[]) => items[Math.floor(Math.random() * items
 const SEAM_CLEARANCE_PX = 10;
 /** Y positions of horizontal seams inside a column, which neighbours must not line up with. */
 const seamsOf = ({ button, cards }: ColumnLayout) =>
-	[...(button ? [button] : []), ...cards].map(([, y, , h]) => y + h).filter((bottom) => bottom < 190);
+	[...(button ? [button] : []), ...cards].map(([, y, , h]) => y + h).filter((bottom) => bottom < 192);
 const seamsClash = (a: ColumnLayout, b: ColumnLayout) =>
 	seamsOf(a).some((x) => seamsOf(b).some((y) => Math.abs(x - y) < SEAM_CLEARANCE_PX));
 
@@ -175,28 +182,31 @@ export class Ph4Overlay {
 		for (const n of this.visibleColumns()) {
 			const { w } = SLOTS[wrap(n)];
 			const columnLeft = columnX(n) + this.offset;
-			if (columnLeft >= width || columnLeft + w <= 0) continue;
+			if (columnLeft >= width || columnLeft + w <= PH4_LEADING_GAP) continue;
 			const column = this.layoutAt(n);
 			for (const rect of [...(column.button ? [column.button] : []), ...column.cards]) {
 				const isButton = rect === column.button;
 				const [rx, y, cardW, h] = rect;
 				const x = rx + columnLeft;
-				// Cards cut off by the section edge keep rounded corners on the cut side.
-				const left = Math.max(x, 0);
+				// Cards cut off by the section edge keep rounded corners on the cut side; the leading gap stays black.
+				const left = Math.max(x, PH4_LEADING_GAP);
 				const visibleW = Math.min(x + cardW, width) - left;
 				if (visibleW < 1) continue;
 				ctx.fillStyle = isButton ? BUTTON_FILL : '#fff';
-				roundedRect(ctx, left, y, visibleW, h, isButton ? BUTTON_RADIUS : CARD_RADIUS);
+				roundedRect(ctx, left, y, visibleW, h, CARD_RADIUS);
 				ctx.fill();
 				if (isButton) {
 					ctx.save();
-					roundedRect(ctx, left, y, visibleW, h, BUTTON_RADIUS);
+					roundedRect(ctx, left, y, visibleW, h, CARD_RADIUS);
 					ctx.clip();
 					ctx.font = BUTTON_FONT;
-					ctx.textAlign = 'center';
+					ctx.textAlign = 'left';
 					ctx.fillStyle = BUTTON_INK;
-					const { actualBoundingBoxAscent, actualBoundingBoxDescent } = ctx.measureText(this.label);
-					ctx.fillText(this.label, x + cardW / 2, y + (h + actualBoundingBoxAscent - actualBoundingBoxDescent) / 2);
+					// Centre on cap height and ink width so descenders and the arrow glyph don't skew the label.
+					const { actualBoundingBoxAscent: capHeight } = ctx.measureText('M');
+					const { actualBoundingBoxLeft, actualBoundingBoxRight } = ctx.measureText(this.label);
+					const inkWidth = actualBoundingBoxLeft + actualBoundingBoxRight;
+					ctx.fillText(this.label, x + (cardW - inkWidth) / 2 + actualBoundingBoxLeft, y + (h + capHeight) / 2);
 					ctx.restore();
 				}
 			}

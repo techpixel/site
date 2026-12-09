@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import hackClubSvg from '../assets/ph3/hackclub.svg?raw';
 import purdueHackersSvg from '../assets/ph3/purdue-hackers.svg?raw';
 import {
-	HORIZONS_POPOVER,
+	HACKCLUB_POPOVER,
+	PURDUE_HACKERS_POPOVER,
 	type CardPopoverHover,
 	type CardPopoverSpec,
 } from './card-popover';
@@ -56,7 +57,7 @@ const CARDS: CardSpec[] = [
 		href: 'https://hackclub.com',
 		leftInPh3: 8,
 		width: 656,
-		popover: HORIZONS_POPOVER,
+		popover: HACKCLUB_POPOVER,
 		morph: {
 			// Figma 18:858 (18:859) -> Figma 18:840 (18:856)
 			logoStart: { x: 201, y: 47, w: 254, h: 89 },
@@ -71,7 +72,7 @@ const CARDS: CardSpec[] = [
 		href: 'https://purduehackers.com',
 		leftInPh3: 684,
 		width: 656,
-		popover: HORIZONS_POPOVER,
+		popover: PURDUE_HACKERS_POPOVER,
 		morph: {
 			// Figma 18:1041 (18:1042) -> Figma 18:855 (18:861)
 			logoStart: { x: 270, y: 34, w: 116, h: 116 },

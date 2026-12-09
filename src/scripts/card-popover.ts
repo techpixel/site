@@ -2,8 +2,10 @@ export interface CardPopoverSpec {
 	title: string;
 	description?: string;
 	badgeSrc?: string;
-	imageSrc: string;
-	imageAlt: string;
+	imageSrc?: string;
+	imageAlt?: string;
+	// Text-only cards: "Click to visit <linkLabel> ↗" footer
+	linkLabel?: string;
 }
 
 export interface CardPopoverContent {
@@ -23,6 +25,23 @@ export const HORIZONS_POPOVER: CardPopoverSpec = {
 	badgeSrc: '/images/horizons-badge.svg',
 	imageSrc: '/images/horizons-temp.jpg',
 	imageAlt: 'Hack Club Horizons',
+};
+
+// Figma 52:8127 / 52:8141: text-only experience popovers
+export const HACKCLUB_POPOVER: CardPopoverSpec = {
+	title: 'Hack Club',
+	description:
+		'Hack Club is an international non-profit dedicated to supporting teenage builders (“hackers”) in their journey. During my time at Hack Club, I designed and built educational high-agency programs from scratch.\n\nPrograms I’ve built have a combined spend of $1M, funding 12,000+ teenagers who have spent ~100,000 hours on 6,000+ projects. My work has been highly varied, ranging from UX design and full stack engineering, to product design and management.',
+	badgeSrc: '/images/ph3/hackclub-badge.svg',
+	linkLabel: 'hackclub.com ↗',
+};
+
+export const PURDUE_HACKERS_POPOVER: CardPopoverSpec = {
+	title: 'Purdue Hackers',
+	description:
+		'Purdue Hackers is a collective of hobbyists, engineers, and artists who believe that the best way of getting good at anything is by building technical and creative projects.\n\nI’m a volunteer organizer and designer for the Purdue Hackers team.',
+	badgeSrc: '/images/ph3/purdue-hackers-badge.svg',
+	linkLabel: 'purduehackers.com ↗',
 };
 
 export const MIDNIGHT_POPOVER: CardPopoverSpec = {

@@ -48,6 +48,8 @@ const SCROLL_CHOREO = {
 	revealStartRad: 2.32,
 	revealStaggerRad: 0.084, // Matches ~97px panel angular pitch along the helix
 	revealSpringOmega: 5.4, // Critically damped spring frequency (rad/s; ~950ms velvety 180-deg flip)
+	revealMaxSpeedup: 3, // Spring frequency multiplier at/above fastScrollRadPerSec
+	fastScrollRadPerSec: 4, // Scroll angular speed that earns the full speedup
 	arrowSlideMs: 500,
 	firstArrowTriggerPanel: 6,
 	exitLeadPanels: 2,
@@ -419,6 +421,9 @@ export class StripeDividerOverlay {
 	private lastY = 0;
 	private lastNow = -Infinity;
 	private flipActive = false;
+	private lastScrollAngle = NaN;
+	private lastScrollAt = 0;
+	private scrollSpeed = 0; // Smoothed |d(scrollAngle)/dt| in rad/s
 	private arrowsMoving = false;
 	private disposed = false;
 
@@ -696,6 +701,18 @@ export class StripeDividerOverlay {
 	setScrollAngle(scrollAngle: number, camera: THREE.Camera, scrollActive = false) {
 		if (this.disposed) return;
 
+		const nowMs = performance.now();
+		const sinceMs = nowMs - this.lastScrollAt;
+		if (Number.isNaN(this.lastScrollAngle) || sinceMs > 200) {
+			this.lastScrollAngle = scrollAngle;
+			this.lastScrollAt = nowMs;
+		} else if (sinceMs >= 8) {
+			const inst = Math.abs(scrollAngle - this.lastScrollAngle) / sinceMs * 1000;
+			this.scrollSpeed += (inst - this.scrollSpeed) * 0.35;
+			this.lastScrollAngle = scrollAngle;
+			this.lastScrollAt = nowMs;
+		}
+
 		this.viewFrustum.setFromProjectionMatrix(
 			this.viewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse),
 		);
@@ -728,7 +745,7 @@ export class StripeDividerOverlay {
 				tile.targetStep = nextStep % 2 === face ? nextStep : nextStep + 1;
 				// On rapid retargets, keep the spring from overshooting the nearer face.
 				tile.stepVelocity = Math.min(tile.stepVelocity,
-					SCROLL_CHOREO.revealSpringOmega * (tile.targetStep - tile.currentStep));
+					this.flipOmega() * (tile.targetStep - tile.currentStep));
 			}
 			if (this.reducedMotion) {
 				tile.arrowPhase = tile.arrowTarget;
@@ -747,6 +764,12 @@ export class StripeDividerOverlay {
 		if (anyMoving) {
 			this.flipActive = true;
 		}
+	}
+
+	// Flip spring frequency, boosted while the user is scrolling fast.
+	private flipOmega(): number {
+		const t = Math.min(1, this.scrollSpeed / SCROLL_CHOREO.fastScrollRadPerSec);
+		return SCROLL_CHOREO.revealSpringOmega * (1 + (SCROLL_CHOREO.revealMaxSpeedup - 1) * t);
 	}
 
 	needsAnimation(visible: boolean): boolean {
@@ -812,9 +835,11 @@ export class StripeDividerOverlay {
 		this.syncPhaseUniforms();
 
 		// 2. Slow, velvety critically-damped Black <-> Stripes reveal flip per panel
+		// Speed estimate fades once scrolling stops, so flips settle back to the velvety pace.
+		this.scrollSpeed *= Math.exp(-dt / 150);
 		if (this.flipActive) {
 			const dtSec = dt / 1000;
-			const omega = SCROLL_CHOREO.revealSpringOmega;
+			const omega = this.flipOmega();
 			const exp = Math.exp(-omega * dtSec);
 			let stillMoving = false;
 

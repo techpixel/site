@@ -113,7 +113,10 @@ const PAPERS: PaperSpec[] = [
 		border: true,
 		base: 0.012,
 		rough: 'bottom-right',
-		tapes: [{ x: 141.9, y: 4.6, angle: 47.75 }],
+		tapes: [
+			{ x: 141.9, y: 4.6, angle: 47.75 },
+			{ x: 141.9, y: 185.5, angle: 132.25 },
+		],
 		bottom: PAPER_HEIGHT,
 	},
 ];
