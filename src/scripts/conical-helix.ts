@@ -1832,8 +1832,10 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			projectsVisible = frustum.intersectsObject(projectsHeader.mesh);
 			footerVisible = ph4Footer !== null && frustum.intersectsObject(ph4Footer.mesh);
 			stripesVisible = stripeDivider.isInFrustum(frustum);
+			// PH4 also shows on the coil turns above and below, so only its azimuth has to face the camera.
+			const dvd2Azimuth = THREE.MathUtils.euclideanModulo(currentScrollAngle - dvd2CenterAngle + Math.PI, 2 * Math.PI) - Math.PI;
 			dvd2Visible = dvd2 !== null && frustum.intersectsObject(dvd2.mesh) &&
-				Math.abs(currentScrollAngle - dvd2CenterAngle) < Math.PI / 2;
+				Math.abs(dvd2Azimuth) < Math.PI / 2 + PH4_SECTION_PX.width / 2 / RIBBON_PX_PER_RAD;
 			const flipDotsInView = frustum.intersectsObject(flipDots.mesh) &&
 				Math.abs(currentScrollAngle - flipDotsCenterAngle) < Math.PI / 2;
 			if (flipDotsInView !== flipDotsVisible) {

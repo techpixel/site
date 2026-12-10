@@ -35,11 +35,20 @@ const SWEEP_DOTS_PER_SEC = 10;
 const MAX_SWEEP_LINES_PER_FRAME = 12;
 // Chevrons sweeping at once, evenly spread along the grid.
 const SWEEP_LINES = 4;
-// In the black area a chevron shows as this many consecutive colour bands.
-const TRICOLOR_BANDS = 3;
+// Each chevron is a gap this many dots wide. The line still moves a dot at a time, but a dot it passes closes to an edge-on
+// sliver over one step, holds there and opens over one more, so the gap glides along at full width. The closing and
+// opening dots each read as half a gap, so the hold is one step shorter than the width.
+// In the black area it shows as one colour band per column.
+const SWEEP_LINE_DOTS = 3;
+const SWEEP_HOLD_STEPS = SWEEP_LINE_DOTS - 1;
+const SWEEP_FLIP_STEPS = SWEEP_HOLD_STEPS + 2;
+const SWEEP_FLIP_MS = SWEEP_FLIP_STEPS * 1000 / SWEEP_DOTS_PER_SEC;
 // Every wave is chevron shaped: the middle row leads and each row away from it trails by one dot.
 const MID_ROW = (DVD2_GRID.rows - 1) / 2;
 const chevronOffset = (row: number) => Math.abs(row - MID_ROW);
+/** A sweep flip's half-turns (0-1) after `steps` sweep steps: closing over the first, edge-on, then opening over the last. */
+const sweepTurn = (steps: number) =>
+	steps < 1 ? easeInOut(steps) / 2 : steps < SWEEP_HOLD_STEPS + 1 ? 0.5 : 0.5 + easeInOut(steps - SWEEP_HOLD_STEPS - 1) / 2;
 const DOUBLE_CLICK_MS = 350;
 const EXPLOSION_RADIUS_DOTS = 4.5;
 const EXPLOSION_RIPPLE_MS = 45;
@@ -260,7 +269,7 @@ export class Dvd2FlipDotsOverlay {
 		for (let i = 1; i <= steps; i++) {
 			for (let k = 0; k < SWEEP_LINES; k++) {
 				const line = (after - steps + i + Math.round(k * span / SWEEP_LINES)) % span;
-				const tail = (line - TRICOLOR_BANDS + span) % span;
+				const tail = (line - SWEEP_LINE_DOTS + span) % span;
 				for (let row = 0; row < DVD2_GRID.rows; row++) {
 					const col = line - chevronOffset(row);
 					const tailCol = tail - chevronOffset(row);
@@ -278,7 +287,7 @@ export class Dvd2FlipDotsOverlay {
 					}
 					if (this.flipInProgress(dot, now)) continue;
 					dot.base = (dot.base + 1) % COLORS.length;
-					this.flipTo(dot, this.desiredFace(dot), now);
+					this.flipTo(dot, this.desiredFace(dot), now, 0, SWEEP_FLIP_MS);
 				}
 			}
 		}
@@ -308,8 +317,10 @@ export class Dvd2FlipDotsOverlay {
 		const { radius } = DVD2_GRID;
 		const progress = this.reducedMotion ? 1 : (now - dot.flipStart) / dot.dur;
 		// The disc turns half a revolution about its vertical axis: it narrows to an edge-on sliver,
-		// then widens again showing its other face. A black face is simply no disc.
-		const turn = easeInOut(THREE.MathUtils.clamp(progress, 0, 1)) * Math.PI;
+		// then widens again showing its other face. A black face is simply no disc. A sweep flip
+		// holds edge-on through the middle of its turn (see SWEEP_LINE_DOTS).
+		const t = THREE.MathUtils.clamp(progress, 0, 1);
+		const turn = (dot.dur === SWEEP_FLIP_MS ? sweepTurn(t * SWEEP_FLIP_STEPS) : easeInOut(t)) * Math.PI;
 		const face = turn < Math.PI / 2 ? dot.from : dot.face;
 		if (face === BLACK) return;
 		ctx.fillStyle = COLORS[face];
