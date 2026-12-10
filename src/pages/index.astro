@@ -128,7 +128,7 @@ const navSections = [
 				clip-path: inset(50%);
 			}
 
-			/* Figma 86:9709 / 113:10626: the bottom-left corner, lined up with the wordmark's left edge. */
+			/* Figma 86:9709 / 120:11063: the bottom-left corner, lined up with the wordmark's left edge. */
 			.section-nav {
 				position: fixed;
 				bottom: 24px;
@@ -159,7 +159,7 @@ const navSections = [
 			.section-nav-list {
 				display: flex;
 				flex-direction: column;
-				gap: 14px;
+				gap: 16px;
 				width: 108px;
 			}
 
@@ -167,7 +167,7 @@ const navSections = [
 				display: flex;
 				flex-direction: column;
 				align-items: flex-start;
-				gap: 8px;
+				gap: 11.2px;
 			}
 
 			.section-nav .section-nav-sub {
@@ -190,7 +190,7 @@ const navSections = [
 				text-box: trim-both cap alphabetic;
 			}
 
-			/* Figma 113:10626: headings sit flush left in grey; the current one turns black. */
+			/* Figma 120:11063: headings sit flush left in grey; the current one turns black. */
 			.section-nav-section {
 				padding: 0;
 				font-size: 16px;
@@ -201,7 +201,7 @@ const navSections = [
 
 			.section-nav-section span {
 				display: block;
-				padding: 6px 0;
+				padding: 0;
 				text-box: trim-both cap alphabetic;
 			}
 
@@ -221,6 +221,30 @@ const navSections = [
 			.section-nav-item:hover,
 			.section-nav-item[aria-current] {
 				color: #000000;
+			}
+
+			/* The three lines between sections stand for the divider between those phases: PH2, DVD1, DVD2, then DVD4. */
+			.section-nav-divider {
+				height: 12px;
+			}
+
+			.section-nav-divider svg {
+				display: block;
+				margin: -0.875px 0;
+				overflow: visible;
+			}
+
+			.section-nav-divider path {
+				stroke: #929292;
+				stroke-width: 1.75;
+				transition: stroke 200ms ease-out;
+			}
+
+			/* While its divider faces the camera, the lines turn black one by one, top to bottom. */
+			.section-nav-divider[data-lines] path:nth-child(1),
+			.section-nav-divider[data-lines='2'] path:nth-child(2),
+			.section-nav-divider[data-lines='3'] path {
+				stroke: #000000;
 			}
 
 			@media (max-width: 720px) {
@@ -603,6 +627,7 @@ const navSections = [
 				.section-nav,
 				.section-nav-section,
 				.section-nav-item,
+				.section-nav-divider path,
 				.cursor-pill-badge,
 				.card-popover-surface,
 				.card-popover[data-position='viewport'] .card-popover-panel,
@@ -646,6 +671,13 @@ const navSections = [
 								))}
 							</ul>
 						)}
+					</li>
+					<li class="section-nav-divider" data-nav-divider aria-hidden="true">
+						<svg width="22" height="13.75" viewBox="0 0 22 13.75" fill="none">
+							<path d="M0 0.875H22" />
+							<path d="M0 6.75255H22" />
+							<path d="M0 12.875H22" />
+						</svg>
 					</li>
 				))}
 			</ul>

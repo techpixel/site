@@ -9,12 +9,10 @@ import { buildRibbonStripGeometry, RIBBON_HEIGHT_PX, type OutwardSurfaceSampler 
 //    free part up off the ribbon a little, as one flat sheet, and scrolling lifts them slightly.
 //  - the song: album art and Spotify code beside a five-row 14-segment display (61:8529). The text slides in and out.
 //  - the webring: a rounded card of three 60px colour bands (slate, peach, pink), each carrying the Purdue Hackers
-//    webring in white (62:8933). The bands scroll downward forever, each sliding off the bottom as the next enters.
-//  - the photos: a "RANDOM PHOTOS" label in bordered mono flip tiles (77:9465) above four polaroids taped to the spiral.
-//    The polaroids are real 3D cards taped along their top edge. They lie flat on the spiral; the one under the
-//    pointer lifts its bottom slightly, and scrolling lifts and sways them a little against the scroll.
-//  - a priority mail label under a small pile of stickers.
-// Stickers are scattered over the intro and around the webring card too. All of them are flat, painted into the strip under the 3D parts.
+//    webring in that colour's wordmark ink (62:8933). The bands scroll downward forever, each sliding off the bottom as the next enters.
+//  - the photos: a "RANDOM PHOTOS" label in bordered mono flip tiles (77:9465) above six polaroids taped to the spiral.
+//    The polaroids are real 3D cards taped along their top edge and move like the notes: each rests a little lifted
+//    off the spiral, the one under the pointer lifts a little more, and scrolling lifts them further.
 // Backside 91:9978 is painted by the backside overlay from the constants below.
 /** PH5 starts this far past the end of DVD2. */
 const GAP_AFTER_DVD2_PX = 8;
@@ -187,74 +185,21 @@ export const PH5_NOTES: readonly NoteSpec[] = [
 	},
 ];
 const NOTE_SCALE = 4;
+const NOTE_BORDER = 1;
 const NOTE_GRID = { u: 8, v: 24 } as const;
 // The paper never bends: below the stuck strip it turns about the strip's bottom edge as one flat sheet, `curl` being the
 // angle it makes with the ribbon. At rest each sits slightly lifted, each by its own amount (in PH5_NOTES order);
-// hovering lifts it a little more and scrolling lifts it further, picking up at gentler scroll speeds than the polaroids.
+// hovering lifts it a little more and scrolling lifts it further. The polaroids move the same way.
 const NOTE_REST_CURLS = [4, 2, 6, 3, 5].map((deg) => THREE.MathUtils.degToRad(deg));
 const NOTE_HOVER_CURL = THREE.MathUtils.degToRad(8);
 const NOTE_WIND_CURL = THREE.MathUtils.degToRad(10);
 const NOTE_WIND_SPEED = 1.2;
 // Each note catches the scroll by its own amount (in PH5_NOTES order), so they don't lift in lockstep.
 const NOTE_WIND_WEIGHTS = [1, 0.75, 1.2, 0.9, 1.1] as const;
-// Stickers, bottom to top as layered in Figma: [file, centre x, centre y, width, height, clockwise tilt in degrees,
-// corner radius]. Stickers that run off the face in Figma wrap over its edges onto the top and bottom of the ribbon.
-type Sticker = readonly [file: string, cx: number, cy: number, w: number, h: number, angle: number, radius?: number];
-const STICKER_LIST: readonly Sticker[] = [
-	// Around the intro (95:10405)
-	['image-206.png', 1445.507, 45.749, 51.321, 53.821, 6.42],
-	['image-217.png', 1565.264, 30.997, 66.861, 39.381, 5.85],
-	['image-203.png', 1517.53, 61.873, 37.981, 46.12, -9.48],
-	['figma-logo.png', 1488.426, 25.0, 40.852, 34.0, 0],
-	['image-216.png', 1241.412, 177.214, 66.0, 26.024, 4.85],
-	['image-222.png', 1183.494, 169.858, 62.857, 23.023, -6.24],
-	['image-214.png', 1572.751, 138.354, 37.908, 45.0, -13.72],
-	['image-225.png', 865.989, 69.168, 63.481, 38.0, 4.0],
-	['photo-7895.png', 833.767, 33.973, 33.54, 52.0, -6.38],
-	['image-207.png', 1170.344, 17.113, 75.384, 16.436, -6.0],
-	['photo-b243.png', 1379.532, 23.238, 35.987, 35.281, -9.0],
-	['photo-7342.png', 955.107, 181.107, 27.808, 27.808, 10.0],
-	['image-199.png', 1330.837, 22.5, 30.168, 34.733, -14.0],
-	['image-201.png', 1289.387, 24.707, 22.195, 31.776, 13.0],
-	['image-223.png', 987.152, 181.151, 26.83, 26.83, -8.0],
-	// Around the webring card (95:10415, 95:10412)
-	['photo-bb52.png', 2440.916, 160.745, 38.528, 61.987, -9.0],
-	['image-212.png', 2438.448, 42.317, 37.412, 37.241, 9.0],
-	['photo-8174.png', 2451.027, 99.62, 41.632, 40.628, -10.0],
-	['image-209.png', 2236.03, 36.918, 41.518, 50.262, -12.0],
-	['image-226.png', 2240.604, 157.975, 56.812, 61.946, 4.21],
-	['image-220.png', 2224.594, 93.594, 49.755, 49.755, -6.66],
-	// After the polaroids: the mail label under a small pile of stickers
-	['mail-label.jpg', 3377.943, 91.817, 147.844, 191.505, -6.77, 5.0],
-	['image-201.png', 3143.259, 104.07, 29.711, 42.537, 13.0],
-	['image-227.png', 3159.182, 173.73, 45.139, 62.522, 9.0],
-	['image-211.png', 3167.174, 62.12, 31.589, 47.192, -6.0],
-	['image-198.png', 3149.577, 13.54, 42.458, 46.421, 10.0],
-	['image-208.png', 3193.478, 119.707, 52.292, 41.326, -7.03],
-	['image-224.png', 3204.016, 16.06, 46.69, 46.69, -7.0],
-	['image-215.png', 3209.773, 68.77, 36.48, 50.214, -14.0],
-	['image-200.png', 3220.921, 177.49, 34.219, 52.244, -14.0],
-	['image-218.png', 3261.023, 110.59, 51.842, 62.581, 8.0],
-	['photo-8174.png', 3253.495, 41.1, 40.711, 39.729, -10.0],
-	['image-208.png', 3272.529, 180.61, 64.648, 51.09, 12.0],
-];
-const STICKER_DIR = '/images/ph5/stickers/';
-/** Whether a sticker's corners leave the face, so it has to wrap over an edge in 3D rather than be painted. */
-const wrapsEdge = ([, , cy, w, h, angle]: Sticker) => {
-	const theta = THREE.MathUtils.degToRad(angle);
-	const halfHeight = (Math.abs(w * Math.sin(theta)) + Math.abs(h * Math.cos(theta))) / 2;
-	return cy - halfHeight < 0 || cy + halfHeight > RIBBON_HEIGHT_PX;
-};
-const STICKER_GRID = 24;
-const STICKER_DEPTH = 0.0015; // world units each wrapped sticker sits off the ribbon, stacked a little per sticker
-/** How far out from its centre a sticker can reach, so a span only repaints the stickers that touch it. */
-const stickerReach = ([, , , w, h]: Sticker) => Math.hypot(w, h) / 2;
-
 const PHOTO_URLS = [
 	PHOTO_URL,
 	...new Set([
 		...PH5_NOTES.flatMap((note) => [note.stick.url, ...(note.images ?? []).map((image) => image.url)]),
-		...STICKER_LIST.map(([file]) => STICKER_DIR + file),
 	]),
 ];
 
@@ -281,7 +226,12 @@ const ROWS: readonly { text?: string; color?: string }[] = [
 
 // Webring card
 export const PH5_CARD = { x: CARD_X, y: 8, size: 184, radius: 8 } as const;
-const BANDS = ['#4f7995', '#f8bdaf', '#eb8996'] as const; // C3 slate, C1 peach, C2 pink, top to bottom
+// C3 slate, C1 peach, C2 pink, top to bottom. Each band's webring takes the ink the wordmark uses on that colour.
+const BANDS = [
+	{ bg: '#4f7995', ink: '#00002b' },
+	{ bg: '#f8bdaf', ink: '#f17b5f' },
+	{ bg: '#eb8996', ink: '#d7132d' },
+] as const;
 const BAND_PX = 60;
 const SCROLL_PX_PER_SEC = 45;
 const HOVER_SECONDS = 0.15;
@@ -356,20 +306,14 @@ export const PH5_POLAROIDS = [
 const TAPE_LIFT_PX = 0.3; // how far the tape floats over the card and the ribbon
 const TAPE_FOLD_PX = 1.5; // the tape turns from lying on the ribbon to lying on the card over this far below the hinge
 const TAPE_GRID = { u: 12, v: 3 } as const;
-// Hovering a polaroid lifts its bottom slightly off the ribbon, on a lightly damped spring.
-const HOVER_LIFT = THREE.MathUtils.degToRad(7);
+// The cards lift like the sticky notes: each rests a little off the ribbon by its own amount (in PH5_POLAROIDS order),
+// and the notes' hover and scroll lifts add to that, on the same lightly damped spring.
+const POLAROID_REST_LIFTS = [3, 5, 2, 4, 6, 3].map((deg) => THREE.MathUtils.degToRad(deg));
 const LIFT_OMEGA = 14;
 const LIFT_ZETA = 0.65;
 const LIFT_REST_RAD = 1e-3;
-// Scrolling adds a slight lift and a slight sway against the scroll direction. Both ease toward their maximum
-// (a tanh of the helix's rad/s over WIND_SPEED), so a fast scroll never flings the cards. The sway is a looser spring
-// than the lift, and each card has its own weight so they don't swing in lockstep.
-const WIND_LIFT_MAX = THREE.MathUtils.degToRad(6);
-const WIND_SWAY_MAX = THREE.MathUtils.degToRad(3);
-const WIND_SPEED = 1.5;
-const SWAY_OMEGA = 11;
-const SWAY_ZETA = 0.6;
-const WIND_WEIGHTS = [1, 0.85, 1.15, 0.95] as const;
+// Each card catches the scroll by its own amount (in PH5_POLAROIDS order), so they don't lift in lockstep.
+const WIND_WEIGHTS = [1, 0.85, 1.15, 0.95, 1.1, 0.8] as const;
 
 export function drawSegments(ctx: CanvasRenderingContext2D, text: string, x: number, baseline: number) {
 	[...text].forEach((glyph, i) => ctx.fillText(glyph, x + i * PH5_DISPLAY.pitch, baseline));
@@ -458,50 +402,6 @@ function drawPhoto(ctx: CanvasRenderingContext2D, photo: HTMLImageElement) {
 	ctx.restore();
 }
 
-/**
- * A sticker wrapped over the face's edge, its picture continuing past the crease. Its outline is cut out of its grid here.
- */
-function stickerMaterial(map: THREE.Texture) {
-	return new THREE.ShaderMaterial({
-		vertexShader: /* glsl */ `
-			varying vec2 vUv;
-			void main() {
-				vUv = uv;
-				gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-			}
-		`,
-		fragmentShader: /* glsl */ `
-			uniform sampler2D uMap;
-			varying vec2 vUv;
-			void main() {
-				if (any(lessThan(vUv, vec2(0.0))) || any(greaterThan(vUv, vec2(1.0)))) discard;
-				vec4 color = texture2D(uMap, vUv);
-				if (color.a < 0.5) discard;
-				gl_FragColor = vec4(color.rgb, 1.0);
-			}
-		`,
-		uniforms: { uMap: { value: map } },
-		side: THREE.DoubleSide,
-		// Its small lift off the ribbon is below the depth buffer's precision at this distance, so pull it forward too.
-		polygonOffset: true,
-		polygonOffsetFactor: -2,
-		polygonOffsetUnits: -4,
-	});
-}
-
-/** A copy of a sticker's image with its corners rounded `radius` image px, for stickers Figma clips to a rounded rect. */
-function roundCorners(image: HTMLImageElement, radius: number) {
-	const canvas = document.createElement('canvas');
-	canvas.width = image.naturalWidth;
-	canvas.height = image.naturalHeight;
-	const ctx = canvas.getContext('2d')!;
-	ctx.beginPath();
-	ctx.roundRect(0, 0, canvas.width, canvas.height, radius);
-	ctx.clip();
-	ctx.drawImage(image, 0, 0);
-	return canvas;
-}
-
 interface StuckNote {
 	spec: NoteSpec;
 	canvas: HTMLCanvasElement;
@@ -516,18 +416,16 @@ interface StuckNote {
 }
 
 interface HungPolaroid {
-	swayGroup: THREE.Group;
 	leanGroup: THREE.Group;
 	tape: THREE.BufferGeometry;
 	/** The tape's vertices as (u across, v down from the hinge) pairs on the card, in px. */
 	tapeUv: Float32Array;
 	outward: 1 | -1;
 	weight: number;
-	/** How far the card's bottom is lifted off the ribbon, and how far it swings clockwise in its plane, in radians. */
+	/** How far the card's bottom is lifted off the ribbon, in radians: at rest, now, and how fast it is changing. */
+	rest: number;
 	lift: number;
 	liftVel: number;
-	sway: number;
-	swayVel: number;
 }
 
 interface FlipTile {
@@ -654,7 +552,6 @@ export class Ph5Overlay {
 			this.faces.clear();
 			this.paintAll(performance.now());
 			this.notes.forEach((note) => this.paintNote(note));
-			this.buildWrappedStickers();
 			this.requestRender();
 		});
 	}
@@ -670,11 +567,9 @@ export class Ph5Overlay {
 		return WEBRING.some(({ kind }) => this.hoverAmount[kind] !== (kind === this.hovered ? 1 : 0));
 	}
 
-	/** Whether a polaroid is still rising, settling or yet to start towards where the hover wants it. */
+	/** Whether a polaroid is still lifting toward where the hover and scroll want it. */
 	private get liftSettling() {
-		return this.polaroids.some(
-			(p, i) => p.lift !== this.liftTarget(i) || p.liftVel !== 0 || p.sway !== this.swayTarget(i) || p.swayVel !== 0,
-		);
+		return this.polaroids.some((p, i) => p.lift !== this.liftTarget(i) || p.liftVel !== 0);
 	}
 
 	/** Whether a sticky note is still curling toward where the hover and scroll want it. */
@@ -688,13 +583,9 @@ export class Ph5Overlay {
 	}
 
 	private liftTarget(index: number) {
-		const wind = WIND_LIFT_MAX * this.polaroids[index].weight * Math.tanh(Math.abs(this.wind) / WIND_SPEED);
-		return (index === this.hoveredPolaroid ? HOVER_LIFT : 0) + wind;
-	}
-
-	/** Against the scroll: a strip carried leftward (positive speed) streams the bottoms of the cards to the right. */
-	private swayTarget(index: number) {
-		return -WIND_SWAY_MAX * this.polaroids[index].weight * Math.tanh(this.wind / WIND_SPEED);
+		const p = this.polaroids[index];
+		const wind = NOTE_WIND_CURL * p.weight * Math.tanh(Math.abs(this.wind) / NOTE_WIND_SPEED);
+		return p.rest + (index === this.hoveredPolaroid ? NOTE_HOVER_CURL : 0) + wind;
 	}
 
 	/** The helix's rotation speed in rad/s, signed: scrolling forward is positive. */
@@ -791,27 +682,21 @@ export class Ph5Overlay {
 		return true;
 	}
 
-	/** One frame of the hover and scroll lift and sway on the polaroids; true when any card moved. */
+	/** One frame of the hover and scroll lift on the polaroids; true when any card moved. */
 	private liftPolaroids(dt: number) {
 		let changed = false;
 		this.polaroids.forEach((p, i) => {
 			const lift = this.liftTarget(i);
-			const sway = this.swayTarget(i);
-			if (p.lift === lift && p.liftVel === 0 && p.sway === sway && p.swayVel === 0) return;
+			if (p.lift === lift && p.liftVel === 0) return;
 			if (this.reducedMotion) {
-				Object.assign(p, { lift, liftVel: 0, sway, swayVel: 0 });
+				p.lift = lift;
+				p.liftVel = 0;
 			} else {
 				p.liftVel += (-LIFT_OMEGA * LIFT_OMEGA * (p.lift - lift) - 2 * LIFT_ZETA * LIFT_OMEGA * p.liftVel) * dt;
 				p.lift = Math.max(0, p.lift + p.liftVel * dt);
-				p.swayVel += (-SWAY_OMEGA * SWAY_OMEGA * (p.sway - sway) - 2 * SWAY_ZETA * SWAY_OMEGA * p.swayVel) * dt;
-				p.sway += p.swayVel * dt;
 				if (Math.abs(p.lift - lift) < LIFT_REST_RAD && Math.abs(p.liftVel) < LIFT_REST_RAD * 10) {
 					p.lift = lift;
 					p.liftVel = 0;
-				}
-				if (Math.abs(p.sway - sway) < LIFT_REST_RAD && Math.abs(p.swayVel) < LIFT_REST_RAD * 10) {
-					p.sway = sway;
-					p.swayVel = 0;
 				}
 			}
 			this.poseHung(p);
@@ -857,23 +742,23 @@ export class Ph5Overlay {
 		return changed;
 	}
 
-	/** Off screen the cards just lie flat again, so they come back at rest. */
+	/** Off screen the cards settle back to their resting lift. */
 	private settlePolaroids() {
 		this.hoveredPolaroid = -1;
 		this.wind = 0;
 		let changed = false;
 		for (const p of this.polaroids) {
-			if (p.lift === 0 && p.liftVel === 0 && p.sway === 0 && p.swayVel === 0) continue;
-			Object.assign(p, { lift: 0, liftVel: 0, sway: 0, swayVel: 0 });
+			if (p.lift === p.rest && p.liftVel === 0) continue;
+			p.lift = p.rest;
+			p.liftVel = 0;
 			this.poseHung(p);
 			changed = true;
 		}
 		return changed;
 	}
 
-	/** Puts a polaroid where its lift and sway say: the card and the tape that holds it. */
+	/** Puts a polaroid where its lift says: the card and the tape that holds it. */
 	private poseHung(p: HungPolaroid) {
-		p.swayGroup.rotation.z = -p.sway * p.outward;
 		p.leanGroup.rotation.x = -p.lift * p.outward;
 		const wpp = this.worldPerPx;
 		const position = p.tape.getAttribute('position') as THREE.BufferAttribute;
@@ -882,20 +767,16 @@ export class Ph5Overlay {
 			const u = p.tapeUv[2 * i];
 			const v = p.tapeUv[2 * i + 1];
 			// Below the hinge the tape is stuck to the card, so it goes where the card goes; above it, it stays on the ribbon.
-			const s = THREE.MathUtils.smoothstep(v, 0, TAPE_FOLD_PX);
-			const d = p.sway * s;
-			const u2 = u * Math.cos(d) - v * Math.sin(d);
-			const v2 = u * Math.sin(d) + v * Math.cos(d);
-			if (v2 <= 0) {
-				position.setXYZ(i, u2 * wpp, -v2 * wpp, TAPE_LIFT_PX * wpp);
+			if (v <= 0) {
+				position.setXYZ(i, u * wpp, -v * wpp, TAPE_LIFT_PX * wpp);
 				continue;
 			}
-			const t = p.lift * s;
+			const t = p.lift * THREE.MathUtils.smoothstep(v, 0, TAPE_FOLD_PX);
 			position.setXYZ(
 				i,
-				u2 * wpp,
-				(-v2 * Math.cos(t) + o * TAPE_LIFT_PX * Math.sin(t)) * wpp,
-				(o * v2 * Math.sin(t) + TAPE_LIFT_PX * Math.cos(t)) * wpp,
+				u * wpp,
+				(-v * Math.cos(t) + o * TAPE_LIFT_PX * Math.sin(t)) * wpp,
+				(o * v * Math.sin(t) + TAPE_LIFT_PX * Math.cos(t)) * wpp,
 			);
 		}
 		position.needsUpdate = true;
@@ -995,45 +876,16 @@ export class Ph5Overlay {
 		if (photo) drawPhoto(ctx, photo);
 		drawTextBlock(ctx, PH5_BIO);
 		drawTextBlock(ctx, PH5_FAVORITES_TITLE);
-		this.paintStickers(0, SONG_LEFT);
 		this.texture.needsUpdate = true;
 	}
 
-	/** The sticker wall, painted once. */
+	/** The strip past the photos, painted once. */
 	private paintWall() {
 		const { ctx } = this;
 		ctx.setTransform(TEXTURE_SCALE, 0, 0, TEXTURE_SCALE, 0, 0);
 		ctx.fillStyle = BLACK;
 		ctx.fillRect(WALL_LEFT, 0, PH5_SECTION_PX.width - WALL_LEFT, RIBBON_HEIGHT_PX);
-		this.paintStickers(WALL_LEFT, PH5_SECTION_PX.width);
 		this.texture.needsUpdate = true;
-	}
-
-	/** Paints the stickers that reach into one span of the strip, clipped to it, so a span can repaint on its own. */
-	private paintStickers(left: number, right: number) {
-		const { ctx } = this;
-		ctx.save();
-		ctx.beginPath();
-		ctx.rect(left, 0, right - left, RIBBON_HEIGHT_PX);
-		ctx.clip();
-		for (const sticker of STICKER_LIST) {
-			if (wrapsEdge(sticker)) continue;
-			const [file, cx, cy, w, h, angle, radius] = sticker;
-			const reach = stickerReach(sticker);
-			const image = this.images.get(STICKER_DIR + file);
-			if (!image || cx + reach < left || cx - reach > right) continue;
-			ctx.save();
-			ctx.translate(cx, cy);
-			ctx.rotate(THREE.MathUtils.degToRad(angle));
-			if (radius) {
-				ctx.beginPath();
-				ctx.roundRect(-w / 2, -h / 2, w, h, radius);
-				ctx.clip();
-			}
-			drawCover(ctx, image, -w / 2, -h / 2, w, h);
-			ctx.restore();
-		}
-		ctx.restore();
 	}
 
 	private paintSong() {
@@ -1070,8 +922,6 @@ export class Ph5Overlay {
 			drawSegments(ctx, text, PH5_DISPLAY.x + shift * PH5_DISPLAY.pitch, baseline);
 			ctx.restore();
 		});
-		// The intro's last stickers overlap the album art, and the card's first ones the end of the display.
-		this.paintStickers(SONG_LEFT, SONG_RIGHT);
 		this.texture.needsUpdate = true;
 	}
 
@@ -1090,23 +940,22 @@ export class Ph5Overlay {
 		// are needed to keep the top of the card covered as everything moves down.
 		for (let n = -BANDS.length; n <= Math.ceil(card.size / BAND_PX); n++) {
 			const top = card.y + this.offset + n * BAND_PX;
-			ctx.fillStyle = BANDS[THREE.MathUtils.euclideanModulo(n, BANDS.length)];
+			const band = BANDS[THREE.MathUtils.euclideanModulo(n, BANDS.length)];
+			ctx.fillStyle = band.bg;
 			ctx.fillRect(card.x, top, card.size, BAND_PX + 0.5);
-			this.paintWebring(top);
+			this.paintWebring(top, band.ink);
 		}
 		ctx.restore();
-		// Stickers sit on the card's edges.
-		this.paintStickers(SONG_RIGHT, LABEL_LEFT);
 		this.texture.needsUpdate = true;
 	}
 
-	private paintWebring(bandTop: number) {
+	private paintWebring(bandTop: number, ink: string) {
 		const { ctx } = this;
 		ctx.lineWidth = 3.07692;
 		ctx.lineCap = 'round';
 		ctx.lineJoin = 'round';
-		ctx.strokeStyle = '#fff';
-		ctx.fillStyle = '#fff';
+		ctx.strokeStyle = ink;
+		ctx.fillStyle = ink;
 		for (const { kind, x, y } of WEBRING) {
 			ctx.save();
 			const t = this.hoverAmount[kind];
@@ -1288,6 +1137,9 @@ export class Ph5Overlay {
 			ctx.restore();
 		}
 		for (const text of spec.texts ?? []) drawTextBlock(ctx, text);
+		ctx.lineWidth = NOTE_BORDER;
+		ctx.strokeStyle = BLACK;
+		ctx.strokeRect(NOTE_BORDER / 2, NOTE_BORDER / 2, size - NOTE_BORDER, size - NOTE_BORDER);
 		texture.needsUpdate = true;
 	}
 
@@ -1312,79 +1164,6 @@ export class Ph5Overlay {
 			}
 		}
 		position.needsUpdate = true;
-	}
-
-	/**
-	 * Where a point of the section lands, carried over the face's top or bottom edge when it lies past it: a point some
-	 * way above the face lies that far in from the outer edge on the ribbon's top, and likewise below.
-	 */
-	private wrappedPoint(xPx: number, yPx: number, depth: number) {
-		const over = yPx < 0 ? -yPx : yPx > RIBBON_HEIGHT_PX ? yPx - RIBBON_HEIGHT_PX : 0;
-		if (!over) return this.point(xPx, yPx, depth);
-		const arcPx = PH5_SECTION_PX.left + (this.forwardIsRight ? xPx : PH5_SECTION_PX.width - xPx);
-		const sample = this.sampler.sampleAtOutwardArc(arcPx * this.worldPerPx);
-		const inward = Math.min(over * this.worldPerPx, 2 * this.halfA);
-		return sample.center
-			.clone()
-			.addScaledVector(sample.U, this.halfA + depth - inward)
-			.addScaledVector(sample.upDir, (yPx < 0 ? 1 : -1) * (this.halfB + depth));
-	}
-
-	/**
-	 * The stickers that run off the face, as sheets wrapped over its edge onto the ribbon's top or bottom, picture and
-	 * all. Built once their images are in.
-	 */
-	private buildWrappedStickers() {
-		let layer = 0;
-		for (const sticker of STICKER_LIST) {
-			if (!wrapsEdge(sticker)) continue;
-			const [file, cx, cy, w, h, angle, radius] = sticker;
-			const loaded = this.images.get(STICKER_DIR + file);
-			if (!loaded) continue;
-			const image = radius ? roundCorners(loaded, (radius * loaded.naturalWidth) / w) : loaded;
-			const depth = STICKER_DEPTH * ++layer;
-			// The mesh is a grid over the sticker's upright bounds on the section, with rows exactly on the face's top and
-			// bottom edges, so every triangle lies wholly on the face or wholly past an edge and the fold is a clean crease.
-			// The sticker's own outline is cut from the grid in the shader.
-			const theta = THREE.MathUtils.degToRad(angle);
-			const cos = Math.cos(theta);
-			const sin = Math.sin(theta);
-			const reachX = (Math.abs(w * cos) + Math.abs(h * sin)) / 2;
-			const reachY = (Math.abs(w * sin) + Math.abs(h * cos)) / 2;
-			const xs = Array.from({ length: STICKER_GRID + 1 }, (_, i) => cx - reachX + (2 * reachX * i) / STICKER_GRID);
-			const ys = Array.from({ length: STICKER_GRID + 1 }, (_, j) => cy - reachY + (2 * reachY * j) / STICKER_GRID);
-			for (const edge of [0, RIBBON_HEIGHT_PX]) if (edge > ys[0] && edge < ys[STICKER_GRID]) ys.push(edge);
-			ys.sort((a, b) => a - b);
-			const positions: number[] = [];
-			const uvs: number[] = [];
-			const index: number[] = [];
-			for (const y of ys) {
-				for (const x of xs) {
-					const p = this.wrappedPoint(x, y, depth);
-					positions.push(p.x, p.y, p.z);
-					const u = (x - cx) * cos + (y - cy) * sin;
-					const v = -(x - cx) * sin + (y - cy) * cos;
-					uvs.push(u / w + 0.5, 0.5 - v / h);
-				}
-			}
-			const row = xs.length;
-			for (let j = 0; j < ys.length - 1; j++) {
-				for (let i = 0; i < xs.length - 1; i++) {
-					const p = j * row + i;
-					index.push(p, p + row, p + 1, p + 1, p + row, p + row + 1);
-				}
-			}
-			const geometry = new THREE.BufferGeometry();
-			geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-			geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
-			geometry.setIndex(index);
-			this.geometries.push(geometry);
-			const picture = new THREE.Texture(image);
-			picture.needsUpdate = true;
-			picture.anisotropy = 4;
-			this.textures.push(picture);
-			this.group.add(new THREE.Mesh(geometry, this.material(stickerMaterial(picture))));
-		}
 	}
 
 	private buildPolaroids() {
@@ -1435,15 +1214,12 @@ export class Ph5Overlay {
 			const hingeY = y - (h / 2) * Math.cos(theta);
 			const { anchor, outward } = this.anchorAt(hingeX, hingeY, HINGE_DEPTH);
 
-			// Tilted in the plane of the ribbon as in Figma; the sway then swings the card about the hinge in that plane and
-			// the lean lifts its bottom out of it.
+			// Tilted in the plane of the ribbon as in Figma; the lean then lifts its bottom out of it about the hinge.
 			const plane = new THREE.Group();
 			plane.rotation.z = -theta * outward;
 			anchor.add(plane);
-			const swayGroup = new THREE.Group();
-			plane.add(swayGroup);
 			const leanGroup = new THREE.Group();
-			swayGroup.add(leanGroup);
+			plane.add(leanGroup);
 
 			// The card as a quad, (u across, v down from the hinge), its texture running over the whole of it.
 			const geometry = new THREE.BufferGeometry();
@@ -1492,16 +1268,14 @@ export class Ph5Overlay {
 			plane.add(tapeMesh);
 
 			const hung: HungPolaroid = {
-				swayGroup,
 				leanGroup,
 				tape: tapeGeometry,
 				tapeUv: new Float32Array(tapeUv),
 				outward,
 				weight: WIND_WEIGHTS[index % WIND_WEIGHTS.length],
-				lift: 0,
+				rest: POLAROID_REST_LIFTS[index % POLAROID_REST_LIFTS.length],
+				lift: POLAROID_REST_LIFTS[index % POLAROID_REST_LIFTS.length],
 				liftVel: 0,
-				sway: 0,
-				swayVel: 0,
 			};
 			this.poseHung(hung);
 			this.polaroids.push(hung);
@@ -1573,7 +1347,6 @@ export class Ph5Overlay {
 		ctx.setTransform(TEXTURE_SCALE, 0, 0, TEXTURE_SCALE, 0, 0);
 		ctx.fillStyle = BLACK;
 		ctx.fillRect(LABEL_LEFT, 0, WALL_LEFT - LABEL_LEFT, RIBBON_HEIGHT_PX);
-		this.paintStickers(LABEL_LEFT, WALL_LEFT);
 
 		const border = PH5_TILE.border;
 		const innerW = PH5_TILE.w - 2 * border;

@@ -1,5 +1,7 @@
-// Figma 113:10626 ("Personal Website 2027"): the left section nav. A heading or item turns black only while its own
+// Figma 120:11063 ("Personal Website 2027"): the left section nav. A heading or item turns black only while its own
 // phase faces the camera; clicking one scrolls the coil to it, holding the highlight on it until the coil arrives.
+// The three-line marks after each section stand for the dividers between phases (PH2, DVD1, DVD2, DVD4); while one faces
+// the camera its lines turn black one by one, top to bottom, as it scrolls past.
 
 /** A jump has arrived once the scroll angle is this close to its target (radians). */
 const ARRIVED = 0.02;
@@ -20,6 +22,10 @@ export interface SectionNavSection extends SectionNavItem {
 
 export class SectionNav {
 	private readonly buttons = new Map<string, HTMLElement>();
+	/** One mark after each section, for the ribbon between its end and the next section's start (the last runs to the end). */
+	private readonly dividers: HTMLElement[] = [];
+	private activeDivider = -1;
+	private activeLines = 0;
 	private activeSection = '';
 	private activeItem = '';
 	/** While a click's jump is under way, the highlight stays on its target instead of each section scrolled past. */
@@ -29,12 +35,15 @@ export class SectionNav {
 		private readonly el: HTMLElement | null,
 		private readonly sections: SectionNavSection[],
 		private readonly scrollTo: (angle: number) => void,
+		/** Where the last mark's divider (after the last section) ends: the end of the scroll. */
+		private readonly endAngle: number,
 	) {
 		if (!el) return;
 
 		for (const button of el.querySelectorAll<HTMLElement>('[data-nav-id]')) {
 			this.buttons.set(button.dataset.navId!, button);
 		}
+		this.dividers.push(...el.querySelectorAll<HTMLElement>('[data-nav-divider]'));
 		el.addEventListener('click', this.onClick);
 	}
 
@@ -62,6 +71,8 @@ export class SectionNav {
 
 		let sectionId: string;
 		let itemId: string;
+		let divider = -1;
+		let lines = 0;
 		if (this.jump && Math.abs(angle - this.jump.angle) > ARRIVED) {
 			({ section: sectionId, item: itemId } = this.jump);
 		} else {
@@ -71,6 +82,21 @@ export class SectionNav {
 			const section = sections.find(facing);
 			sectionId = section?.id ?? '';
 			itemId = section?.items.find(facing)?.id ?? '';
+			if (!section) {
+				const dividerEnd = (i: number) => sections[i + 1]?.start ?? this.endAngle;
+				divider = sections.findIndex((s, i) => angle > s.end && angle < dividerEnd(i));
+				if (divider >= 0) {
+					const start = sections[divider].end;
+					const progress = (angle - start) / Math.max(1e-6, dividerEnd(divider) - start);
+					lines = Math.min(3, Math.floor(progress * 3) + 1);
+				}
+			}
+		}
+		if (divider !== this.activeDivider || lines !== this.activeLines) {
+			this.dividers[this.activeDivider]?.removeAttribute('data-lines');
+			if (lines > 0) this.dividers[divider]?.setAttribute('data-lines', String(lines));
+			this.activeDivider = divider;
+			this.activeLines = lines;
 		}
 		this.setCurrent(this.activeSection, sectionId, 'location');
 		this.activeSection = sectionId;

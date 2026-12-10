@@ -1443,7 +1443,8 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 	const sectionNav = new SectionNav(
 		sectionNavEl,
 		[
-			{ id: 'home', angle: 0, ...ribbonSpan(0, PH2_SECTION_PX.right), items: [] },
+			// Home is the banner (PH1) alone: PH2's social links are the divider between Home and Work.
+			{ id: 'home', angle: 0, ...ribbonSpan(0, PH2_SECTION_PX.left), items: [] },
 			{
 				id: 'work',
 				angle: angleAfterLastProject(PH3_SECTION_PX.left + PH3_CARDS_WIDTH_PX / 2),
@@ -1469,6 +1470,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			},
 		],
 		scrollToAngle,
+		maxScrollAngle,
 	);
 	sectionNav.update(currentScrollAngle);
 
