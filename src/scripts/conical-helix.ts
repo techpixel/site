@@ -34,6 +34,7 @@ import { RibbonProjectOverlay } from './ribbon-project-overlay';
 import { BacksideOverlay } from './backside-overlay';
 import { PH4_SECTION_PX, Ph4Overlay } from './ph4-bento';
 import { PH4_FOOTER_PX, Ph4FooterOverlay } from './ph4-footer';
+import { Ph4Popover } from './ph4-popover';
 import { Ph4Portal } from './ph4-portal';
 import { DVD2_SECTION_PX, Dvd2FlipDotsOverlay } from './dvd2-flipdots';
 import { PH5_SECTION_PX, PH5_SONG_PX, Ph5Overlay } from './ph5';
@@ -783,6 +784,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 	const projectMaskUniforms = createProjectMaskUniforms();
 	// The PH4 tile under the cursor morphs into a mini mosaic portal, like the PJ ones, using the last two masks.
 	const ph4Portal = new Ph4Portal(renderer, helixGroup);
+	const ph4Popover = new Ph4Popover(document.querySelector<HTMLElement>('#ph4-popover'));
 
 	// Solid black outward face (opens a panel's 85px slot ONLY while that specific panel is mid-flip;
 	// discards inside the screen-parallel Horizons mosaic mask so the spiral reads as a wireframe)
@@ -1846,6 +1848,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		if (jumpKey && ph4Portal.revealFor(jumpKey) >= 0.98) dvd2?.completeJump();
 		if (dvd2) edgeMaterial.uniforms.uPh4AxisDepth.value = dvd2.axisDepth(camera);
 		if (ph4Portal.update(dt, (key) => dvd2?.tileBounds(key, canvas, camera) ?? null, (key) => dvd2?.tileIsSliding(key) ?? false)) needsRender = true;
+		ph4Popover.update(ph4Portal.openWindow());
 		const animateDvd2Button = dvd2Visible && !reducedMotion;
 		if (animateDvd2Button && dvd2?.update(dt)) needsRender = true;
 		flipDots.setLooping(flipDotsVisible);
@@ -1907,7 +1910,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 				pendingHover.x,
 				pendingHover.y,
 			);
-			ph4Portal.setHover(dvd2Surface === 'tile' && dvd2 ? dvd2.hoveredTileBounds(canvas, camera) : null, dvd2?.hoveredVideo, dvd2?.hoveredTileKey, dvd2?.hoveredHeaderColor);
+			ph4Portal.setHover(dvd2Surface === 'tile' && dvd2 ? dvd2.hoveredTileBounds(canvas, camera) : null, dvd2?.hoveredMedia, dvd2?.hoveredTileKey);
 			if (!fixedProjectId) {
 				updateCardPopover(
 					cardHover,
@@ -2022,6 +2025,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		ph5.dispose();
 		dvd4.dispose();
 		ph4Portal.dispose();
+		ph4Popover.hide();
 		for (const { portal } of projectPortals) portal.dispose();
 		backsideOverlay.dispose();
 		staticEdges.geometry.dispose();

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { PROJECT_MOSAIC_MASKS_GLSL, type ProjectMaskUniforms } from './horizons-mask';
+import type { PortalMedia } from './ph4-portal';
 import { PROJECTS_END_PX } from './pj4-warp';
 import { buildRibbonStripGeometry, RIBBON_HEIGHT_PX, type OutwardSurfaceSampler } from './ribbon-content';
 
@@ -21,6 +22,8 @@ const CARD_RADIUS = 8;
  * Placeholder footage; every tile plays one of these. `headerColor` is the colour the spiral's wireframe takes where the
  * hover portal covers it: white over dark footage, black over bright.
  */
+const PLACEHOLDER_TITLE = 'Example Project ↗';
+const PLACEHOLDER_BLURB = 'This is a short blurb explaining what this project is.';
 const PLACEHOLDER_VIDEOS = [
 	{ src: '/videos/bento-placeholder.webm', headerColor: 0x000000 },
 	{ src: '/videos/bento-placeholder-2.webm', headerColor: 0xffffff },
@@ -78,10 +81,8 @@ export class Ph4Overlay {
 	});
 	/** The last good frame of each video, so a seek at a loop point holds the picture instead of dropping it. */
 	private readonly snapshots = PLACEHOLDER_VIDEOS.map(() => document.createElement('canvas'));
-	/** The video under the pointer after the last `hitTest` that returned 'tile'. */
-	hoveredVideo: HTMLVideoElement = this.videos[0];
-	/** The wireframe colour for that video's portal. */
-	hoveredHeaderColor: number = PLACEHOLDER_VIDEOS[0].headerColor;
+	/** What the hover portal plays and says for the tile under the pointer after the last `hitTest` that returned 'tile'. */
+	hoveredMedia: PortalMedia = this.mediaFor(0);
 	/** Identifies that tile, so a move to another tile can be told apart. */
 	hoveredTileKey: object = this.videos;
 	/** Section-space rect [x, y, w, h] of that tile. */
@@ -145,6 +146,10 @@ export class Ph4Overlay {
 		});
 		this.mesh = new THREE.Mesh(geometry, material);
 		this.paint();
+	}
+
+	private mediaFor(video: number): PortalMedia {
+		return { video: this.videos[video], headerColor: PLACEHOLDER_VIDEOS[video].headerColor, title: PLACEHOLDER_TITLE, blurb: PLACEHOLDER_BLURB };
 	}
 
 	/** Footage for a column's next tile, different from the one it replaces. */
@@ -278,8 +283,7 @@ export class Ph4Overlay {
 				if (sliding) this.pendingJump = { slot, key: tile };
 				else this.hoveredSlot = slot;
 				this.hoveredTileKey = tile;
-				this.hoveredVideo = this.videos[tile.video];
-				this.hoveredHeaderColor = PLACEHOLDER_VIDEOS[tile.video].headerColor;
+				this.hoveredMedia = this.mediaFor(tile.video);
 				this.hoveredRect = [x, y, w, h];
 				return 'tile';
 			}

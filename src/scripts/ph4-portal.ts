@@ -16,6 +16,8 @@ const PORTAL_PIXEL_PX = 4.5;
 /** How long the portal waits across the gap between tiles before closing. */
 const GAP_GRACE_MS = 50;
 const REVEAL_PER_S = 1 / 0.15;
+/** The caption appears once the portal has opened this far. */
+const OPEN_ENOUGH = 0.7;
 /** The PJ portals feed the mask a smoothstepped reveal (ribbon-project-overlay.ts), which the shader smoothsteps again. */
 const easeReveal = (t: number) => t * t * (3 - 2 * t);
 /** After the PJ backdrops (0.52) and before the depth occluders (0.54) and the wireframe edges (1). */
@@ -60,11 +62,28 @@ interface TileBounds {
 	pxScale: number;
 }
 
-interface Layer {
-	key: object | undefined;
-	video: HTMLVideoElement | null;
+/** What a portal plays and says about the tile it grew from. */
+export interface PortalMedia {
+	video: HTMLVideoElement;
 	/** What the wireframe and the header text it covers turn into through the portal: white over dark footage, black over bright. */
 	headerColor: number;
+	title: string;
+	blurb: string;
+}
+
+/** The open portal's window in client px, for the caption that hangs under it. */
+export interface PortalWindow {
+	x: number;
+	y: number;
+	hx: number;
+	hy: number;
+	title: string;
+	blurb: string;
+}
+
+interface Layer {
+	key: object | undefined;
+	media: PortalMedia | null;
 	slot: number;
 	reveal: number;
 	target: number;
@@ -122,10 +141,10 @@ export class Ph4Portal {
 	}
 
 	/**
-	 * Morphs the tile at `bounds` (client px) into the portal over `video`, or closes it when `bounds` is null.
+	 * Morphs the tile at `bounds` (client px) into the portal over `media`, or closes it when `bounds` is null.
 	 * `tileKey` tells tiles apart: moving to another one morphs the first out while the next morphs in.
 	 */
-	setHover(bounds: TileBounds | null, video?: HTMLVideoElement, tileKey?: object, headerColor = 0x000000) {
+	setHover(bounds: TileBounds | null, media?: PortalMedia, tileKey?: object) {
 		if (!bounds) {
 			// Crossing the gap between two tiles must not close the portal.
 			if (this.layers.some(({ target }) => target === 1) && this.closeDeadline === null) {
@@ -134,7 +153,7 @@ export class Ph4Portal {
 			return;
 		}
 		this.closeDeadline = null;
-		const { start, end } = this.masksFor(bounds, video ?? null);
+		const { start, end } = this.masksFor(bounds, media?.video ?? null);
 		const current = this.layers.find((layer) => layer.key === tileKey);
 		if (current) {
 			// The same tile keeps tracking the scroll; the grown window keeps the size it opened with.
@@ -150,7 +169,15 @@ export class Ph4Portal {
 		const used = new Set(this.layers.map(({ slot }) => slot));
 		let slot = this.slots.findIndex((_, i) => !used.has(i));
 		if (slot < 0) slot = this.layers.shift()!.slot;
-		this.layers.push({ key: tileKey, video: video ?? null, headerColor, slot, reveal: 0, target: 1, start, end });
+		this.layers.push({ key: tileKey, media: media ?? null, slot, reveal: 0, target: 1, start, end });
+	}
+
+	/** The window of the portal the pointer is on once it is mostly open, or null while it opens, closes or isn't there. */
+	openWindow(): PortalWindow | null {
+		const layer = this.layers.find(({ target, reveal, media }) => target === 1 && reveal >= OPEN_ENOUGH && media);
+		if (!layer?.media) return null;
+		const { x, y, hx, hy } = layer.end;
+		return { x, y, hx, hy, title: layer.media.title, blurb: layer.media.blurb };
 	}
 
 	/** How far open the portal for `key` is (0 to 1), before easing. */
@@ -209,7 +236,7 @@ export class Ph4Portal {
 			const bounds = layer.key && boundsOf?.(layer.key);
 			if (!bounds) continue;
 			// The grown window keeps the size it opened with, since a tile's projected size changes as the ribbon scrolls.
-			const { start, end } = this.masksFor(bounds, layer.video);
+			const { start, end } = this.masksFor(bounds, layer.media?.video ?? null);
 			Object.assign(layer.start, start);
 			layer.end.x = end.x;
 			layer.end.y = end.y;
@@ -229,7 +256,7 @@ export class Ph4Portal {
 		const bufferY = (clientY: number) => this.buffer.y - (clientY - canvas.top) * scale;
 		this.slots.forEach(({ maskUniforms, material, mesh }, index) => {
 			const layer = this.layers.find(({ slot }) => slot === index);
-			const { video } = layer ?? {};
+			const { video, headerColor } = layer?.media ?? {};
 			mesh.visible = Boolean(layer && video);
 			if (!layer || !video) {
 				maskUniforms.uMaskReveal.value = 0;
@@ -242,7 +269,7 @@ export class Ph4Portal {
 			maskUniforms.uMaskHalfSize.value.set(end.hx * scale, end.hy * scale);
 			maskUniforms.uMaskPixelSize.value = start.cell * scale;
 			maskUniforms.uMaskReveal.value = easeReveal(layer.reveal);
-			maskUniforms.uMaskHeaderColor.value.set(layer.headerColor);
+			maskUniforms.uMaskHeaderColor.value.set(headerColor ?? 0);
 			material.uniforms.uVideo.value = this.textureFor(video);
 			material.uniforms.uVideoSize.value.set(video.videoWidth || 1, video.videoHeight || 1);
 			// Older (closing) portals draw first, so the opening one is on top.
