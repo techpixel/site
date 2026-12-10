@@ -6,6 +6,7 @@ import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js
 import {
 	HtmlRibbonRenderer,
 	PH2_SECTION_PX,
+	PH3_CARDS_WIDTH_PX,
 	PH3_SECTION_PX,
 	RIBBON_HEIGHT_PX,
 	type OutwardSurfaceSampler,
@@ -39,6 +40,7 @@ import { Ph4Portal } from './ph4-portal';
 import { DVD2_SECTION_PX, Dvd2FlipDotsOverlay } from './dvd2-flipdots';
 import { PH5_SECTION_PX, PH5_SONG_PX, Ph5Overlay } from './ph5';
 import { DVD4_SECTION_PX, Dvd4Overlay } from './dvd4-photo';
+import { SectionNav } from './section-nav';
 
 // DVD4's reveal starts this far (in scroll radians) before the strip centers, and runs for DVD4_REVEAL_RAD.
 const DVD4_REVEAL_LEAD_RAD = 0.8;
@@ -51,6 +53,10 @@ const PH5_SLIDE_GATE_RAD = 1;
 const PH5_SLIDE_EXIT_RAD = 1.6;
 const PH5_SLIDE_ENTER_NDC = 0.4;
 const PH5_SLIDE_EXIT_NDC = 0.45;
+// The section nav's "Personal" lands with this much of PH5 (its photo and bio) past the front of the coil.
+const PH5_INTRO_FOCUS_PX = 650;
+// Width of each PH3 card (Hack Club, Purdue Hackers), for the nav's jump to its center.
+const PH3_CARD_WIDTH_PX = 656;
 
 const COIL_CONFIG: HelixConfig = {
 	turns: 3,
@@ -1402,6 +1408,8 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		maxScrollAngle,
 	);
 	const siteWordmarkEl = document.getElementById('site-wordmark');
+	// The section nav fades in along with the corner wordmark, once the banner's wordmark has scrolled past.
+	const sectionNavEl = document.getElementById('section-nav');
 	let siteWordmarkVisible = false;
 	const syncSiteWordmark = () => {
 		const visible = currentScrollAngle >= wordmarkExitAngle;
@@ -1411,8 +1419,58 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			siteWordmarkEl.dataset.visible = visible ? 'true' : 'false';
 			siteWordmarkEl.setAttribute('aria-hidden', visible ? 'false' : 'true');
 		}
+		if (sectionNavEl) sectionNavEl.dataset.visible = visible ? 'true' : 'false';
 	};
 	syncSiteWordmark();
+
+	const scrollToAngle = (angle: number) => {
+		targetScrollAngle = THREE.MathUtils.clamp(angle, 0, maxScrollAngle);
+		lastWheelTime = performance.now();
+		scrollHint.acknowledgeScroll(lastWheelTime);
+		scheduleFrame();
+	};
+	// A span of the ribbon, in pixels from its start, as the scroll angles over which it faces the camera.
+	const ribbonSpan = (leftPx: number, widthPx: number) => ({
+		start: angleAfterLastProject(leftPx),
+		end: angleAfterLastProject(leftPx + widthPx),
+	});
+	const ph3Card = (id: string, leftInPh3: number) => ({
+		id,
+		angle: angleAfterLastProject(PH3_SECTION_PX.left + leftInPh3 + PH3_CARD_WIDTH_PX / 2),
+		...ribbonSpan(PH3_SECTION_PX.left + leftInPh3, PH3_CARD_WIDTH_PX),
+	});
+	const projectSpans = { horizons: [PJ1_LEFT_PX, PJ1_WIDTH_PX], midnight: [PJ2_LEFT_PX, PJ2_WIDTH_PX], bloom: [PJ3_LEFT_PX, PJ3_WIDTH_PX], warp: [PJ4_LEFT_PX, PJ4_WIDTH_PX] } as const;
+	const sectionNav = new SectionNav(
+		sectionNavEl,
+		[
+			{ id: 'home', angle: 0, ...ribbonSpan(0, PH2_SECTION_PX.right), items: [] },
+			{
+				id: 'work',
+				angle: angleAfterLastProject(PH3_SECTION_PX.left + PH3_CARDS_WIDTH_PX / 2),
+				...ribbonSpan(PH3_SECTION_PX.left, PH3_SECTION_PX.right - PH3_SECTION_PX.left),
+				items: [ph3Card('hackclub', 8), ph3Card('purduehackers', 684)],
+			},
+			{
+				id: 'projects',
+				angle: firstProjectAngle,
+				...ribbonSpan(PJ1_LEFT_PX, PH4_SECTION_PX.left + PH4_SECTION_PX.width - PJ1_LEFT_PX),
+				items: [
+					...projectPortals.map(({ id, centerAngle }) => ({ id, angle: centerAngle, ...ribbonSpan(...projectSpans[id]) })),
+					// PH4 is the "View more projects" strip, so the More Projects link lights while it faces the camera.
+					{ id: 'more', ...ribbonSpan(PH4_SECTION_PX.left, PH4_SECTION_PX.width) },
+				],
+			},
+			{
+				id: 'personal',
+				// Land on PH5's intro (photo and bio), not the middle of the long strip.
+				angle: angleAfterLastProject(PH5_SECTION_PX.left + PH5_INTRO_FOCUS_PX),
+				...ribbonSpan(PH5_SECTION_PX.left, PH5_SECTION_PX.width),
+				items: [],
+			},
+		],
+		scrollToAngle,
+	);
+	sectionNav.update(currentScrollAngle);
 
 	const onWheel = (e: WheelEvent) => {
 		e.preventDefault();
@@ -1429,6 +1487,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		if (nextAngle !== targetScrollAngle) {
 			lastWheelTime = performance.now();
 			scrollHint.acknowledgeScroll(lastWheelTime);
+			sectionNav.cancelJump();
 		}
 		targetScrollAngle = nextAngle;
 		scheduleFrame();
@@ -1737,10 +1796,6 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		ph4Portal.setHover(null);
 		dvd2?.clearHover();
 		ph4Footer?.setHover(false);
-		if (siteWordmarkEl) {
-			siteWordmarkEl.dataset.visible = 'false';
-			siteWordmarkEl.setAttribute('aria-hidden', 'true');
-		}
 		htmlRibbon?.handlePointerLeave();
 		canvas.style.cursor = '';
 	};
@@ -1793,6 +1848,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			currentScrollAngle += step;
 			scrollRadPerSec = step / dt;
 			syncSiteWordmark();
+			sectionNav.update(currentScrollAngle);
 			const ramp = (start: number, end: number) => THREE.MathUtils.smoothstep(currentScrollAngle, start, end);
 			wordmarkWave.setScrollAngle(currentScrollAngle);
 			headlineDotMatrix.setScrollAngle(currentScrollAngle);
@@ -2007,7 +2063,9 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			siteWordmarkEl.dataset.visible = 'false';
 			siteWordmarkEl.setAttribute('aria-hidden', 'true');
 		}
+		if (sectionNavEl) sectionNavEl.dataset.visible = 'false';
 		resizeObserver.disconnect();
+		sectionNav.dispose();
 		controls.dispose();
 		outwardMesh.geometry.dispose();
 		otherFacesMesh.geometry.dispose();

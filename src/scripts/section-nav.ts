@@ -1,0 +1,90 @@
+// Figma 113:10626 ("Personal Website 2027"): the left section nav. A heading or item turns black only while its own
+// phase faces the camera; clicking one scrolls the coil to it, holding the highlight on it until the coil arrives.
+
+/** A jump has arrived once the scroll angle is this close to its target (radians). */
+const ARRIVED = 0.02;
+
+export interface SectionNavItem {
+	id: string;
+	/** The scroll angles over which this item's phase faces the camera. */
+	start: number;
+	end: number;
+	/** Scroll angle a click on this item scrolls to; links (More Projects) leave it out and just open. */
+	angle?: number;
+}
+
+export interface SectionNavSection extends SectionNavItem {
+	angle: number;
+	items: SectionNavItem[];
+}
+
+export class SectionNav {
+	private readonly buttons = new Map<string, HTMLElement>();
+	private activeSection = '';
+	private activeItem = '';
+	/** While a click's jump is under way, the highlight stays on its target instead of each section scrolled past. */
+	private jump: { angle: number; section: string; item: string } | null = null;
+
+	constructor(
+		private readonly el: HTMLElement | null,
+		private readonly sections: SectionNavSection[],
+		private readonly scrollTo: (angle: number) => void,
+	) {
+		if (!el) return;
+
+		for (const button of el.querySelectorAll<HTMLElement>('[data-nav-id]')) {
+			this.buttons.set(button.dataset.navId!, button);
+		}
+		el.addEventListener('click', this.onClick);
+	}
+
+	private readonly onClick = (e: MouseEvent) => {
+		const button = (e.target as Element | null)?.closest<HTMLElement>('[data-nav-id]');
+		const id = button?.dataset.navId;
+		for (const section of this.sections) {
+			const target = section.id === id ? section : section.items.find((item) => item.id === id);
+			if (target?.angle === undefined) continue;
+			this.jump = { angle: target.angle, section: section.id, item: target === section ? '' : target.id };
+			this.scrollTo(target.angle);
+			return;
+		}
+	};
+
+	/** Drops a click's held highlight, e.g. when the visitor scrolls the coil themselves mid-jump. */
+	cancelJump() {
+		this.jump = null;
+	}
+
+	/** Moves the highlight to the given scroll angle. */
+	update(angle: number) {
+		const { sections } = this;
+		if (!this.el) return;
+
+		let sectionId: string;
+		let itemId: string;
+		if (this.jump && Math.abs(angle - this.jump.angle) > ARRIVED) {
+			({ section: sectionId, item: itemId } = this.jump);
+		} else {
+			this.jump = null;
+			// Only the phase at the front of the coil counts: while a divider (DVD1, DVD2, DVD4) faces the camera, nothing is lit.
+			const facing = ({ start, end }: SectionNavItem) => angle >= start && angle <= end;
+			const section = sections.find(facing);
+			sectionId = section?.id ?? '';
+			itemId = section?.items.find(facing)?.id ?? '';
+		}
+		this.setCurrent(this.activeSection, sectionId, 'location');
+		this.activeSection = sectionId;
+		this.setCurrent(this.activeItem, itemId, 'true');
+		this.activeItem = itemId;
+	}
+
+	private setCurrent(previous: string, next: string, value: string) {
+		if (previous === next) return;
+		this.buttons.get(previous)?.removeAttribute('aria-current');
+		this.buttons.get(next)?.setAttribute('aria-current', value);
+	}
+
+	dispose() {
+		this.el?.removeEventListener('click', this.onClick);
+	}
+}

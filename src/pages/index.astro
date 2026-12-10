@@ -8,6 +8,22 @@ const popovers = [
 ];
 const projectPrismCount = 18;
 const projectPrismDepth = 0.5 / Math.tan(PROJECT_FACE_ANGLE * Math.PI / 360);
+const navSections = [
+	{ id: 'home', label: 'Home', items: [] },
+	{ id: 'work', label: 'Work', items: [{ id: 'hackclub', label: 'Hack Club' }, { id: 'purduehackers', label: 'Purdue Hackers' }] },
+	{
+		id: 'projects',
+		label: 'Projects',
+		items: [
+			{ id: 'horizons', label: 'Horizons' },
+			{ id: 'midnight', label: 'Midnight' },
+			{ id: 'bloom', label: 'Bloom' },
+			{ id: 'warp', label: 'Warp' },
+			{ id: 'more', label: 'More Projects ↗', href: 'https://github.com/techpixel?tab=repositories' },
+		],
+	},
+	{ id: 'personal', label: 'Personal', items: [] },
+];
 ---
 
 <!doctype html>
@@ -112,10 +128,111 @@ const projectPrismDepth = 0.5 / Math.tan(PROJECT_FACE_ANGLE * Math.PI / 360);
 				clip-path: inset(50%);
 			}
 
+			/* Figma 86:9709 / 113:10626: the bottom-left corner, lined up with the wordmark's left edge. */
+			.section-nav {
+				position: fixed;
+				bottom: 24px;
+				left: 24px;
+				z-index: 15;
+				font-family: 'Allo', -apple-system, BlinkMacSystemFont, sans-serif;
+				font-weight: 500;
+				opacity: 0;
+				visibility: hidden;
+				transition:
+					opacity 260ms ease-out,
+					visibility 0s linear 260ms;
+			}
+
+			/* Shown once the banner's wordmark has scrolled past, with the corner wordmark. */
+			.section-nav[data-visible='true'] {
+				opacity: 1;
+				visibility: visible;
+				transition: opacity 260ms ease-out;
+			}
+
+			.section-nav ul {
+				margin: 0;
+				padding: 0;
+				list-style: none;
+			}
+
+			.section-nav-list {
+				display: flex;
+				flex-direction: column;
+				gap: 14px;
+				width: 108px;
+			}
+
+			.section-nav-group {
+				display: flex;
+				flex-direction: column;
+				align-items: flex-start;
+				gap: 8px;
+			}
+
+			.section-nav .section-nav-sub {
+				display: flex;
+				flex-direction: column;
+				gap: 9px;
+				padding-left: 9.6px;
+			}
+
+			.section-nav-section,
+			.section-nav-item {
+				display: block;
+				margin: 0;
+				border: 0;
+				background: none;
+				font: inherit;
+				text-decoration: none;
+				white-space: nowrap;
+				cursor: pointer;
+				text-box: trim-both cap alphabetic;
+			}
+
+			/* Figma 113:10626: headings sit flush left in grey; the current one turns black. */
+			.section-nav-section {
+				padding: 0;
+				font-size: 16px;
+				line-height: normal;
+				color: #7c7c7c;
+				transition: color 200ms ease-out;
+			}
+
+			.section-nav-section span {
+				display: block;
+				padding: 6px 0;
+				text-box: trim-both cap alphabetic;
+			}
+
+			.section-nav-section:hover,
+			.section-nav-section[aria-current] {
+				color: #000000;
+			}
+
+			.section-nav-item {
+				padding: 0;
+				font-size: 12px;
+				line-height: normal;
+				color: #929292;
+				transition: color 120ms ease-out;
+			}
+
+			.section-nav-item:hover,
+			.section-nav-item[aria-current] {
+				color: #000000;
+			}
+
+			@media (max-width: 720px) {
+				.section-nav {
+					display: none;
+				}
+			}
+
 			.site-wordmark {
 				position: fixed;
 				top: 24px;
-				left: 16px;
+				left: 24px;
 				z-index: 15;
 				pointer-events: none;
 				opacity: 0;
@@ -483,6 +600,9 @@ const projectPrismDepth = 0.5 / Math.tan(PROJECT_FACE_ANGLE * Math.PI / 360);
 
 			@media (prefers-reduced-motion: reduce) {
 				.site-wordmark,
+				.section-nav,
+				.section-nav-section,
+				.section-nav-item,
 				.cursor-pill-badge,
 				.card-popover-surface,
 				.card-popover[data-position='viewport'] .card-popover-panel,
@@ -508,6 +628,28 @@ const projectPrismDepth = 0.5 / Math.tan(PROJECT_FACE_ANGLE * Math.PI / 360);
 			target="_blank"
 			rel="noopener noreferrer"
 		>More Projects ↗</a>
+		<nav id="section-nav" class="section-nav" aria-label="Sections">
+			<ul class="section-nav-list">
+				{navSections.map(({ id, label, items }) => (
+					<li class="section-nav-group">
+						<button type="button" class="section-nav-section" data-nav-id={id}><span>{label}</span></button>
+						{items.length > 0 && (
+							<ul class="section-nav-sub">
+								{items.map((item) => (
+									<li>
+										{item.href ? (
+											<a class="section-nav-item" data-nav-id={item.id} href={item.href} target="_blank" rel="noopener noreferrer">{item.label}</a>
+										) : (
+											<button type="button" class="section-nav-item" data-nav-id={item.id}>{item.label}</button>
+										)}
+									</li>
+								))}
+							</ul>
+						)}
+					</li>
+				))}
+			</ul>
+		</nav>
 		<div id="site-wordmark" class="site-wordmark" aria-hidden="true">
 			<img src="/images/manitej-wordmark.svg" alt="Manitej Boorgu" width="238" height="40" />
 		</div>
