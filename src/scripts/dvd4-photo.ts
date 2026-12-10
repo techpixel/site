@@ -1,16 +1,16 @@
 import * as THREE from 'three';
-import { PH6_SECTION_PX } from './ph6-photos';
+import { PH5_SECTION_PX } from './ph5';
 import { PROJECT_MOSAIC_MASKS_GLSL, type ProjectMaskUniforms } from './horizons-mask';
 import { buildRibbonStripGeometry, RIBBON_HEIGHT_PX, type OutwardSurfaceSampler } from './ribbon-content';
 
 // Figma DVD4 23:2325: a 1700px strip inside a 4px black border, showing a horizontal slice of a portrait photo.
-export const DVD4_SECTION_PX = { left: PH6_SECTION_PX.left + PH6_SECTION_PX.width, width: 1700 } as const;
+export const DVD4_SECTION_PX = { left: PH5_SECTION_PX.left + PH5_SECTION_PX.width, width: 1700 } as const;
 export const DVD4_BORDER_PX = 4;
 export const DVD4_PHOTO_URL = '/images/dvd4/strip.jpg';
 // The photo (768x1024) is scaled to the strip's width and its slice starts 965px down from the top of the strip.
 const PHOTO_RECT = { x: 0, y: -965, w: 1700, h: 2267 } as const;
 const TEXTURE_SCALE = 2;
-// Figma 25:2328 pixelates the photo into blocks and maps their brightness onto the DVD3 palette: slate (C3) for the
+// Figma 25:2328 pixelates the photo into blocks and maps their brightness onto the webring card's palette: slate (C3) for the
 // darkest, pink (C2), then peach (C1) for the lightest. The cut-offs are brightness quantiles so all three always show.
 const CELL_PX = 12;
 const PALETTE = [[0x4f, 0x79, 0x95], [0xeb, 0x89, 0x96], [0xf8, 0xbd, 0xaf]] as const;

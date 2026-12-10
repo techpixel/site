@@ -42,7 +42,7 @@ const MARQUEE = {
 	separatorRow: 10,
 } as const;
 
-const VERT_SHADER = /* glsl */ `
+export const HEADER_VERT_SHADER = /* glsl */ `
 varying vec2 vUv;
 void main() {
 	vUv = uv;
@@ -50,7 +50,7 @@ void main() {
 }
 `;
 
-const FRAG_SHADER = /* glsl */ `
+export const HEADER_FRAG_SHADER = /* glsl */ `
 uniform sampler2D uCellsMap;
 uniform vec2 uHeaderSize;
 uniform vec2 uTileSize;
@@ -93,16 +93,24 @@ void main() {
 	if (uUseInvertMask > 0.5) {
 		ledColor = projectMosaicHeaderColor(gl_FragCoord.xy, ledColor);
 	}
-	gl_FragColor = vec4(ledColor, alpha);
+	float opacity = uUseInvertMask > 0.5 ? projectMosaicEdgeOpacity(gl_FragCoord.xy) : 1.0;
+	gl_FragColor = vec4(ledColor, alpha * opacity);
 }
 `;
 
-function buildHeaderGeometry(
+/** Vertical extent of a strip, in world units from the ribbon face's centre line. */
+export interface HeaderBand {
+	yBot: number;
+	yTop: number;
+}
+
+export function buildHeaderGeometry(
 	sampler: OutwardSurfaceSampler,
 	leftPx: number,
 	widthPx: number,
 	radialThickness: number,
 	faceHeight: number,
+	band?: HeaderBand,
 ): THREE.BufferGeometry {
 	const worldPerPx = faceHeight / RIBBON_HEIGHT_PX;
 	const sStart = leftPx * worldPerPx;
@@ -122,8 +130,8 @@ function buildHeaderGeometry(
 		const halfB = faceHeight * 0.5;
 		const surfaceOffset = halfA + 0.0022;
 
-		const yBot = halfB - SECTION_HEADER_PX.border * worldPerPx;
-		const yTop = yBot + SECTION_HEADER_PX.height * worldPerPx;
+		const yBot = band?.yBot ?? halfB - SECTION_HEADER_PX.border * worldPerPx;
+		const yTop = band?.yTop ?? yBot + SECTION_HEADER_PX.height * worldPerPx;
 
 		const topPts: THREE.Vector3[] = [];
 		const botPts: THREE.Vector3[] = [];
@@ -222,8 +230,8 @@ export class SectionHeaderOverlay {
 
 		const maskUniforms = spec.invertMask ?? createProjectMaskUniforms();
 		this.material = new THREE.ShaderMaterial({
-			vertexShader: VERT_SHADER,
-			fragmentShader: FRAG_SHADER,
+			vertexShader: HEADER_VERT_SHADER,
+			fragmentShader: HEADER_FRAG_SHADER,
 			transparent: true,
 			depthWrite: false,
 			uniforms: {

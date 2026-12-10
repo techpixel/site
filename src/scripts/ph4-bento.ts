@@ -3,76 +3,51 @@ import { PROJECT_MOSAIC_MASKS_GLSL, type ProjectMaskUniforms } from './horizons-
 import { PROJECTS_END_PX } from './pj4-warp';
 import { buildRibbonStripGeometry, RIBBON_HEIGHT_PX, type OutwardSurfaceSampler } from './ribbon-content';
 
-// Figma PH4 58:8151, PH4 Morphed 58:8166 / 58:8176, backside 58:8210.
-export const PH4_SECTION_PX = { left: PROJECTS_END_PX, width: 1057 } as const;
+// Figma PH4 58:8151 / backside 86:9837: five 242px columns, 8px apart.
+export const COLUMN_GAP = 8;
+/** Black gap between PH4 and the project card before it. */
+export const PH4_LEADING_GAP = 8;
+const COLUMN_W = 242;
+const COLUMN_PITCH = COLUMN_W + COLUMN_GAP;
+const COLUMN_COUNT = 5;
+export const PH4_SECTION_PX = {
+	left: PROJECTS_END_PX,
+	width: 2 * PH4_LEADING_GAP + COLUMN_COUNT * COLUMN_W + (COLUMN_COUNT - 1) * COLUMN_GAP,
+} as const;
 
 const TEXTURE_SCALE = 2;
 const CARD_RADIUS = 8;
-const BUTTON_FILL = '#eb8996';
-const BUTTON_INK = '#d7132d';
-const BUTTON_FONT = '500 27.958px Allo, sans-serif';
+/**
+ * Placeholder footage; every tile plays one of these. `headerColor` is the colour the spiral's wireframe takes where the
+ * hover portal covers it: white over dark footage, black over bright.
+ */
+const PLACEHOLDER_VIDEOS = [
+	{ src: '/videos/bento-placeholder.webm', headerColor: 0x000000 },
+	{ src: '/videos/bento-placeholder-2.webm', headerColor: 0xffffff },
+] as const;
+/** Behind the footage, so a dropped frame at a loop seam shows dark rather than white. */
+const VIDEO_TILE_FILL = '#1c1c1c';
 
 type Rect = readonly [x: number, y: number, w: number, h: number];
 
-// PH4 as a looping carousel of columns. Each step every column slides right by the width of the
-// entering column plus a gap: the last one exits, the next enters first. Columns keep the four
-// slot widths of Figma 58:8151 but each entering column draws a random layout from the Figma
-// variants (58:8151 / 58:8166 / 58:8176), with exactly one "More Projects" button per four columns.
-// Rects are column-relative [x, y, w, h].
-export const COLUMN_GAP = 10;
-/** Black gap between PH4 and the project card before it. */
-export const PH4_LEADING_GAP = 16;
-const SLOTS = [
-	{ x: PH4_LEADING_GAP, w: 300 },
-	{ x: PH4_LEADING_GAP + 310, w: 218 },
-	{ x: PH4_LEADING_GAP + 538, w: 275 },
-	{ x: PH4_LEADING_GAP + 823, w: 218 },
-] as const;
-interface ColumnLayout {
-	button?: Rect;
-	cards: readonly Rect[];
+// One column at a time, left to right and looping, slides its tile up and out while the next slides up from below,
+// cut off by the clip bound.
+const COLUMN_TOP = 8;
+const COLUMN_H = 182;
+const TILE_RECT: Rect = [0, 0, COLUMN_W, COLUMN_H];
+const slotX = (slot: number) => PH4_LEADING_GAP + slot * COLUMN_PITCH;
+/** One tile of footage. Its identity is the key the portal follows while the tile slides. */
+interface Tile {
+	rect: Rect;
+	video: number;
 }
-// Only the shapes drawn in the Figma frames (58:8151, 58:8166, 58:8176).
-// Every gap, horizontal and vertical, is COLUMN_GAP; cards span y 8..192 (Figma PH4 inset frame).
-const CARD_LAYOUTS: Record<number, readonly ColumnLayout[]> = {
-	300: [
-		{ cards: [[0, 8, 300, 184]] },
-		{ cards: [[0, 8, 142, 184], [152, 8, 148, 87], [152, 105, 148, 87]] },
-	],
-	218: [{ cards: [[0, 8, 218, 184]] }],
-	275: [
-		{ cards: [[0, 8, 275, 116], [0, 134, 275, 58]] },
-		{ cards: [[0, 8, 275, 64], [0, 82, 275, 110]] },
-	],
-};
-const BUTTON_LAYOUTS: Record<number, ColumnLayout> = {
-	300: { button: [0, 8, 300, 54], cards: [[0, 72, 300, 120]] },
-	218: { button: [0, 138, 218, 54], cards: [[0, 8, 218, 120]] },
-	275: { button: [0, 138, 275, 54], cards: [[0, 8, 275, 120]] },
-};
-const PERIOD_PX = SLOTS.reduce((sum, { w }) => sum + w + COLUMN_GAP, 0);
-const HOLD_MS = 1800;
-const SLIDE_MS = 800;
-const STEP_MS = HOLD_MS + SLIDE_MS;
+// A column's swap starts every STEP_MS and takes SLIDE_MS.
+const STEP_MS = 3200;
+const SLIDE_MS = 1400;
+/** One column height plus a gap, so the incoming tile sits a gap below the outgoing one. */
+const SLIDE_PX = COLUMN_H + COLUMN_GAP;
 const easeInOut = (t: number) => t * t * (3 - 2 * t);
-const wrap = (n: number) => ((n % SLOTS.length) + SLOTS.length) % SLOTS.length;
-const stepShift = (step: number) => SLOTS[wrap(-step)].w + COLUMN_GAP;
-const columnX = (n: number) => SLOTS[wrap(n)].x + Math.floor(n / SLOTS.length) * PERIOD_PX;
-/** Total rightward travel after `time` ms. */
-function carouselOffset(timeMs: number) {
-	const step = Math.floor(timeMs / STEP_MS);
-	let offset = Math.floor(step / SLOTS.length) * PERIOD_PX;
-	for (let t = 1; t <= step % SLOTS.length; t++) offset += stepShift(t);
-	const slide = easeInOut(THREE.MathUtils.clamp((timeMs % STEP_MS - HOLD_MS) / SLIDE_MS, 0, 1));
-	return offset + slide * stepShift(step + 1);
-}
-const pick = <T,>(items: readonly T[]) => items[Math.floor(Math.random() * items.length)];
-const SEAM_CLEARANCE_PX = 10;
-/** Y positions of horizontal seams inside a column, which neighbours must not line up with. */
-const seamsOf = ({ button, cards }: ColumnLayout) =>
-	[...(button ? [button] : []), ...cards].map(([, y, , h]) => y + h).filter((bottom) => bottom < 192);
-const seamsClash = (a: ColumnLayout, b: ColumnLayout) =>
-	seamsOf(a).some((x) => seamsOf(b).some((y) => Math.abs(x - y) < SEAM_CLEARANCE_PX));
+const wrap = (n: number) => ((n % COLUMN_COUNT) + COLUMN_COUNT) % COLUMN_COUNT;
 
 function roundedRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {
 	const radius = Math.min(r, w / 2, h / 2);
@@ -87,13 +62,44 @@ export class Ph4Overlay {
 	private readonly texture: THREE.CanvasTexture;
 	private readonly raycaster = new THREE.Raycaster();
 	private readonly pointer = new THREE.Vector2();
-	private readonly label: string;
+	private readonly sampler: OutwardSurfaceSampler;
+	private readonly radialThickness: number;
+	private readonly faceHeight: number;
+	/** Placeholder footage drawn into the tiles, cover-fitted. */
+	private readonly videos = PLACEHOLDER_VIDEOS.map(({ src }) => {
+		const video = document.createElement('video');
+		video.src = src;
+		video.muted = true;
+		video.loop = true;
+		video.playsInline = true;
+		video.preload = 'auto';
+		void video.play().catch(() => { /* Tiles stay dark until playback is allowed. */ });
+		return video;
+	});
+	/** The last good frame of each video, so a seek at a loop point holds the picture instead of dropping it. */
+	private readonly snapshots = PLACEHOLDER_VIDEOS.map(() => document.createElement('canvas'));
+	/** The video under the pointer after the last `hitTest` that returned 'tile'. */
+	hoveredVideo: HTMLVideoElement = this.videos[0];
+	/** The wireframe colour for that video's portal. */
+	hoveredHeaderColor: number = PLACEHOLDER_VIDEOS[0].headerColor;
+	/** Identifies that tile, so a move to another tile can be told apart. */
+	hoveredTileKey: object = this.videos;
+	/** Section-space rect [x, y, w, h] of that tile. */
+	private hoveredRect: Rect = [0, 0, 0, 0];
 	private timeMs = 0;
-	private offset = 0;
-	private step = 0;
-	private readonly layouts = new Map<number, ColumnLayout>();
-	// The last slot never carries the button: no Figma frame puts it there.
-	private readonly buttonPhase = Math.floor(Math.random() * (SLOTS.length - 1));
+	/** Alternating footage, so side-by-side columns differ. */
+	private readonly tiles: Tile[] = Array.from({ length: COLUMN_COUNT }, (_, i) => ({ rect: TILE_RECT, video: i % PLACEHOLDER_VIDEOS.length }));
+	/** The tile sliding out of a column, and when its swap started. */
+	private readonly leaving: (Tile | undefined)[] = [];
+	private readonly swapStart: number[] = [];
+	/** Swaps started so far; the next one is for column `swaps % 5`. */
+	private swaps = 1;
+	/** When the next column swap is due. */
+	private nextSwapMs = STEP_MS;
+	/** A sliding column the pointer is over: its tile (at its resting place) is open in the portal, and the slide completes once the mask covers it. */
+	private pendingJump: { slot: number; key: Tile } | null = null;
+	/** The column under the pointer, which holds still. */
+	private hoveredSlot: number | null = null;
 	private disposed = false;
 
 	constructor(
@@ -101,9 +107,11 @@ export class Ph4Overlay {
 		radialThickness: number,
 		faceHeight: number,
 		maskUniforms: ProjectMaskUniforms,
-		private readonly link: HTMLAnchorElement,
 		private readonly requestRender: () => void,
 	) {
+		this.sampler = sampler;
+		this.radialThickness = radialThickness;
+		this.faceHeight = faceHeight;
 		const { width } = PH4_SECTION_PX;
 		this.canvas.width = width * TEXTURE_SCALE;
 		this.canvas.height = RIBBON_HEIGHT_PX * TEXTURE_SCALE;
@@ -136,40 +144,43 @@ export class Ph4Overlay {
 			polygonOffsetUnits: 1,
 		});
 		this.mesh = new THREE.Mesh(geometry, material);
-
-		this.label = link.textContent?.trim() ?? '';
 		this.paint();
-		void document.fonts.load(BUTTON_FONT, this.label).then(() => {
-			if (this.disposed) return;
-			this.paint();
-			requestRender();
-		}).catch(() => { /* Keep the fallback font if Allo fails to load. */ });
 	}
 
-	/** Column indices that can be on screen at the current step, highest index first, so each column is rolled after its right neighbour. */
-	private visibleColumns() {
-		const first = -this.step - 2;
-		return Array.from({ length: SLOTS.length + 3 }, (_, i) => first + SLOTS.length + 2 - i);
+	/** Footage for a column's next tile, different from the one it replaces. */
+	private nextTile(slot: number): Tile {
+		return { rect: TILE_RECT, video: (this.tiles[slot].video + 1) % this.videos.length };
 	}
 
-	/** A column's layout is rolled once when it first appears; exactly every fourth column carries the "More Projects" button. */
-	private layoutAt(n: number): ColumnLayout {
-		let layout = this.layouts.get(n);
-		if (!layout) {
-			const { w } = SLOTS[wrap(n)];
-			if (wrap(n - this.buttonPhase) === 0) {
-				layout = BUTTON_LAYOUTS[w];
-			} else {
-				// Rows must not line up with the column to the right, or the bento reads as a grid.
-				const right = this.layouts.get(n + 1);
-				const isWhole = ({ button, cards }: ColumnLayout) => !button && cards.length === 1;
-				const options = CARD_LAYOUTS[w].filter((option) =>
-					!right || (!seamsClash(option, right) && !(isWhole(option) && isWhole(right))));
-				layout = pick(options.length ? options : CARD_LAYOUTS[w]);
-			}
-			this.layouts.set(n, layout);
-		}
-		return layout;
+	/** Tiles of a column as drawn now: the incoming one, plus the outgoing one while it is still sliding out. */
+	private drawnRects(slot: number) {
+		const drawn: { tile: Tile; x: number; y: number }[] = [];
+		const elapsed = this.timeMs - (this.swapStart[slot] ?? -Infinity);
+		// The column moves as one sheet, so every gap stays constant.
+		const progress = easeInOut(THREE.MathUtils.clamp(elapsed / SLIDE_MS, 0, 1));
+		const old = this.leaving[slot];
+		if (old && progress < 1) drawn.push({ tile: old, x: slotX(slot), y: COLUMN_TOP - progress * SLIDE_PX });
+		drawn.push({ tile: this.tiles[slot], x: slotX(slot), y: COLUMN_TOP + (1 - progress) * SLIDE_PX });
+		return drawn;
+	}
+
+	/** The incoming tile of a column at its resting place, as `drawnRects` would report it once the slide is done. */
+	private settledRects(slot: number) {
+		return [{ tile: this.tiles[slot], x: slotX(slot), y: COLUMN_TOP }];
+	}
+
+	/** The tile waiting for its column's slide to finish under the portal, if any. */
+	get pendingJumpKey(): object | null {
+		return this.pendingJump?.key ?? null;
+	}
+
+	/** Finishes the pending slide in one step, which the fully open portal hides. */
+	completeJump() {
+		if (!this.pendingJump) return;
+		const { slot } = this.pendingJump;
+		this.swapStart[slot] = this.timeMs - SLIDE_MS;
+		this.hoveredSlot = slot;
+		this.pendingJump = null;
 	}
 
 	private paint() {
@@ -179,48 +190,61 @@ export class Ph4Overlay {
 		ctx.fillStyle = '#000';
 		ctx.fillRect(0, 0, width, RIBBON_HEIGHT_PX);
 
-		for (const n of this.visibleColumns()) {
-			const { w } = SLOTS[wrap(n)];
-			const columnLeft = columnX(n) + this.offset;
-			if (columnLeft >= width || columnLeft + w <= PH4_LEADING_GAP) continue;
-			const column = this.layoutAt(n);
-			for (const rect of [...(column.button ? [column.button] : []), ...column.cards]) {
-				const isButton = rect === column.button;
-				const [rx, y, cardW, h] = rect;
-				const x = rx + columnLeft;
-				// Cards cut off by the section edge keep rounded corners on the cut side; the leading gap stays black.
-				const left = Math.max(x, PH4_LEADING_GAP);
-				const visibleW = Math.min(x + cardW, width) - left;
-				if (visibleW < 1) continue;
-				ctx.fillStyle = isButton ? BUTTON_FILL : '#fff';
-				roundedRect(ctx, left, y, visibleW, h, CARD_RADIUS);
+		this.videos.forEach((video, i) => {
+			if (video.readyState < 2 || video.seeking || !video.videoWidth) return;
+			const snapshot = this.snapshots[i];
+			if (snapshot.width !== video.videoWidth || snapshot.height !== video.videoHeight) {
+				snapshot.width = video.videoWidth;
+				snapshot.height = video.videoHeight;
+			}
+			snapshot.getContext('2d')?.drawImage(video, 0, 0);
+		});
+		// Figma "clip bound" 70:9445: tiles sliding in or out are cut off at the edge of the content area.
+		ctx.save();
+		ctx.beginPath();
+		ctx.rect(PH4_LEADING_GAP, COLUMN_TOP, width - 2 * PH4_LEADING_GAP, COLUMN_H);
+		ctx.clip();
+		for (let slot = 0; slot < COLUMN_COUNT; slot++) {
+			for (const { tile, x, y } of this.drawnRects(slot)) {
+				const [, , w, h] = tile.rect;
+				const frame = this.snapshots[tile.video];
+				if (y >= COLUMN_TOP + COLUMN_H || y + h <= COLUMN_TOP) continue;
+				ctx.fillStyle = VIDEO_TILE_FILL;
+				roundedRect(ctx, x, y, w, h, CARD_RADIUS);
 				ctx.fill();
-				if (isButton) {
+				if (frame.width > 0) {
+					const scale = Math.max(w / frame.width, h / frame.height);
+					const sw = w / scale;
+					const sh = h / scale;
 					ctx.save();
-					roundedRect(ctx, left, y, visibleW, h, CARD_RADIUS);
 					ctx.clip();
-					ctx.font = BUTTON_FONT;
-					ctx.textAlign = 'left';
-					ctx.fillStyle = BUTTON_INK;
-					// Centre on cap height and ink width so descenders and the arrow glyph don't skew the label.
-					const { actualBoundingBoxAscent: capHeight } = ctx.measureText('M');
-					const { actualBoundingBoxLeft, actualBoundingBoxRight } = ctx.measureText(this.label);
-					const inkWidth = actualBoundingBoxLeft + actualBoundingBoxRight;
-					ctx.fillText(this.label, x + (cardW - inkWidth) / 2 + actualBoundingBoxLeft, y + (h + capHeight) / 2);
+					ctx.drawImage(frame, (frame.width - sw) / 2, (frame.height - sh) / 2, sw, sh, x, y, w, h);
 					ctx.restore();
 				}
 			}
 		}
+		ctx.restore();
 		this.texture.needsUpdate = true;
 	}
 
-	/** Advances the carousel and repaints. */
+	/** Advances the column swaps and repaints. */
 	update(dt: number): boolean {
 		this.timeMs += dt * 1000;
-		this.step = Math.floor(this.timeMs / STEP_MS);
-		this.offset = carouselOffset(this.timeMs);
-		// Columns that slid off the right edge are never needed again.
-		for (const n of this.layouts.keys()) if (n > -this.step + SLOTS.length + 2) this.layouts.delete(n);
+		// The hovered column holds still: a slide in progress freezes, and its next swap waits until the pointer leaves.
+		const held = this.hoveredSlot;
+		if (held !== null && this.swapStart[held] !== undefined && this.timeMs - this.swapStart[held] < SLIDE_MS) {
+			this.swapStart[held] += dt * 1000;
+		}
+		if (this.timeMs >= this.nextSwapMs) {
+			const slot = wrap(this.swaps - 1);
+			if (slot !== held) {
+				this.leaving[slot] = this.tiles[slot];
+				this.tiles[slot] = this.nextTile(slot);
+				this.swapStart[slot] = this.timeMs;
+				this.swaps++;
+				this.nextSwapMs = this.timeMs + STEP_MS;
+			}
+		}
 		this.paint();
 		return true;
 	}
@@ -238,24 +262,133 @@ export class Ph4Overlay {
 		return hit.uv.set(hit.uv.x * PH4_SECTION_PX.width, (1 - hit.uv.y) * RIBBON_HEIGHT_PX);
 	}
 
-	hitTest(clientX: number, clientY: number, canvas: HTMLCanvasElement, camera: THREE.Camera, occluders: THREE.Object3D[]) {
+	hitTest(clientX: number, clientY: number, canvas: HTMLCanvasElement, camera: THREE.Camera, occluders: THREE.Object3D[]): 'tile' | null {
+		this.hoveredSlot = null;
+		this.pendingJump = null;
 		const point = this.pick(clientX, clientY, canvas, camera, occluders);
-		if (!point) return null;
-		for (const n of this.visibleColumns()) {
-			const { button } = this.layoutAt(n);
-			if (!button) continue;
-			const x = columnX(n) + this.offset + button[0];
-			if (point.x >= x && point.x <= x + button[2] && point.y >= button[1] && point.y <= button[1] + button[3]) return 'button';
+		if (!point || point.y < COLUMN_TOP || point.y > COLUMN_TOP + COLUMN_H) return null;
+		for (let slot = 0; slot < COLUMN_COUNT; slot++) {
+			const sliding = this.isSliding(slot);
+			// Over a sliding column, hover the tile that will be there once it settles, and let the portal hide the jump.
+			if (sliding && (point.x < slotX(slot) || point.x > slotX(slot) + COLUMN_W)) continue;
+			const tiles = sliding ? this.settledRects(slot) : this.drawnRects(slot);
+			for (const { tile, x, y } of tiles) {
+				const [, , w, h] = tile.rect;
+				if (point.x < x || point.x > x + w || point.y < y || point.y > y + h) continue;
+				if (sliding) this.pendingJump = { slot, key: tile };
+				else this.hoveredSlot = slot;
+				this.hoveredTileKey = tile;
+				this.hoveredVideo = this.videos[tile.video];
+				this.hoveredHeaderColor = PLACEHOLDER_VIDEOS[tile.video].headerColor;
+				this.hoveredRect = [x, y, w, h];
+				return 'tile';
+			}
 		}
 		return null;
 	}
 
-	open() {
-		this.link.click();
+	/**
+	 * Window depth (what `gl_FragCoord.z` holds) of the spiral's axis beside the last hovered tile. The wireframe past it
+	 * belongs to the far half of the coil, which the PH4 portal hides.
+	 */
+	axisDepth(camera: THREE.Camera) {
+		const worldPerPx = this.faceHeight / RIBBON_HEIGHT_PX;
+		const [x, , w] = this.hoveredRect;
+		const { center } = this.sampler.sampleAtOutwardArc((PH4_SECTION_PX.left + x + w / 2) * worldPerPx);
+		this.mesh.updateWorldMatrix(true, false);
+		const axis = this.mesh.localToWorld(new THREE.Vector3(0, center.y, 0)).project(camera);
+		return axis.z * 0.5 + 0.5;
+	}
+
+	/** Screen-space bounds (client px, centre and half size) of the tile `hitTest` last reported, projected through the curved ribbon. */
+	hoveredTileBounds(canvas: HTMLCanvasElement, camera: THREE.Camera) {
+		return this.projectRect(this.hoveredRect, canvas, camera);
+	}
+
+	/** Whether a column is part-way through a swap, so its tiles are moving. */
+	private isSliding(slot: number) {
+		const start = this.swapStart[slot];
+		return start !== undefined && this.timeMs - start < SLIDE_MS && this.leaving[slot] !== undefined;
+	}
+
+	/** Whether the tile identified by `key` is in a column that is mid-slide. */
+	tileIsSliding(key: object) {
+		if (key === this.pendingJump?.key) return false;
+		for (let slot = 0; slot < COLUMN_COUNT; slot++) {
+			if (this.drawnRects(slot).some(({ tile }) => tile === key)) return this.isSliding(slot);
+		}
+		return false;
+	}
+
+	/** Screen-space bounds of the tile identified by `key` (see `hoveredTileKey`) wherever it is now, or null once it has left. */
+	tileBounds(key: object, canvas: HTMLCanvasElement, camera: THREE.Camera) {
+		if (this.pendingJump && key === this.pendingJump.key) {
+			const found = this.settledRects(this.pendingJump.slot).find(({ tile }) => tile === key);
+			if (found) return this.projectRect([found.x, found.y, COLUMN_W, COLUMN_H], canvas, camera);
+		}
+		for (let slot = 0; slot < COLUMN_COUNT; slot++) {
+			const found = this.drawnRects(slot).find(({ tile }) => tile === key);
+			if (found) return this.projectRect([found.x, found.y, COLUMN_W, COLUMN_H], canvas, camera);
+		}
+		return null;
+	}
+
+	private ribbonScreenHeight(ribbonX: number, canvas: HTMLCanvasElement, camera: THREE.Camera) {
+		const worldPerPx = this.faceHeight / RIBBON_HEIGHT_PX;
+		const screen = canvas.getBoundingClientRect();
+		const { center, U, upDir } = this.sampler.sampleAtOutwardArc(ribbonX * worldPerPx);
+		const project = (y: number) => {
+			const point = center.clone()
+				.addScaledVector(U, this.radialThickness * 0.5 + 0.0015)
+				.addScaledVector(upDir, this.faceHeight * 0.5 - y * worldPerPx);
+			this.mesh.localToWorld(point).project(camera);
+			return [(point.x * 0.5) * screen.width, (-point.y * 0.5) * screen.height] as const;
+		};
+		const [topX, topY] = project(0);
+		const [bottomX, bottomY] = project(RIBBON_HEIGHT_PX);
+		return Math.hypot(topX - bottomX, topY - bottomY);
+	}
+
+	private projectRect([rx, ry, rw, rh]: Rect, canvas: HTMLCanvasElement, camera: THREE.Camera) {
+		const worldPerPx = this.faceHeight / RIBBON_HEIGHT_PX;
+		const screen = canvas.getBoundingClientRect();
+		const point = new THREE.Vector3();
+		this.mesh.updateWorldMatrix(true, false);
+		let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+		const edgeSamples = 6;
+		for (let i = 0; i <= edgeSamples; i++) {
+			const { center, U, upDir } = this.sampler.sampleAtOutwardArc((PH4_SECTION_PX.left + rx + (rw * i) / edgeSamples) * worldPerPx);
+			for (const y of [ry, ry + rh]) {
+				point.copy(center)
+					.addScaledVector(U, this.radialThickness * 0.5 + 0.0015)
+					.addScaledVector(upDir, this.faceHeight * 0.5 - y * worldPerPx);
+				this.mesh.localToWorld(point).project(camera);
+				const px = screen.left + (point.x * 0.5 + 0.5) * screen.width;
+				const py = screen.top + (0.5 - point.y * 0.5) * screen.height;
+				minX = Math.min(minX, px);
+				maxX = Math.max(maxX, px);
+				minY = Math.min(minY, py);
+				maxY = Math.max(maxY, py);
+			}
+		}
+		// Screen px per ribbon px, measured down the middle of the ribbon as the PJ portals do, so the mask's cells scale with it.
+		const middle = PH4_SECTION_PX.left + rx + rw / 2;
+		const pxScale = this.ribbonScreenHeight(middle, canvas, camera) / RIBBON_HEIGHT_PX;
+		return { x: (minX + maxX) / 2, y: (minY + maxY) / 2, halfWidth: (maxX - minX) / 2, halfHeight: (maxY - minY) / 2, pxScale };
+	}
+
+	/** The pointer left the section. */
+	clearHover() {
+		this.hoveredSlot = null;
 	}
 
 	dispose() {
 		this.disposed = true;
+		for (const video of this.videos) {
+			video.pause();
+			video.removeAttribute('src');
+			video.load();
+		}
 		this.mesh.geometry.dispose();
 		this.mesh.material.dispose();
 		this.texture.dispose();

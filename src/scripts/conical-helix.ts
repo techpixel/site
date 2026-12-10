@@ -29,14 +29,14 @@ import {
 import { PJ1_LEFT_PX, PJ1_WIDTH_PX, Pj1HorizonsOverlay } from './pj1-horizons';
 import { PJ2_LEFT_PX, PJ2_WIDTH_PX, Pj2MidnightOverlay } from './pj2-midnight';
 import { BLOOM_PROJECT, PJ3_LEFT_PX, PJ3_WIDTH_PX } from './pj3-bloom';
-import { PROJECTS_END_PX, PJ4_LEFT_PX, PJ4_WIDTH_PX, WARP_PROJECT } from './pj4-warp';
+import { PJ4_LEFT_PX, PJ4_WIDTH_PX, WARP_PROJECT } from './pj4-warp';
 import { RibbonProjectOverlay } from './ribbon-project-overlay';
 import { BacksideOverlay } from './backside-overlay';
 import { PH4_SECTION_PX, Ph4Overlay } from './ph4-bento';
+import { PH4_FOOTER_PX, Ph4FooterOverlay } from './ph4-footer';
+import { Ph4Portal } from './ph4-portal';
 import { DVD2_SECTION_PX, Dvd2FlipDotsOverlay } from './dvd2-flipdots';
-import { PH5_SECTION_PX, Ph5Overlay } from './ph5-song';
-import { DVD3_SECTION_PX, Dvd3Overlay } from './dvd3-square';
-import { PH6_SECTION_PX, Ph6Overlay } from './ph6-photos';
+import { PH5_SECTION_PX, PH5_SONG_PX, Ph5Overlay } from './ph5';
 import { DVD4_SECTION_PX, Dvd4Overlay } from './dvd4-photo';
 
 // DVD4's reveal starts this far (in scroll radians) before the strip centers, and runs for DVD4_REVEAL_RAD.
@@ -321,10 +321,15 @@ function buildConicalHelixData(cfg: HelixConfig): HelixMeshData {
 
 	// Build longitudinal helix spans so PH3 (Work) and PJ1 (Projects/Horizons) step up into
 	// 256px-tall spiral sections that carry their LED marquees directly on the black outward face.
+	// The PH4 footer hangs below the ribbon the same way: that stretch of the spiral drops by its height.
 	const extraTopWorld = SECTION_HEADER_PX.extraTop * worldPerPx;
+	const extraBottomWorld = PH4_FOOTER_PX.extraBottom * worldPerPx;
 	const raisedSections = [
 		{ leftPx: PH3_SECTION_PX.left, rightPx: PH3_SECTION_PX.right },
-		{ leftPx: PJ1_LEFT_PX, rightPx: PROJECTS_END_PX },
+		{ leftPx: PJ1_LEFT_PX, rightPx: PH4_SECTION_PX.left + PH4_SECTION_PX.width },
+	];
+	const loweredSections = [
+		{ leftPx: PH4_FOOTER_PX.left, rightPx: PH4_FOOTER_PX.left + PH4_FOOTER_PX.width },
 	];
 
 	interface SpanRing {
@@ -332,16 +337,20 @@ function buildConicalHelixData(cfg: HelixConfig): HelixMeshData {
 		sPx: number;
 		topOuterIdx: number;
 		topInnerIdx: number;
+		botOuterIdx: number;
+		botInnerIdx: number;
 		tangent: THREE.Vector3;
 	}
 
-	const buildSpanRing = (t: number, sPx: number, raised: boolean): SpanRing => {
+	const buildSpanRing = (t: number, sPx: number, raised: boolean, lowered: boolean): SpanRing => {
 		const frame = evalRawCurveAtT(t);
 		const aU = frame.U.clone().multiplyScalar(halfA);
 		const bV = frame.V.clone().multiplyScalar(halfB);
 		const upDir = frame.V.y >= 0 ? frame.V : frame.V.clone().negate();
 		const topOuterIdx = frame.V.y >= 0 ? 1 : 0;
 		const topInnerIdx = frame.V.y >= 0 ? 2 : 3;
+		const botOuterIdx = frame.V.y >= 0 ? 0 : 1;
+		const botInnerIdx = frame.V.y >= 0 ? 3 : 2;
 		const centerY = frame.center.clone();
 		centerY.y -= boxCenter.y;
 
@@ -356,7 +365,12 @@ function buildConicalHelixData(cfg: HelixConfig): HelixMeshData {
 			ring[topOuterIdx].add(raise);
 			ring[topInnerIdx].add(raise);
 		}
-		return { ring, sPx, topOuterIdx, topInnerIdx, tangent: frame.tangent };
+		if (lowered) {
+			const drop = upDir.clone().multiplyScalar(-extraBottomWorld);
+			ring[botOuterIdx].add(drop);
+			ring[botInnerIdx].add(drop);
+		}
+		return { ring, sPx, topOuterIdx, topInnerIdx, botOuterIdx, botInnerIdx, tangent: frame.tangent };
 	};
 
 	const collectSpanRings = (
@@ -364,6 +378,7 @@ function buildConicalHelixData(cfg: HelixConfig): HelixMeshData {
 		tB: number,
 		startArc: number,
 		raised: boolean,
+		lowered: boolean,
 	): SpanRing[] => {
 		const eps = 1e-6;
 		const tList = [tA];
@@ -386,30 +401,30 @@ function buildConicalHelixData(cfg: HelixConfig): HelixMeshData {
 				arc += midPt.distanceTo(prevPt);
 			}
 			prevPt = midPt;
-			result.push(buildSpanRing(t, arc / worldPerPx, raised));
+			result.push(buildSpanRing(t, arc / worldPerPx, raised, lowered));
 		}
 		return result;
 	};
 
-	const spans: { rings: SpanRing[]; raised: boolean }[] = [];
+	const spans: { rings: SpanRing[]; raised: boolean; lowered: boolean }[] = [];
+	// Cut the spiral at every section edge; each stretch between two edges is raised, lowered, both or neither.
+	const edgesPx = [...new Set([...raisedSections, ...loweredSections].flatMap(({ leftPx, rightPx }) => [leftPx, rightPx]))]
+		.sort((a, b) => a - b);
+	const within = (sections: typeof raisedSections, px: number) =>
+		sections.some(({ leftPx, rightPx }) => px >= leftPx && px < rightPx);
 	let cursorT = 0;
 	let cursorArc = 0;
-	for (const section of raisedSections) {
-		const startArc = section.leftPx * worldPerPx;
-		const endArc = Math.min(totalOutwardLength, section.rightPx * worldPerPx);
-		const tStart = findTAtArc(startArc);
-		const tEnd = findTAtArc(endArc);
-		if (tStart > cursorT + 1e-6) {
-			spans.push({ rings: collectSpanRings(cursorT, tStart, cursorArc, false), raised: false });
-		}
-		if (tEnd > tStart + 1e-6) {
-			spans.push({ rings: collectSpanRings(tStart, tEnd, startArc, true), raised: true });
-		}
+	for (let i = 0; i <= edgesPx.length; i++) {
+		const startPx = i === 0 ? 0 : edgesPx[i - 1];
+		const isLast = i === edgesPx.length;
+		const endArc = isLast ? totalOutwardLength : Math.min(totalOutwardLength, edgesPx[i] * worldPerPx);
+		const tEnd = isLast ? 1 : findTAtArc(endArc);
+		if (tEnd <= cursorT + 1e-6) continue;
+		const raised = within(raisedSections, startPx);
+		const lowered = within(loweredSections, startPx);
+		spans.push({ rings: collectSpanRings(cursorT, tEnd, cursorArc, raised, lowered), raised, lowered });
 		cursorT = tEnd;
 		cursorArc = endArc;
-	}
-	if (cursorT < 1 - 1e-6) {
-		spans.push({ rings: collectSpanRings(cursorT, 1, cursorArc, false), raised: false });
 	}
 
 	const outwardPos: number[] = [];
@@ -477,8 +492,9 @@ function buildConicalHelixData(cfg: HelixConfig): HelixMeshData {
 
 				if (f === 0) {
 					const topRow = span.raised ? -SECTION_HEADER_PX.extraTop : 0;
-					const row0 = r0[0].y >= r0[1].y ? topRow : RIBBON_HEIGHT_PX;
-					const row1 = r0[0].y >= r0[1].y ? RIBBON_HEIGHT_PX : topRow;
+					const botRow = RIBBON_HEIGHT_PX + (span.lowered ? PH4_FOOTER_PX.extraBottom : 0);
+					const row0 = r0[0].y >= r0[1].y ? topRow : botRow;
+					const row1 = r0[0].y >= r0[1].y ? botRow : topRow;
 					outwardUv.push(
 						sr0.sPx, row0, sr0.sPx, row1, sr1.sPx, row1,
 						sr0.sPx, row0, sr1.sPx, row1, sr1.sPx, row0,
@@ -505,11 +521,11 @@ function buildConicalHelixData(cfg: HelixConfig): HelixMeshData {
 		}
 	}
 
-	const pushStepCap = (from: SpanRing, to: SpanRing, wantNormal: THREE.Vector3) => {
-		const a = from.ring[from.topOuterIdx];
-		const b = to.ring[to.topOuterIdx];
-		const c = to.ring[to.topInnerIdx];
-		const d = from.ring[from.topInnerIdx];
+	const pushStepCap = (from: SpanRing, to: SpanRing, wantNormal: THREE.Vector3, outerIdx: number, innerIdx: number) => {
+		const a = from.ring[outerIdx];
+		const b = to.ring[outerIdx];
+		const c = to.ring[innerIdx];
+		const d = from.ring[innerIdx];
 		pushOrientedQuad(a, b, c, d, wantNormal);
 		pushEdge(a, b);
 		pushEdge(b, c);
@@ -517,17 +533,18 @@ function buildConicalHelixData(cfg: HelixConfig): HelixMeshData {
 		pushEdge(d, a);
 	};
 
-	// Step-up and step-down caps at every raised section boundary
+	// Step caps at every boundary where the top or the bottom of the spiral steps out or back in.
 	for (let i = 0; i < spans.length - 1; i++) {
 		const prev = spans[i];
 		const next = spans[i + 1];
-		if (prev.raised === next.raised) continue;
 		const prevLast = prev.rings[prev.rings.length - 1];
 		const nextFirst = next.rings[0];
-		if (!prev.raised && next.raised) {
-			pushStepCap(prevLast, nextFirst, prevLast.tangent.clone().negate());
-		} else {
-			pushStepCap(prevLast, nextFirst, prevLast.tangent);
+		const facing = (steppingOut: boolean) => (steppingOut ? prevLast.tangent.clone().negate() : prevLast.tangent);
+		if (prev.raised !== next.raised) {
+			pushStepCap(prevLast, nextFirst, facing(next.raised), prevLast.topOuterIdx, prevLast.topInnerIdx);
+		}
+		if (prev.lowered !== next.lowered) {
+			pushStepCap(prevLast, nextFirst, facing(next.lowered), prevLast.botOuterIdx, prevLast.botInnerIdx);
 		}
 	}
 
@@ -764,6 +781,8 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 
 	// All visible project masks cut through the spiral and preserve its wireframe.
 	const projectMaskUniforms = createProjectMaskUniforms();
+	// The PH4 tile under the cursor morphs into a mini mosaic portal, like the PJ ones, using the last two masks.
+	const ph4Portal = new Ph4Portal(renderer, helixGroup);
 
 	// Solid black outward face (opens a panel's 85px slot ONLY while that specific panel is mid-flip;
 	// discards inside the screen-parallel Horizons mosaic mask so the spiral reads as a wireframe)
@@ -863,13 +882,16 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 	edgeMaterial.resolution.set(initialSize.width, initialSize.height);
 	// Edges inside a project mask flip to white when that project's header is light (PJ4 Warp).
 	edgeMaterial.uniforms.uProjectMasks = projectMaskUniforms.uProjectMasks;
+	edgeMaterial.uniforms.uPh4AxisDepth = { value: 1 };
 	edgeMaterial.fragmentShader = edgeMaterial.fragmentShader
-		.replace('void main() {', `${PROJECT_MOSAIC_MASKS_GLSL}\nvoid main() {`)
+		.replace('void main() {', `${PROJECT_MOSAIC_MASKS_GLSL}\nuniform float uPh4AxisDepth;\nvoid main() {`)
 		.replace(
 			'gl_FragColor = vec4( diffuseColor.rgb, alpha );',
-			`vec3 maskTone = projectMosaicHeaderColor(gl_FragCoord.xy, diffuseColor.rgb);
+			`// Inside a PH4 portal only the near half of the spiral keeps its wireframe.
+			if (projectMosaicPh4Covered(gl_FragCoord.xy) && gl_FragCoord.z > uPh4AxisDepth) discard;
+			vec3 maskTone = projectMosaicHeaderColor(gl_FragCoord.xy, diffuseColor.rgb);
 			vec3 edgeRgb = dot(maskTone, vec3(0.299, 0.587, 0.114)) > 0.5 ? vec3(1.0) : diffuseColor.rgb;
-			gl_FragColor = vec4( edgeRgb, alpha );`,
+			gl_FragColor = vec4( edgeRgb, alpha * projectMosaicEdgeOpacity(gl_FragCoord.xy) );`,
 		);
 	edgeMaterial.needsUpdate = true;
 
@@ -1077,18 +1099,14 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		requestRender,
 	);
 	helixGroup.add(pj4Warp.group);
-	const moreProjectsLink = document.querySelector<HTMLAnchorElement>('#more-projects');
-	const dvd2 = moreProjectsLink
-		? new Ph4Overlay(
-			data.outwardSampler,
-			COIL_CONFIG.radialThickness,
-			COIL_CONFIG.faceHeight,
-			projectMaskUniforms,
-			moreProjectsLink,
-			requestRender,
-		)
-		: null;
-	if (dvd2) helixGroup.add(dvd2.mesh);
+	const dvd2 = new Ph4Overlay(
+		data.outwardSampler,
+		COIL_CONFIG.radialThickness,
+		COIL_CONFIG.faceHeight,
+		projectMaskUniforms,
+		requestRender,
+	);
+	helixGroup.add(dvd2.mesh);
 	const flipDots = new Dvd2FlipDotsOverlay(
 		data.outwardSampler,
 		COIL_CONFIG.radialThickness,
@@ -1104,22 +1122,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		projectMaskUniforms,
 		requestRender,
 	);
-	helixGroup.add(ph5.mesh);
-	const dvd3 = new Dvd3Overlay(
-		data.outwardSampler,
-		COIL_CONFIG.radialThickness,
-		COIL_CONFIG.faceHeight,
-		projectMaskUniforms,
-	);
-	helixGroup.add(dvd3.mesh);
-	const ph6 = new Ph6Overlay(
-		data.outwardSampler,
-		COIL_CONFIG.radialThickness,
-		COIL_CONFIG.faceHeight,
-		projectMaskUniforms,
-		requestRender,
-	);
-	helixGroup.add(ph6.mesh, ph6.group);
+	helixGroup.add(ph5.mesh, ph5.group);
 	const dvd4 = new Dvd4Overlay(
 		data.outwardSampler,
 		COIL_CONFIG.radialThickness,
@@ -1132,7 +1135,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		{
 			label: 'PROJECTS',
 			leftPx: PJ1_LEFT_PX,
-			widthPx: PROJECTS_END_PX - PJ1_LEFT_PX,
+			widthPx: PH4_SECTION_PX.left + PH4_SECTION_PX.width - PJ1_LEFT_PX,
 			invertMask: projectMaskUniforms,
 		},
 		data.outwardSampler,
@@ -1141,6 +1144,18 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		requestRender,
 	);
 	helixGroup.add(projectsHeader.mesh);
+	const moreProjectsLink = document.querySelector<HTMLAnchorElement>('#more-projects');
+	const ph4Footer = moreProjectsLink
+		? new Ph4FooterOverlay(
+			data.outwardSampler,
+			COIL_CONFIG.radialThickness,
+			COIL_CONFIG.faceHeight,
+			projectMaskUniforms,
+			moreProjectsLink,
+			requestRender,
+		)
+		: null;
+	if (ph4Footer) helixGroup.add(ph4Footer.mesh);
 
 	const scrollAngleAtRibbonPosition = (positionPx: number) => {
 		const arc = positionPx * COIL_CONFIG.faceHeight / RIBBON_HEIGHT_PX;
@@ -1180,16 +1195,15 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		scrollAngleAtRibbonPosition(DVD2_SECTION_PX.left + DVD2_SECTION_PX.width / 2) - lastProjectAngle,
 		2 * Math.PI,
 	);
+	// The blackout runs while DVD2's section scrolls past: from its left edge to its right.
+	const flipDotsBlackoutStartAngle = flipDotsCenterAngle - DVD2_SECTION_PX.width / 2 / RIBBON_PX_PER_RAD;
 	const ph5CenterAngle = lastProjectAngle + THREE.MathUtils.euclideanModulo(
 		scrollAngleAtRibbonPosition(PH5_SECTION_PX.left + PH5_SECTION_PX.width / 2) - lastProjectAngle,
 		2 * Math.PI,
 	);
-	const dvd3CenterAngle = lastProjectAngle + THREE.MathUtils.euclideanModulo(
-		scrollAngleAtRibbonPosition(DVD3_SECTION_PX.left + DVD3_SECTION_PX.width / 2) - lastProjectAngle,
-		2 * Math.PI,
-	);
-	const ph6CenterAngle = lastProjectAngle + THREE.MathUtils.euclideanModulo(
-		scrollAngleAtRibbonPosition(PH6_SECTION_PX.left + PH6_SECTION_PX.width / 2) - lastProjectAngle,
+	// The song's text slides on the song's own span of the strip, not on the strip's middle.
+	const ph5SongCenterAngle = lastProjectAngle + THREE.MathUtils.euclideanModulo(
+		scrollAngleAtRibbonPosition(PH5_SONG_PX.left + PH5_SONG_PX.width / 2) - lastProjectAngle,
 		2 * Math.PI,
 	);
 	const dvd4CenterPx = DVD4_SECTION_PX.left + DVD4_SECTION_PX.width / 2;
@@ -1205,7 +1219,10 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		THREE.MathUtils.clamp((currentScrollAngle - startAngle) / morphScrollAngle, 0, 1);
 	const handoffProgress = (outgoingAngle: number, incomingAngle: number) =>
 		morphProgress((outgoingAngle + incomingAngle - morphScrollAngle) * 0.5);
-	projectMaskUniforms.uProjectMasks.value = projectPortals.map(({ portal }) => projectMaskUniform(portal.maskUniforms));
+	projectMaskUniforms.uProjectMasks.value = [
+		...projectPortals.map(({ portal }) => projectMaskUniform(portal.maskUniforms)),
+		...ph4Portal.maskUniforms.map(projectMaskUniform),
+	];
 	const syncProjectPortals = (): FixedProjectId | null => {
 		let active = projectPortals[0];
 		const betweenProjects = currentScrollAngle >= firstProjectAngle && currentScrollAngle <= lastProjectAngle;
@@ -1679,13 +1696,13 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		pointerDownPos = null;
 		if (dist < 5) {
 			const clickArgs = [e.clientX, e.clientY, canvas, camera, occluders] as const;
-			if (e.button === 0 && dvd2?.hitTest(...clickArgs) === 'button') {
-				dvd2.open();
+			if (e.button === 0 && ph4Footer?.hitTest(...clickArgs)) {
+				ph4Footer.open();
 				return;
 			}
-			const dvd3Hit = e.button === 0 ? dvd3.hitTest(...clickArgs) : null;
-			if (dvd3Hit) {
-				dvd3.open(dvd3Hit);
+			const webringHit = e.button === 0 ? ph5.hitTest(...clickArgs) : null;
+			if (webringHit) {
+				ph5.open(webringHit);
 				return;
 			}
 			if (
@@ -1710,11 +1727,14 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		if (stripeDivider.isHeld) return;
 		pendingHover = null;
 		lastPointerPos = null;
-		dvd3.clearHover();
+		ph5.clearHover();
 		needsRender = true;
 		ph3Papers.clearHover();
 		updateCursorPill(null, 0, 0);
 		updateCardPopover(null, true);
+		ph4Portal.setHover(null);
+		dvd2?.clearHover();
+		ph4Footer?.setHover(false);
 		if (siteWordmarkEl) {
 			siteWordmarkEl.dataset.visible = 'false';
 			siteWordmarkEl.setAttribute('aria-hidden', 'true');
@@ -1750,14 +1770,12 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 	let arrowsVisible = true;
 	let workVisible = false;
 	let projectsVisible = false;
+	let footerVisible = false;
 	let stripesVisible = false;
 	let dvd2Visible = false;
 	let flipDotsVisible = false;
-	let flipDotsScrollAngle = currentScrollAngle;
-	let ph5InView = false;
 	let ph5Revealed = false;
-	let dvd3Visible = false;
-	let ph6Visible = false;
+	let ph5OnScreen = false;
 	function animate(now: number) {
 		rafId = null;
 		const dt = lastFrameTime === null
@@ -1766,10 +1784,12 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		lastFrameTime = now;
 		const diff = targetScrollAngle - currentScrollAngle;
 		let scrolledThisFrame = false;
+		let scrollRadPerSec = 0;
 		if (Math.abs(diff) > 1e-6) {
 			scrolledThisFrame = true;
 			const step = Math.abs(diff) > 1e-4 ? diff * (1 - Math.pow(0.88, dt * 60)) : diff;
 			currentScrollAngle += step;
+			scrollRadPerSec = step / dt;
 			syncSiteWordmark();
 			const ramp = (start: number, end: number) => THREE.MathUtils.smoothstep(currentScrollAngle, start, end);
 			wordmarkWave.setScrollAngle(currentScrollAngle);
@@ -1808,6 +1828,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			arrowsVisible = frustum.intersectsObject(ph2Arrows.mesh);
 			workVisible = frustum.intersectsObject(workHeader.mesh);
 			projectsVisible = frustum.intersectsObject(projectsHeader.mesh);
+			footerVisible = ph4Footer !== null && frustum.intersectsObject(ph4Footer.mesh);
 			stripesVisible = stripeDivider.isInFrustum(frustum);
 			dvd2Visible = dvd2 !== null && frustum.intersectsObject(dvd2.mesh) &&
 				Math.abs(currentScrollAngle - dvd2CenterAngle) < Math.PI / 2;
@@ -1816,26 +1837,24 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			if (flipDotsInView !== flipDotsVisible) {
 				flipDotsVisible = flipDotsInView;
 				if (flipDotsInView) flipDots.reveal();
-				else flipDots.rearm();
+				else if (currentScrollAngle < flipDotsCenterAngle) flipDots.rearm();
 			}
-			ph5InView = frustum.intersectsObject(ph5.mesh) && Math.abs(currentScrollAngle - ph5CenterAngle) < Math.PI / 2;
-			dvd3Visible = frustum.intersectsObject(dvd3.mesh) && Math.abs(currentScrollAngle - dvd3CenterAngle) < Math.PI / 2;
-			ph6Visible = frustum.intersectsObject(ph6.mesh) && Math.abs(currentScrollAngle - ph6CenterAngle) < Math.PI / 2;
+			ph5OnScreen = frustum.intersectsObject(ph5.mesh) && Math.abs(currentScrollAngle - ph5CenterAngle) < Math.PI / 2;
 		}
+		// A sliding column the pointer is over finishes its slide once the portal covers it, so the jump stays hidden.
+		const jumpKey = dvd2?.pendingJumpKey;
+		if (jumpKey && ph4Portal.revealFor(jumpKey) >= 0.98) dvd2?.completeJump();
+		if (dvd2) edgeMaterial.uniforms.uPh4AxisDepth.value = dvd2.axisDepth(camera);
+		if (ph4Portal.update(dt, (key) => dvd2?.tileBounds(key, canvas, camera) ?? null, (key) => dvd2?.tileIsSliding(key) ?? false)) needsRender = true;
 		const animateDvd2Button = dvd2Visible && !reducedMotion;
 		if (animateDvd2Button && dvd2?.update(dt)) needsRender = true;
 		flipDots.setLooping(flipDotsVisible);
-		flipDots.advanceBlackout(ph5InView ? (currentScrollAngle - flipDotsScrollAngle) * RIBBON_PX_PER_RAD : null);
-		flipDotsScrollAngle = currentScrollAngle;
+		flipDots.setBlackout((currentScrollAngle - flipDotsBlackoutStartAngle) * RIBBON_PX_PER_RAD / DVD2_SECTION_PX.width);
 		if (flipDots.update()) needsRender = true;
-		const animateDvd3 = dvd3Visible && dvd3.isAnimating;
-		if (animateDvd3 && dvd3.update(dt)) needsRender = true;
-		const animatePh6 = ph6Visible && ph6.isAnimating;
-		if (animatePh6 && ph6.update(performance.now())) needsRender = true;
 		// DVD4's pixels sweep in from the top left once the strip is part-way into view.
 		if (dvd4.setProgress((currentScrollAngle - (dvd4CenterAngle - DVD4_REVEAL_LEAD_RAD)) / DVD4_REVEAL_RAD)) needsRender = true;
-		// PH5's text slides in from the display's left edge when the strip nears center and out to the right when it leaves.
-		const ph5Offset = Math.abs(currentScrollAngle - ph5CenterAngle);
+		// PH5's text slides in from the display's left edge when the song nears center and out to the right when it leaves.
+		const ph5Offset = Math.abs(currentScrollAngle - ph5SongCenterAngle);
 		const ph5Ndc = Math.abs(ph5.displayNdcX(camera));
 		ph5.setVisible(
 			ph5Revealed
@@ -1844,7 +1863,9 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			now,
 		);
 		ph5Revealed = ph5.isVisible;
-		if (ph5.update(now)) needsRender = true;
+		ph5.setOnScreen(ph5OnScreen);
+		ph5.setWind(scrollRadPerSec);
+		if (ph5.update(now, dt)) needsRender = true;
 		if (wordmarkWave.update(now, waveVisible)) needsRender = true;
 		syncWordmarkClip();
 
@@ -1863,9 +1884,11 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 				? ph3Cards.handlePointerMove(...hoverArgs)
 				: null;
 			const dvd2Surface = dvd2?.hitTest(...hoverArgs);
-			const dvd3Hovered = dvd3.hover(...hoverArgs) !== null;
+			const webringHovered = ph5.hover(...hoverArgs) !== null;
+			const footerHovered = ph4Footer?.hitTest(...hoverArgs) === true;
+			ph4Footer?.setHover(footerHovered);
 			const overlayHovered = stickerLabel !== null || projectHovered || cardHover !== null ||
-				Boolean(dvd2Surface) || dvd3Hovered || flipDots.hitTest(...hoverArgs) !== null || ph3Papers.hitTest(...hoverArgs);
+				Boolean(dvd2Surface) || webringHovered || footerHovered || flipDots.hitTest(...hoverArgs) !== null || ph3Papers.hitTest(...hoverArgs);
 			const stripesHovered =
 				!overlayHovered && stripeDivider.handleHover(...hoverArgs);
 			const ribbonHovered =
@@ -1884,6 +1907,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 				pendingHover.x,
 				pendingHover.y,
 			);
+			ph4Portal.setHover(dvd2Surface === 'tile' && dvd2 ? dvd2.hoveredTileBounds(canvas, camera) : null, dvd2?.hoveredVideo, dvd2?.hoveredTileKey, dvd2?.hoveredHeaderColor);
 			if (!fixedProjectId) {
 				updateCardPopover(
 					cardHover,
@@ -1892,7 +1916,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			}
 			canvas.style.cursor = stripesHovered
 				? 'grab'
-				: overlayHovered || ribbonHovered
+				: (overlayHovered && dvd2Surface !== 'tile' && dvd2Surface !== 'static') || ribbonHovered
 					? 'pointer'
 					: '';
 			pendingHover = null;
@@ -1924,6 +1948,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		lastPapersScrollAngle = currentScrollAngle;
 		if (ph3Papers.update(now, workVisible)) needsRender = true;
 		if (projectsHeader.update(now, projectsVisible)) needsRender = true;
+		if (ph4Footer?.update(now, footerVisible)) needsRender = true;
 		if (stripeDivider.update(now, stripesVisible)) needsRender = true;
 		if (pj1Horizons.update(now)) needsRender = true;
 
@@ -1945,10 +1970,9 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			workHeader.needsAnimation(workVisible) ||
 			ph3Papers.needsAnimation(workVisible) ||
 			projectsHeader.needsAnimation(projectsVisible) ||
+			ph4Footer?.needsAnimation(footerVisible) ||
 			stripeDivider.needsAnimation(stripesVisible) ||
 			animateDvd2Button ||
-			(dvd3Visible && dvd3.isAnimating) ||
-			animatePh6 ||
 			flipDots.isAnimating ||
 			pj1Horizons.needsAnimation()
 		) {
@@ -1991,13 +2015,13 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		ph3Papers.dispose();
 		workHeader.dispose();
 		projectsHeader.dispose();
+		ph4Footer?.dispose();
 		stripeDivider.dispose();
 		dvd2?.dispose();
 		flipDots.dispose();
 		ph5.dispose();
-		dvd3.dispose();
-		ph6.dispose();
 		dvd4.dispose();
+		ph4Portal.dispose();
 		for (const { portal } of projectPortals) portal.dispose();
 		backsideOverlay.dispose();
 		staticEdges.geometry.dispose();

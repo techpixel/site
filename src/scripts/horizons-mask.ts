@@ -23,7 +23,11 @@ export function createHorizonsMaskUniforms(): HorizonsMaskUniforms {
 	};
 }
 
-const PROJECT_MASK_COUNT = Object.keys(FIXED_PROJECT_POPOVERS).length;
+/** Masks the PH4 hover portal can have open at once: the tile morphing out and the next one morphing in. */
+export const PH4_MASK_COUNT = 2;
+/** How opaque the spiral's wireframe, and the header dots drawn over it, stay where a PH4 portal covers them. */
+const PH4_WIREFRAME_OPACITY = 0.25;
+const PROJECT_MASK_COUNT = Object.keys(FIXED_PROJECT_POPOVERS).length + PH4_MASK_COUNT;
 
 export function projectMaskUniform(uniforms: HorizonsMaskUniforms) {
 	return {
@@ -174,6 +178,19 @@ float projectMosaicCoverage(vec2 fragCoord) {
 		if (projectMosaicMask(fragCoord, uProjectMasks[i]) > 0.5) return 1.0;
 	}
 	return 0.0;
+}
+
+// The PH4 portals' masks are the last ones in the list.
+bool projectMosaicPh4Covered(vec2 fragCoord) {
+	for (int i = ${PROJECT_MASK_COUNT - PH4_MASK_COUNT}; i < ${PROJECT_MASK_COUNT}; i++) {
+		if (projectMosaicMask(fragCoord, uProjectMasks[i]) > 0.5) return true;
+	}
+	return false;
+}
+
+/** How opaque the wireframe and the header dots stay where a PH4 portal covers them. */
+float projectMosaicEdgeOpacity(vec2 fragCoord) {
+	return projectMosaicPh4Covered(fragCoord) ? ${PH4_WIREFRAME_OPACITY.toFixed(2)} : 1.0;
 }
 
 vec3 projectMosaicHeaderColor(vec2 fragCoord, vec3 color) {

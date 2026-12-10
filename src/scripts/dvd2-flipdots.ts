@@ -1,14 +1,14 @@
 import * as THREE from 'three';
 import { PROJECT_MOSAIC_MASKS_GLSL, type ProjectMaskUniforms } from './horizons-mask';
-import { COLUMN_GAP, PH4_SECTION_PX } from './ph4-bento';
+import { PH4_SECTION_PX } from './ph4-bento';
 import { buildRibbonStripGeometry, RIBBON_HEIGHT_PX, type OutwardSurfaceSampler } from './ribbon-content';
 
 // Figma DVD2 51:7904: a flip-dot display (mask 51:7907) beside three colour swatches (58:8198).
 
 const TEXTURE_SCALE = 2;
 const COLORS = ['#f8bdaf', '#eb8996', '#4f7995'] as const; // C1 peach, C2 pink, C3 slate
-// The selector leads the section, one bento gap after the last PH4 card; the dots follow after a 16px gap.
-export const DVD2_SWATCH_X = COLUMN_GAP;
+// The selector leads the section, 16px after the last PH4 card (8px of it is PH4's own trailing margin); the dots follow after a 16px gap.
+export const DVD2_SWATCH_X = 8;
 const SWATCH_W = 50;
 const SWATCH_DOT_GAP = 16;
 export const DVD2_GRID = { cols: 59, rows: 7, pitch: 27.7447, x: DVD2_SWATCH_X + SWATCH_W + SWATCH_DOT_GAP + 10.275, y: 4.266 + 12.5, radius: 10.275 } as const;
@@ -27,8 +27,6 @@ export const DVD2_BACKSIDE_SWATCHES = [
 	{ y: 136.91, h: 55.09 },
 ] as const;
 const FLIP_MS = 260;
-// The blackout is driven purely by scroll: this much scroll after PH5 arrives turns every dot black.
-const BLACKOUT_SCROLL_PX = 3000;
 // A dot's flip to or from black, started by the scroll-driven wave front reaching it and always played out in full.
 const BLACK_FLIP_MS = 300;
 // Where the blackout front rests once the user takes over: the middle row black for its last two dots.
@@ -213,18 +211,17 @@ export class Dvd2FlipDotsOverlay {
 	}
 
 	/**
-	 * Scroll-driven blackout: a wave front travelling left (from the right edge, its chevron pointing right: the middle row trails) reaches the dots as you scroll on while PH5 is in view,
-	 * and each dot it reaches flips to black (back to its colour when you scroll back).
-	 * Pass null once PH5 is out of view to reset. The front only decides which dots should flip; flips in progress always finish.
+	 * Scroll-driven blackout: a wave front travelling left (from the right edge, its chevron pointing right: the middle row trails) reaches the dots as DVD2's section scrolls past,
+	 * and each dot it reaches flips to black. `progress` (0-1) is a pure function of scroll position, so it holds once scrolled past and plays in reverse when scrolling back.
+	 * The front only decides which dots should flip; flips in progress always finish.
 	 */
-	advanceBlackout(scrollPx: number | null) {
-		if (scrollPx === null) this.settled = false;
-		else if (this.settled) return;
-		this.setBlackout(scrollPx === null ? 0 : this.blackProgress + scrollPx / BLACKOUT_SCROLL_PX);
+	setBlackout(progress: number) {
+		if (this.settled) return;
+		this.moveBlackout(progress);
 	}
 
 	/** Moves the blackout front to `progress` (0-1), flipping every dot it crosses. */
-	private setBlackout(progress: number) {
+	private moveBlackout(progress: number) {
 		const next = THREE.MathUtils.clamp(progress, 0, 1);
 		if (next === this.blackProgress) return;
 		this.blackProgress = next;
@@ -446,7 +443,7 @@ export class Dvd2FlipDotsOverlay {
 			if (dot.blacked) this.flipTo(dot, BLACK, now);
 		});
 		this.blackProgress = -1;
-		this.setBlackout(SETTLED_BLACKOUT_FRONT / (DVD2_GRID.cols - 1 + MID_ROW));
+		this.moveBlackout(SETTLED_BLACKOUT_FRONT / (DVD2_GRID.cols - 1 + MID_ROW));
 	}
 
 	/** Double click: every dot within a radius flips to the selected colour, rippling out from the centre. */
