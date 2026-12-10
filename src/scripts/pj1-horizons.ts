@@ -719,6 +719,8 @@ export class Pj1HorizonsOverlay {
 		camera: THREE.PerspectiveCamera,
 		renderer: THREE.WebGLRenderer,
 		transitionReveal = 0,
+		/** Only the project the scroll is on may open from facing alone, so windows on other turns or orbited into view stay shut. */
+		focused = true,
 	) {
 		renderer.getDrawingBufferSize(this.tmpBufSize);
 		const bufW = Math.max(1, this.tmpBufSize.x);
@@ -738,7 +740,7 @@ export class Pj1HorizonsOverlay {
 
 		// Scroll-driven handoffs must not fire when the camera is orbited away from (or behind) the window.
 		const scrollReveal = transitionReveal * THREE.MathUtils.smoothstep(facing, 0.75, 0.9);
-		const reveal = Math.max(scrollReveal, THREE.MathUtils.smoothstep(facing, 0.915, 0.972));
+		const reveal = Math.max(scrollReveal, focused ? THREE.MathUtils.smoothstep(facing, 0.915, 0.972) : 0);
 		this.maskUniforms.uMaskReveal.value = reveal;
 
 		const portalVisible = reveal > 0.001;

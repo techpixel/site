@@ -15,11 +15,17 @@ const WINDOW_SCALE = 1.8;
 const PORTAL_PIXEL_PX = 4.5;
 /** How long the portal waits across the gap between tiles before closing. */
 const GAP_GRACE_MS = 50;
-const REVEAL_PER_S = 1 / 0.15;
+const REVEAL_PER_S = 1 / 0.2;
 /** The caption appears once the portal has opened this far. */
 const OPEN_ENOUGH = 0.7;
-/** The PJ portals feed the mask a smoothstepped reveal (ribbon-project-overlay.ts), which the shader smoothsteps again. */
-const easeReveal = (t: number) => t * t * (3 - 2 * t);
+/**
+ * The PJ portals are scroll-driven, but these run on a clock, where the shader's smoothstep would idle at both ends.
+ * Feeding it the inverse smoothstep of an ease-out makes the morph itself ease out: it jumps off the tile and settles.
+ */
+const easeReveal = (t: number) => {
+	const morph = 1 - (1 - t) ** 3;
+	return 0.5 - Math.sin(Math.asin(1 - 2 * morph) / 3);
+};
 /** After the PJ backdrops (0.52) and before the depth occluders (0.54) and the wireframe edges (1). */
 const PORTAL_RENDER_ORDER = 0.53;
 

@@ -1187,32 +1187,25 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 	});
 	const firstProjectAngle = projectPortals[0].centerAngle;
 	const lastProjectAngle = projectPortals[projectPortals.length - 1].centerAngle;
-	const dvd2CenterAngle = lastProjectAngle + THREE.MathUtils.euclideanModulo(
-		scrollAngleAtRibbonPosition(PH4_SECTION_PX.left + PH4_SECTION_PX.width / 2) - lastProjectAngle,
-		2 * Math.PI,
-	);
+	const lastProjectPx = PJ4_LEFT_PX + PJ4_WIDTH_PX * 0.5;
 	// Ribbon pixels travelled per radian of scroll: one turn of the coil is 2πr of face length.
 	const RIBBON_PX_PER_RAD = COIL_CONFIG.radius * RIBBON_HEIGHT_PX / COIL_CONFIG.faceHeight;
-	const flipDotsCenterAngle = lastProjectAngle + THREE.MathUtils.euclideanModulo(
-		scrollAngleAtRibbonPosition(DVD2_SECTION_PX.left + DVD2_SECTION_PX.width / 2) - lastProjectAngle,
-		2 * Math.PI,
-	);
+	// The scroll angle of a point of the ribbon past the last project. The azimuth only gives it within a turn; the
+	// turn is the one nearest to where the ribbon's length says it is, since a section can lie more than a turn on.
+	const angleAfterLastProject = (positionPx: number) => {
+		const angle = scrollAngleAtRibbonPosition(positionPx);
+		const estimate = lastProjectAngle + (positionPx - lastProjectPx) / RIBBON_PX_PER_RAD;
+		return angle + Math.round((estimate - angle) / (2 * Math.PI)) * 2 * Math.PI;
+	};
+	const dvd2CenterAngle = angleAfterLastProject(PH4_SECTION_PX.left + PH4_SECTION_PX.width / 2);
+	const flipDotsCenterAngle = angleAfterLastProject(DVD2_SECTION_PX.left + DVD2_SECTION_PX.width / 2);
 	// The blackout runs while DVD2's section scrolls past: from its left edge to its right.
 	const flipDotsBlackoutStartAngle = flipDotsCenterAngle - DVD2_SECTION_PX.width / 2 / RIBBON_PX_PER_RAD;
-	const ph5CenterAngle = lastProjectAngle + THREE.MathUtils.euclideanModulo(
-		scrollAngleAtRibbonPosition(PH5_SECTION_PX.left + PH5_SECTION_PX.width / 2) - lastProjectAngle,
-		2 * Math.PI,
-	);
+	const ph5CenterAngle = angleAfterLastProject(PH5_SECTION_PX.left + PH5_SECTION_PX.width / 2);
 	// The song's text slides on the song's own span of the strip, not on the strip's middle.
-	const ph5SongCenterAngle = lastProjectAngle + THREE.MathUtils.euclideanModulo(
-		scrollAngleAtRibbonPosition(PH5_SONG_PX.left + PH5_SONG_PX.width / 2) - lastProjectAngle,
-		2 * Math.PI,
-	);
+	const ph5SongCenterAngle = angleAfterLastProject(PH5_SONG_PX.left + PH5_SONG_PX.width / 2);
 	const dvd4CenterPx = DVD4_SECTION_PX.left + DVD4_SECTION_PX.width / 2;
-	const dvd4CenterAngle = lastProjectAngle + THREE.MathUtils.euclideanModulo(
-		scrollAngleAtRibbonPosition(dvd4CenterPx) - lastProjectAngle,
-		2 * Math.PI,
-	);
+	const dvd4CenterAngle = angleAfterLastProject(dvd4CenterPx);
 	// Scroll angle at which the very end of the ribbon faces the camera.
 	const ribbonEndAngle = dvd4CenterAngle +
 		(data.outwardSampler.totalOutwardLength * RIBBON_HEIGHT_PX / COIL_CONFIG.faceHeight - dvd4CenterPx) / RIBBON_PX_PER_RAD;
@@ -1228,6 +1221,10 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 	const syncProjectPortals = (): FixedProjectId | null => {
 		let active = projectPortals[0];
 		const betweenProjects = currentScrollAngle >= firstProjectAngle && currentScrollAngle <= lastProjectAngle;
+		const focused = projectPortals.reduce((nearest, project) =>
+			Math.abs(project.centerAngle - currentScrollAngle) <=
+			Math.abs(nearest.centerAngle - currentScrollAngle) ? project : nearest,
+		);
 		for (const [index, project] of projectPortals.entries()) {
 			const previous = projectPortals[index - 1];
 			const next = projectPortals[index + 1];
@@ -1241,7 +1238,13 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			} else if (index === 0 && currentScrollAngle < firstProjectAngle) {
 				transitionReveal = morphProgress(firstProjectStartAngle);
 			}
-			project.portal.syncCamera(camera, renderer, transitionReveal);
+			project.portal.syncCamera(
+				camera,
+				renderer,
+				transitionReveal,
+				// Past either end, a turn on, the nearest window faces the camera again but is not the one in focus.
+				project === focused && Math.abs(project.centerAngle - currentScrollAngle) < Math.PI,
+			);
 			if (
 				project.portal.maskUniforms.uMaskReveal.value >
 				active.portal.maskUniforms.uMaskReveal.value
@@ -1250,10 +1253,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			}
 		}
 		if (betweenProjects) {
-			return projectPortals.reduce((nearest, project) =>
-				Math.abs(project.centerAngle - currentScrollAngle) <=
-				Math.abs(nearest.centerAngle - currentScrollAngle) ? project : nearest,
-			).id;
+			return focused.id;
 		}
 		return active.portal.isPortalInView ? active.id : null;
 	};
@@ -1841,7 +1841,8 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 				if (flipDotsInView) flipDots.reveal();
 				else if (currentScrollAngle < flipDotsCenterAngle) flipDots.rearm();
 			}
-			ph5OnScreen = frustum.intersectsObject(ph5.mesh) && Math.abs(currentScrollAngle - ph5CenterAngle) < Math.PI / 2;
+			ph5OnScreen = frustum.intersectsObject(ph5.mesh)
+				&& Math.abs(currentScrollAngle - ph5CenterAngle) < Math.PI / 2 + PH5_SECTION_PX.width / 2 / RIBBON_PX_PER_RAD;
 		}
 		// A sliding column the pointer is over finishes its slide once the portal covers it, so the jump stays hidden.
 		const jumpKey = dvd2?.pendingJumpKey;

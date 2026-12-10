@@ -3,25 +3,302 @@ import { DVD2_SECTION_PX } from './dvd2-flipdots';
 import { PROJECT_MOSAIC_MASKS_GLSL, type ProjectMaskUniforms } from './horizons-mask';
 import { buildRibbonStripGeometry, RIBBON_HEIGHT_PX, type OutwardSurfaceSampler } from './ribbon-content';
 
-// Figma PH5 51:8078, one 1292px strip on a black ground, left to right:
+// Figma PH5 51:8078, one 4068px strip on a black ground, left to right:
+//  - the intro: a photo, a short bio, and "Random Favorite Things" over five sticky notes (90:9865 to 90:9926). The notes
+//    are real 3D paper stuck to the spiral by their darker top strip. They lie flat; the one under the pointer tips its
+//    free part up off the ribbon a little, as one flat sheet, and scrolling lifts them slightly.
 //  - the song: album art and Spotify code beside a five-row 14-segment display (61:8529). The text slides in and out.
 //  - the webring: a rounded card of three 60px colour bands (slate, peach, pink), each carrying the Purdue Hackers
 //    webring in white (62:8933). The bands scroll downward forever, each sliding off the bottom as the next enters.
 //  - the photos: a "RANDOM PHOTOS" label in bordered mono flip tiles (77:9465) above four polaroids taped to the spiral.
 //    The polaroids are real 3D cards taped along their top edge. They lie flat on the spiral; the one under the
 //    pointer lifts its bottom slightly, and scrolling lifts and sways them a little against the scroll.
-// Backside 61:8533 (PH5) and 62:8975 (PH6) are painted by the backside overlay from the constants below.
-export const PH5_SECTION_PX = { left: DVD2_SECTION_PX.left + DVD2_SECTION_PX.width, width: 1292 } as const;
+//  - the sticker wall (91:10278): a pile of stickers ending in a priority mail label.
+// Stickers are scattered over the intro too. All of them are flat, painted into the strip under the 3D parts.
+// Backside 91:9978 is painted by the backside overlay from the constants below.
+/** PH5 starts this far past the end of DVD2. */
+const GAP_AFTER_DVD2_PX = 8;
+export const PH5_SECTION_PX = { left: DVD2_SECTION_PX.left + DVD2_SECTION_PX.width + GAP_AFTER_DVD2_PX, width: 4068 } as const;
+
+// Where each part of the strip starts; each paint fills its own span. The parts sit 24px apart in Figma, so each span runs
+// from 8px before its first element.
+const SONG_X = 1558;
+const SONG_LEFT = SONG_X - 8;
+const CARD_X = 2208;
+const SONG_RIGHT = CARD_X - 8;
+const WALL_LEFT = 3113 - 8;
 /** The song's own span of the strip, which is what the text's slide-in follows. */
-export const PH5_SONG_PX = { left: PH5_SECTION_PX.left, width: 641 } as const;
+export const PH5_SONG_PX = { left: PH5_SECTION_PX.left + SONG_LEFT, width: SONG_RIGHT - SONG_LEFT } as const;
 
 const TEXTURE_SCALE = 2;
 const BLACK = '#000';
 
+// Intro
+const FONT_FAMILY = 'Allo';
+export const PH5_PHOTO = { x: 16, y: 16, size: 168, radius: 8 } as const;
+const PHOTO_URL = '/images/ph5/me.jpg';
+// The photo is cropped to its middle: Figma scales it to the slot's width and lifts it by 39.07% of the slot.
+const PHOTO_CROP_TOP = 0.3907;
+
+interface TextRun {
+	text: string;
+	color?: string;
+}
+/** A paragraph in one size; one without runs is an empty line of that size. */
+interface TextPara {
+	size: number;
+	runs?: TextRun[];
+}
+/**
+ * Text laid out in a column `width` wide; `x` is the column's left edge, or its middle when centred. It hangs from `top`,
+ * or, given `middle`, is centred on that line however many lines it wraps to.
+ */
+export interface TextBlock {
+	x: number;
+	top?: number;
+	middle?: number;
+	width: number;
+	align?: 'left' | 'center';
+	color: string;
+	paras: TextPara[];
+}
+const line = (size: number, text: string, color?: string): TextPara => ({ size, runs: [{ text, color }] });
+
+export const PH5_BIO: TextBlock = {
+	x: 200,
+	// Figma pins the bio to the ribbon's middle (top: 50% - 76px), so it stays centred beside the photo when the local
+	// Allo, a little wider than Figma's, wraps it onto an extra line.
+	middle: RIBBON_HEIGHT_PX / 2,
+	width: 621,
+	color: '#fff',
+	paras: [
+		{
+			size: 16,
+			runs: [
+				{ text: 'Hi! I’m Manitej. ' },
+				{ text: '(man-nuh-tehj) ', color: '#eb8996' },
+				{ text: '(the guy on the right)', color: '#4f7995' },
+			],
+		},
+		{ size: 16 },
+		line(16, 'As a kid, I loved messing around with computers. I was always in awe by the fact that anyone had the ability to code anything, and I really wanted to be a part of that.'),
+		{ size: 16 },
+		line(16, 'I also always felt a need to creatively express myself, but I couldn’t make it happen on paper. Now I use code and design tools to make things I find visually unique.'),
+	],
+};
+export const PH5_FAVORITES_TITLE: TextBlock = { x: 860, top: 24, width: 302, color: '#f8bdaf', paras: [line(20, 'Random Favorite Things')] };
+/** Backside only: a row of hearts behind the sticky notes. */
+export const PH5_HEARTS: TextBlock = { x: 885, top: 69, width: 1000, color: '#000', paras: [line(68.806, '♡ ♡ ♡ ♡ ♡ ♡ ♡ ♡ ♡')] };
+
+// Sticky notes
+export const PH5_NOTE_SIZE = 119.299;
+interface NoteImage {
+	url: string;
+	/** The image's centre on the note, its size, and its clockwise tilt in degrees. */
+	cx: number;
+	cy: number;
+	w: number;
+	h: number;
+	angle: number;
+	blend: GlobalCompositeOperation;
+	radius?: number;
+	border?: number;
+}
+interface NoteSpec {
+	/** The note's centre in the section and its clockwise tilt in degrees, as in Figma. */
+	x: number;
+	y: number;
+	angle: number;
+	color: string;
+	/**
+	 * The darker strip along the top where the note is stuck down: its SVG and box on the note, and how far down its bottom
+	 * edge runs at the note's left and right sides. The paper is flat on the ribbon above that edge and free below it.
+	 */
+	stick: { url: string; x: number; w: number; h: number; left: number; right: number };
+	images?: NoteImage[];
+	texts?: TextBlock[];
+}
+export const PH5_NOTES: readonly NoteSpec[] = [
+	{
+		x: 914.634,
+		y: 104.634,
+		angle: -2.94,
+		color: '#eb8996',
+		stick: { url: '/images/ph5/stick-0.svg', x: 0, w: 119.299, h: 19.088, left: 19.088, right: 16.105 },
+		texts: [
+			{ x: 5.51, top: 9.77, width: 200, color: BLACK, paras: [line(22.597, 'Cold Brew')] },
+			{ x: 59.79, top: 39.59, width: 106.176, align: 'center', color: BLACK, paras: [line(9.544, '(i still need to learn how to make it)')] },
+			{ x: 58.02, top: 98.71, width: 106.176, align: 'center', color: BLACK, paras: [line(6, 'lowk coffee in general is really good')] },
+		],
+	},
+	{
+		x: 1049.845,
+		y: 129.845,
+		angle: 3.16,
+		color: '#4f7995',
+		stick: { url: '/images/ph5/stick-3.svg', x: 0, w: 119.535, h: 21.708, left: 19.088, right: 21.704 },
+		images: [
+			{ url: '/images/ph5/sticky-photo.png', cx: 59.61, cy: 59.796, w: 75.434, h: 99.352, angle: 3.28, blend: 'multiply', radius: 4.772, border: 1.193 },
+		],
+	},
+	{
+		x: 1182.634,
+		y: 90.634,
+		angle: -2.94,
+		color: '#f8bdaf',
+		stick: { url: '/images/ph5/stick-2.svg', x: 0, w: 119.551, h: 21.542, left: 19.088, right: 21.537 },
+		texts: [
+			{
+				x: 5.55,
+				top: 8.82,
+				width: 110.238,
+				color: BLACK,
+				paras: [
+					line(24, 'Signage'),
+					{ size: 10 },
+					line(10, 'including '),
+					line(10, 'but not limited to'),
+					line(8, 'highway signage, subway signage, types of signage, including flipdots and dotmatrix, etc.'),
+				],
+			},
+		],
+	},
+	{
+		x: 1322.428,
+		y: 108.428,
+		angle: -2.74,
+		color: '#eb8996',
+		stick: { url: '/images/ph5/stick-4.svg', x: -0.921, w: 120.22, h: 24.972, left: 19.33, right: 25 },
+		images: [{ url: '/images/ph5/sticky-t.png', cx: 61.77, cy: 58.822, w: 92.684, h: 92.684, angle: 0, blend: 'darken' }],
+	},
+	{
+		x: 1462.53,
+		y: 151.53,
+		angle: 2.84,
+		color: '#f8bdaf',
+		stick: { url: '/images/ph5/stick-1.svg', x: -0.693, w: 119.992, h: 24.564, left: 24.564, right: 16.105 },
+		images: [{ url: '/images/ph5/emoji.png', cx: 60.936, cy: 40.776, w: 63.376, h: 63.376, angle: -0.89, blend: 'darken' }],
+		texts: [
+			{ x: 58.02, top: 75.97, width: 111.066, align: 'center', color: BLACK, paras: [line(9.353, 'this emoji, which is a powerful tool to express both empathy and pain')] },
+		],
+	},
+];
+const NOTE_SCALE = 4;
+const NOTE_GRID = { u: 8, v: 24 } as const;
+// The paper never bends: below the stuck strip it turns about the strip's bottom edge as one flat sheet, `curl` being the
+// angle it makes with the ribbon. At rest it lies flat; hovering lifts it slightly and scrolling a little.
+const NOTE_HOVER_CURL = THREE.MathUtils.degToRad(8);
+const NOTE_WIND_CURL = THREE.MathUtils.degToRad(5);
+// Stickers, bottom to top as layered in Figma: [file, centre x, centre y, width, height, clockwise tilt in degrees,
+// corner radius]. The "manitej" on the gap-tooth sticker is lettering, so it comes as an image too.
+type Sticker = readonly [file: string, cx: number, cy: number, w: number, h: number, angle: number, radius?: number];
+const STICKERS: readonly Sticker[] = [
+	['image-206.png', 1427.78, 29.009, 57.213, 60.0, 6.42],
+	['image-199.png', 1415.024, 58.647, 38.243, 44.031, -5.16],
+	['image-217.png', 1531.053, 32.007, 66.861, 39.381, 5.85],
+	['image-203.png', 1490.53, 48.873, 37.981, 46.12, -9.48],
+	['figma-logo.png', 1467.426, 25.0, 40.852, 34.0, 0],
+	['image-208.png', 1456.808, 49.651, 45.553, 36.0, -7.03],
+	['image-216.png', 1214.412, 177.214, 66.0, 26.024, 4.85],
+	['image-222.png', 1156.494, 169.858, 62.857, 23.023, -6.24],
+	['image-214.png', 1545.751, 138.354, 37.908, 45.0, -13.72],
+	['image-225.png', 838.749, 69.152, 63.0, 38.0, 4.0],
+	['photo-7895.png', 806.498, 34.003, 33.0, 52.0, -6.38],
+	['photo-6546.png', 3751.044, 114.756, 76.279, 99.948, -8.0],
+	['image-209.png', 3403.243, 121.011, 56.434, 68.32, -12.0],
+	['image-212.png', 3524.042, 46.753, 68.01, 67.7, 9.0],
+	['image-218.png', 3624.04, 81.749, 66.357, 80.103, 8.0],
+	['image-219.png', 3355.235, 134.012, 93.127, 68.424, -6.0],
+	['manitej.png', 3358.09, 141.89, 61.125, 22.875, -6.41],
+	['image-211.png', 3165.24, 92.172, 42.687, 63.773, -6.0],
+	['image-213.png', 3698.04, 155.757, 61.173, 50.576, -7.0],
+	['image-226.png', 3467.041, 122.754, 52.61, 57.364, -8.0],
+	['image-224.png', 3253.242, 139.172, 52.3, 52.3, -7.0],
+	['image-210.png', 3359.236, 95.011, 85.375, 42.171, 8.0],
+	['image-222.png', 3555.045, 158.754, 62.857, 23.023, 8.0],
+	['image-204.png', 3213.238, 87.17, 86.202, 56.227, -9.0],
+	['photo-bb52.png', 3289.236, 120.168, 48.889, 78.656, -9.0],
+	['image-220.png', 3510.037, 126.757, 55.917, 55.917, 7.0],
+	['image-206.png', 3486.041, 83.751, 57.213, 60.0, 10.0],
+	['image-215.png', 3403.236, 51.008, 43.928, 60.465, -14.0],
+	['image-227.png', 3440.241, 141.008, 33.282, 46.098, 9.0],
+	['image-214.png', 3438.235, 89.007, 37.908, 45.0, 14.0],
+	['image-216.png', 3340.238, 57.005, 66.0, 26.024, -10.0],
+	['image-207.png', 3285.236, 40.004, 98.605, 21.499, -6.0],
+	['image-207.png', 1143.344, 17.113, 75.384, 16.436, -6.0],
+	['photo-b243.png', 3510.044, 165.755, 52.713, 51.68, -9.0],
+	['photo-b243.png', 1309.532, 22.238, 35.987, 35.281, -9.0],
+	['image-217.png', 3601.039, 171.75, 66.861, 39.381, -5.0],
+	['image-221.png', 3708.043, 92.757, 59.0, 49.0, 8.0],
+	['photo-399c.png', 3664.04, 119.748, 47.649, 56.951, 11.0],
+	['photo-7895.png', 3549.045, 125.752, 33.0, 52.0, -12.0],
+	['photo-7342.png', 3650.039, 169.749, 40.517, 40.517, 10.0],
+	['photo-7342.png', 928.107, 181.107, 27.808, 27.808, 10.0],
+	['image-208.png', 3572.041, 86.752, 45.553, 36.0, 12.0],
+	['image-225.png', 3728.036, 49.752, 63.0, 38.0, 11.0],
+	['figma-logo.png', 3608.043, 130.757, 40.852, 34.0, -8.0],
+	['image-200.png', 3792.037, 69.757, 36.693, 56.021, -14.0],
+	['image-203.png', 3221.236, 23.008, 37.981, 46.12, 10.0],
+	['image-199.png', 3159.24, 143.178, 38.243, 44.031, -14.0],
+	['image-199.png', 1284.477, 25.5, 30.168, 34.733, -14.0],
+	['image-201.png', 3131.238, 142.169, 28.136, 40.282, 13.0],
+	['image-201.png', 1262.387, 24.707, 22.195, 31.776, 13.0],
+	['image-202.png', 3253.24, 70.172, 31.318, 40.724, -12.0],
+	['photo-8174.png', 3182.24, 34.003, 38.553, 37.623, -10.0],
+	['image-198.png', 3145.242, 40.005, 31.008, 33.902, 10.0],
+	['image-223.png', 3305.239, 156.009, 36.176, 36.176, -8.0],
+	['image-223.png', 960.152, 181.151, 26.83, 26.83, -8.0],
+	['mail-label.jpg', 3902.441, 101.937, 140.676, 182.219, 5.98, 5.0],
+
+];
+const STICKER_DIR = '/images/ph5/stickers/';
+
+// The wall is laid out in Figma within the face; on the spiral it is spread to fill the face's whole height, each sticker a
+// little bigger, so the top and bottom rows run off the face and wrap over its edges onto the top and bottom of the ribbon.
+// The mail label at the end keeps its place. A few stickers at the corners are nudged down (or up) first, in Figma px, so
+// the bottom left and top right aren't left bare once the wall is spread.
+const WALL_SPREAD = 1.3;
+const WALL_SCALE = 1.2;
+const WALL_LABEL = 'mail-label.jpg';
+const WALL_NUDGE: Record<string, number> = {
+	'image-201.png': 30,
+	'image-199.png': 25,
+	'image-200.png': -32,
+	'image-218.png': -25,
+	'image-225.png': -20,
+};
+const STICKER_LIST: readonly Sticker[] = STICKERS.map((sticker) => {
+	const [file, cx, cy, w, h, angle, radius] = sticker;
+	if (cx < WALL_LEFT || file === WALL_LABEL) return sticker;
+	const mid = RIBBON_HEIGHT_PX / 2;
+	const y = cy + (WALL_NUDGE[file] ?? 0);
+	return [file, cx, mid + (y - mid) * WALL_SPREAD, w * WALL_SCALE, h * WALL_SCALE, angle, radius];
+});
+/** Whether a sticker's corners leave the face, so it has to wrap over an edge in 3D rather than be painted. */
+const wrapsEdge = ([, , cy, w, h, angle]: Sticker) => {
+	const theta = THREE.MathUtils.degToRad(angle);
+	const halfHeight = (Math.abs(w * Math.sin(theta)) + Math.abs(h * Math.cos(theta))) / 2;
+	return cy - halfHeight < 0 || cy + halfHeight > RIBBON_HEIGHT_PX;
+};
+const STICKER_GRID = 24;
+const STICKER_DEPTH = 0.0015; // world units each wrapped sticker sits off the ribbon, stacked a little per sticker
+// Past the edge a sticker is drawn the way the ribbon's top and bottom are: its silhouette in white, outlined in black.
+const STICKER_OUTLINE_PX = 1.5;
+/** How far out from its centre a sticker can reach, so a span only repaints the stickers that touch it. */
+const stickerReach = ([, , , w, h]: Sticker) => Math.hypot(w, h) / 2;
+
+const PHOTO_URLS = [
+	PHOTO_URL,
+	...new Set([
+		...PH5_NOTES.flatMap((note) => [note.stick.url, ...(note.images ?? []).map((image) => image.url)]),
+		...STICKER_LIST.map(([file]) => STICKER_DIR + file),
+	]),
+];
+
 // Song
-export const PH5_ART = { x: 8, y: 8, size: 150, radius: 6.565 } as const;
-export const PH5_CODE = { x: 8, y: 167, w: 150, h: 24.926 } as const;
-export const PH5_DISPLAY = { x: 170, y: 9.963, cols: 20, pitch: 23.2, rowPitch: 38, rows: 5, cap: 28 } as const;
+export const PH5_ART ={ x: SONG_X, y: 8, size: 150, radius: 6.565 } as const;
+export const PH5_CODE = { x: SONG_X, y: 167, w: 150, h: 24.926 } as const;
+export const PH5_DISPLAY = { x: SONG_X + 162, y: 9.963, cols: 20, pitch: 23.2, rowPitch: 38, rows: 5, cap: 28 } as const;
 export const PH5_FONT = '28.364px "DSEG14 Classic"';
 export const PH5_ART_URL = '/images/ph5/album.png';
 export const PH5_CODE_FRONT_URL = '/images/ph5/spotify-front.svg';
@@ -40,7 +317,7 @@ const ROWS: readonly { text?: string; color?: string }[] = [
 ];
 
 // Webring card
-export const PH5_CARD = { x: 649, y: 8, size: 184, radius: 8 } as const;
+export const PH5_CARD = { x: CARD_X, y: 8, size: 184, radius: 8 } as const;
 const BANDS = ['#4f7995', '#f8bdaf', '#eb8996'] as const; // C3 slate, C1 peach, C2 pink, top to bottom
 const BAND_PX = 60;
 const SCROLL_PX_PER_SEC = 45;
@@ -79,7 +356,7 @@ const STAGGER_MS = 55;
 // Tiles count up the alphabet (space, A to Z, wrapping) to reach their glyph, so the longest run is a full lap.
 const WHEEL = ' ABCDEFGHIJKLMNOPQRSTUVWXYZ';
 const CYCLE_MS = HOLD_MS + (WHEEL.length - 1) * STEP_MS + STAGGER_MS * PH5_LABELS[0].length;
-export const PH5_LABEL_ORIGIN = { x: 849, y: 8 } as const;
+export const PH5_LABEL_ORIGIN = { x: 2416, y: 8 } as const;
 export const PH5_TILE = { w: 25.263, h: 41.789, gap: 4, radius: 4.842, border: 1.211, color: '#6b6b6b' } as const;
 const LABEL_FONT = '29.053px "Fragment Mono"';
 const LABEL_CAP_RATIO = 0.7;
@@ -106,10 +383,12 @@ export const PH5_POLAROID = {
 // `x`/`y` are the card's centre in the section and `angle` its clockwise tilt in degrees; the tape's `x`/`y` are its
 // centre from the card's, and `angle` its own tilt on top of the card's.
 export const PH5_POLAROIDS = [
-	{ x: 896.186, y: 140.876, angle: 5.08, tape: { x: 0.708, y: -72.034, angle: 3.49 } },
-	{ x: 1008.188, y: 132.88, angle: -4.93, tape: { x: 0.7, y: -72.04, angle: -1.36 } },
-	{ x: 1111.012, y: 141.77, angle: 6.94, tape: { x: 0.7, y: -72.04, angle: -1.36 } },
-	{ x: 1234.738, y: 139.79, angle: -6.4, tape: { x: 0.589, y: -71.043, angle: -5.42 } },
+	{ x: 2463.186, y: 140.876, angle: 5.08, tape: { x: 0.708, y: -72.034, angle: 3.49 } },
+	{ x: 2575.188, y: 132.88, angle: -4.93, tape: { x: 0.7, y: -72.04, angle: -1.36 } },
+	{ x: 2678.012, y: 141.77, angle: 6.94, tape: { x: 0.7, y: -72.04, angle: -1.36 } },
+	{ x: 2801.738, y: 139.79, angle: -6.4, tape: { x: 0.589, y: -71.043, angle: -5.42 } },
+	{ x: 2912.812, y: 113.429, angle: 3.09, tape: { x: 0.589, y: -71.043, angle: -5.42 } },
+	{ x: 3028.774, y: 89.021, angle: -3.89, tape: { x: 0.589, y: -71.043, angle: -5.42 } },
 ] as const;
 const TAPE_LIFT_PX = 0.3; // how far the tape floats over the card and the ribbon
 const TAPE_FOLD_PX = 1.5; // the tape turns from lying on the ribbon to lying on the card over this far below the hinge
@@ -142,6 +421,163 @@ export function loadImage(src: string): Promise<HTMLImageElement | null> {
 	});
 }
 
+/**
+ * Lays out and paints a block of text, wrapping each paragraph at word boundaries. Lines are as tall as the font's own
+ * ascent and descent, which is what Figma's "normal" line height means. `ink` paints every run in one colour.
+ */
+export function drawTextBlock(ctx: CanvasRenderingContext2D, block: TextBlock, ink?: string) {
+	ctx.save();
+	ctx.textAlign = 'left';
+	ctx.textBaseline = 'alphabetic';
+	const lines: { font: string; ascent: number; height: number; words: { word: string; color: string; width: number }[] }[] = [];
+	for (const { size, runs } of block.paras) {
+		const font = `500 ${size}px "${FONT_FAMILY}", -apple-system, BlinkMacSystemFont, sans-serif`;
+		ctx.font = font;
+		const metrics = ctx.measureText('Hg');
+		const ascent = metrics.fontBoundingBoxAscent;
+		const height = ascent + metrics.fontBoundingBoxDescent;
+		if (!runs) {
+			lines.push({ font, ascent, height, words: [] });
+			continue;
+		}
+		// Words (and the spaces between them) keep their run's colour, so a line can change colour mid-way.
+		const words = runs.flatMap(({ text, color }) =>
+			text.split(/(\s+)/).filter(Boolean).map((word) => ({ word, color: ink ?? color ?? block.color, width: ctx.measureText(word).width })),
+		);
+		let line = { font, ascent, height, words: [] as typeof words };
+		lines.push(line);
+		let lineWidth = 0;
+		for (const word of words) {
+			const blank = !word.word.trim();
+			if (!blank && line.words.length && lineWidth + word.width > block.width) {
+				while (line.words.length && !line.words[line.words.length - 1].word.trim()) line.words.pop();
+				line = { font, ascent, height, words: [] };
+				lines.push(line);
+				lineWidth = 0;
+			}
+			if (blank && !line.words.length) continue;
+			line.words.push(word);
+			lineWidth += word.width;
+		}
+	}
+	const total = lines.reduce((sum, { height }) => sum + height, 0);
+	let top = block.middle === undefined ? (block.top ?? 0) : block.middle - total / 2;
+	for (const { font, ascent, height, words } of lines) {
+		ctx.font = font;
+		const width = words.reduce((sum, { word, width }) => sum + (word.trim() || words.at(-1)?.word !== word ? width : 0), 0);
+		let x = block.align === 'center' ? block.x - width / 2 : block.x;
+		for (const { word, color, width } of words) {
+			ctx.fillStyle = color;
+			ctx.fillText(word, x, top + ascent);
+			x += width;
+		}
+		top += height;
+	}
+	ctx.restore();
+}
+
+/** Draws an image filling a box, cropped to the box's proportions about its middle (CSS `object-fit: cover`). */
+function drawCover(ctx: CanvasRenderingContext2D, image: HTMLImageElement, x: number, y: number, w: number, h: number) {
+	const scale = Math.max(w / image.naturalWidth, h / image.naturalHeight);
+	const sw = w / scale;
+	const sh = h / scale;
+	ctx.drawImage(image, (image.naturalWidth - sw) / 2, (image.naturalHeight - sh) / 2, sw, sh, x, y, w, h);
+}
+
+/** The intro photo, cropped as in Figma. */
+function drawPhoto(ctx: CanvasRenderingContext2D, photo: HTMLImageElement) {
+	const { x, y, size, radius } = PH5_PHOTO;
+	ctx.save();
+	ctx.beginPath();
+	ctx.roundRect(x, y, size, size, radius);
+	ctx.clip();
+	ctx.drawImage(photo, x, y - PHOTO_CROP_TOP * size, size, (size * photo.naturalHeight) / photo.naturalWidth);
+	ctx.restore();
+}
+
+/**
+ * One side of a wrapped sticker: the part on the face (`overEdge` false) or the part past the edge. The texture is shown
+ * as is, like the ribbon's own, and fragments on the other side of the edge are dropped.
+ */
+function stickerMaterial(map: THREE.Texture, overEdge: boolean) {
+	return new THREE.ShaderMaterial({
+		vertexShader: /* glsl */ `
+			attribute float aOver;
+			varying vec2 vUv;
+			varying float vOver;
+			void main() {
+				vUv = uv;
+				vOver = aOver;
+				gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+			}
+		`,
+		fragmentShader: /* glsl */ `
+			uniform sampler2D uMap;
+			varying vec2 vUv;
+			varying float vOver;
+			void main() {
+				if (${overEdge ? 'vOver <= 0.0' : 'vOver > 0.0'}) discard;
+				vec4 color = texture2D(uMap, vUv);
+				if (color.a < 0.5) discard;
+				gl_FragColor = vec4(color.rgb, 1.0);
+			}
+		`,
+		uniforms: { uMap: { value: map } },
+		side: THREE.DoubleSide,
+	});
+}
+
+/** A sticker's silhouette in white with a black line `width` image px wide just inside its edge. */
+function stickerOutline(image: HTMLImageElement, width: number) {
+	const w = image.naturalWidth;
+	const h = image.naturalHeight;
+	const canvas = document.createElement('canvas');
+	canvas.width = w;
+	canvas.height = h;
+	const ctx = canvas.getContext('2d', { willReadFrequently: true })!;
+	ctx.drawImage(image, 0, 0);
+	const pixels = ctx.getImageData(0, 0, w, h);
+	const alpha = new Uint8Array(w * h);
+	for (let i = 0; i < w * h; i++) alpha[i] = pixels.data[4 * i + 3] >= 128 ? 1 : 0;
+	const r = Math.max(1, Math.round(width));
+	const offsets: number[][] = [];
+	for (let dy = -r; dy <= r; dy++) {
+		for (let dx = -r; dx <= r; dx++) if (dx * dx + dy * dy <= r * r) offsets.push([dx, dy]);
+	}
+	// A pixel of the sticker is on its outline when something outside the sticker (or the image's own edge) is within reach.
+	for (let y = 0; y < h; y++) {
+		for (let x = 0; x < w; x++) {
+			const i = y * w + x;
+			if (!alpha[i]) {
+				pixels.data[4 * i + 3] = 0;
+				continue;
+			}
+			const edge = offsets.some(([dx, dy]) => {
+				const nx = x + dx;
+				const ny = y + dy;
+				return nx < 0 || ny < 0 || nx >= w || ny >= h || !alpha[ny * w + nx];
+			});
+			const value = edge ? 0 : 255;
+			pixels.data[4 * i] = pixels.data[4 * i + 1] = pixels.data[4 * i + 2] = value;
+			pixels.data[4 * i + 3] = 255;
+		}
+	}
+	ctx.putImageData(pixels, 0, 0);
+	return canvas;
+}
+
+interface StuckNote {
+	spec: NoteSpec;
+	canvas: HTMLCanvasElement;
+	texture: THREE.CanvasTexture;
+	geometry: THREE.BufferGeometry;
+	outward: 1 | -1;
+	weight: number;
+	/** The angle the bottom edge leaves the ribbon at, in radians, and how fast it is changing. */
+	curl: number;
+	curlVel: number;
+}
+
 interface HungPolaroid {
 	swayGroup: THREE.Group;
 	leanGroup: THREE.Group;
@@ -166,7 +602,7 @@ interface FlipTile {
 
 export class Ph5Overlay {
 	readonly mesh: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
-	/** The 3D parts: the label's flap cards, hinged on the ribbon face, and the polaroids taped to it. */
+	/** The 3D parts: the sticky notes stuck to the ribbon face, the label's flap cards hinged on it, and the polaroids taped to it. */
 	readonly group = new THREE.Group();
 	private readonly canvas = document.createElement('canvas');
 	private readonly ctx: CanvasRenderingContext2D;
@@ -198,6 +634,11 @@ export class Ph5Overlay {
 	private settled = false;
 	private readonly faces = new Map<string, THREE.CanvasTexture>();
 	private readonly tiles: FlipTile[] = [];
+
+	// Intro
+	private readonly images = new Map<string, HTMLImageElement | null>();
+	private readonly notes: StuckNote[] = [];
+	private hoveredNote = -1;
 
 	// Polaroids
 	private readonly polaroids: HungPolaroid[] = [];
@@ -258,13 +699,16 @@ export class Ph5Overlay {
 		this.mesh = new THREE.Mesh(geometry, material);
 
 		this.buildTiles();
+		this.buildNotes();
 		this.buildPolaroids();
 		this.paintAll(this.startedAt);
 		void Promise.all([
 			loadImage(PH5_ART_URL),
 			loadImage(PH5_CODE_FRONT_URL),
+			Promise.all(PHOTO_URLS.map((url) => loadImage(url).then((image) => this.images.set(url, image)))),
 			document.fonts.load(PH5_FONT, 'SONG').catch(() => []),
 			document.fonts.load(LABEL_FONT, 'RANDOM').catch(() => []),
+			document.fonts.load(`500 14px "${FONT_FAMILY}"`).catch(() => []),
 		]).then(([art, code]) => {
 			if (this.disposed) return;
 			this.art = art;
@@ -272,6 +716,8 @@ export class Ph5Overlay {
 			for (const face of this.faces.values()) face.dispose();
 			this.faces.clear();
 			this.paintAll(performance.now());
+			this.notes.forEach((note) => this.paintNote(note));
+			this.buildWrappedStickers();
 			this.requestRender();
 		});
 	}
@@ -294,6 +740,16 @@ export class Ph5Overlay {
 		);
 	}
 
+	/** Whether a sticky note is still curling toward where the hover and scroll want it. */
+	private get curlSettling() {
+		return this.notes.some((note, i) => note.curl !== this.curlTarget(i) || note.curlVel !== 0);
+	}
+
+	private curlTarget(index: number) {
+		const wind = NOTE_WIND_CURL * this.notes[index].weight * Math.tanh(Math.abs(this.wind) / WIND_SPEED);
+		return (index === this.hoveredNote ? NOTE_HOVER_CURL : 0) + wind;
+	}
+
 	private liftTarget(index: number) {
 		const wind = WIND_LIFT_MAX * this.polaroids[index].weight * Math.tanh(Math.abs(this.wind) / WIND_SPEED);
 		return (index === this.hoveredPolaroid ? HOVER_LIFT : 0) + wind;
@@ -311,7 +767,7 @@ export class Ph5Overlay {
 
 	/** Whether anything is still moving: the text sliding, a flap mid-turn, a polaroid rising or settling, or, while the strip is on screen, the bands, hover or label. */
 	get isAnimating() {
-		return this.slide !== this.target || (!this.reducedMotion && !this.settled) || (this.onScreen && (!this.reducedMotion || this.hoverSettling)) || this.liftSettling;
+		return this.slide !== this.target || (!this.reducedMotion && !this.settled) || (this.onScreen && (!this.reducedMotion || this.hoverSettling)) || this.liftSettling || this.curlSettling;
 	}
 
 	get isVisible() {
@@ -351,6 +807,7 @@ export class Ph5Overlay {
 			changed = this.applySlide() || changed;
 		}
 		if (this.onScreen ? this.liftPolaroids(dt) : this.settlePolaroids()) changed = true;
+		if (this.onScreen ? this.curlNotes(dt) : this.settleNotes()) changed = true;
 		// Off screen the bands rest, but a flap already in the air keeps falling so it never freezes mid-turn.
 		if (this.onScreen && this.scrollBands(dt)) changed = true;
 		if ((this.onScreen || !this.settled) && this.flipLabel(now)) changed = true;
@@ -423,6 +880,43 @@ export class Ph5Overlay {
 			this.poseHung(p);
 			changed = true;
 		});
+		return changed;
+	}
+
+	/** One frame of the hover and scroll lift on the sticky notes; true when any note moved. */
+	private curlNotes(dt: number) {
+		let changed = false;
+		this.notes.forEach((note, i) => {
+			const curl = this.curlTarget(i);
+			if (note.curl === curl && note.curlVel === 0) return;
+			if (this.reducedMotion) {
+				note.curl = curl;
+				note.curlVel = 0;
+			} else {
+				note.curlVel += (-LIFT_OMEGA * LIFT_OMEGA * (note.curl - curl) - 2 * LIFT_ZETA * LIFT_OMEGA * note.curlVel) * dt;
+				note.curl = Math.max(0, note.curl + note.curlVel * dt);
+				if (Math.abs(note.curl - curl) < LIFT_REST_RAD && Math.abs(note.curlVel) < LIFT_REST_RAD * 10) {
+					note.curl = curl;
+					note.curlVel = 0;
+				}
+			}
+			this.poseNote(note);
+			changed = true;
+		});
+		return changed;
+	}
+
+	/** Off screen the notes lie flat again. */
+	private settleNotes() {
+		this.hoveredNote = -1;
+		let changed = false;
+		for (const note of this.notes) {
+			if (note.curl === 0 && note.curlVel === 0) continue;
+			note.curl = 0;
+			note.curlVel = 0;
+			this.poseNote(note);
+			changed = true;
+		}
 		return changed;
 	}
 
@@ -507,12 +1001,26 @@ export class Ph5Overlay {
 		const point = this.pick(clientX, clientY, canvas, camera, occluders);
 		this.hovered = this.webringAt(point);
 		this.hoveredPolaroid = point ? this.polaroidAt(point.x, point.y) : -1;
+		this.hoveredNote = point ? this.noteAt(point.x, point.y) : -1;
 		return this.hovered;
 	}
 
 	clearHover() {
 		this.hovered = null;
 		this.hoveredPolaroid = -1;
+		this.hoveredNote = -1;
+	}
+
+	/** Which sticky note a point of the section lies on, or -1. */
+	private noteAt(x: number, y: number) {
+		return PH5_NOTES.findIndex((note) => {
+			const theta = THREE.MathUtils.degToRad(note.angle);
+			const dx = x - note.x;
+			const dy = y - note.y;
+			const u = dx * Math.cos(theta) + dy * Math.sin(theta);
+			const v = -dx * Math.sin(theta) + dy * Math.cos(theta);
+			return Math.abs(u) <= PH5_NOTE_SIZE / 2 && Math.abs(v) <= PH5_NOTE_SIZE / 2;
+		});
 	}
 
 	/** Which polaroid a point of the section lies on, or -1: the cards lie on the ribbon, so it is a point in a tilted rectangle. */
@@ -533,16 +1041,69 @@ export class Ph5Overlay {
 	}
 
 	private paintAll(now: number) {
+		this.paintIntro();
+		this.paintWall();
 		this.paintSong();
 		this.paintCard();
 		this.flipLabel(now, true);
+	}
+
+	/** The photo, the bio and the notes' title; the notes themselves are 3D and painted on their own. */
+	private paintIntro() {
+		const { ctx } = this;
+		ctx.setTransform(TEXTURE_SCALE, 0, 0, TEXTURE_SCALE, 0, 0);
+		ctx.fillStyle = BLACK;
+		ctx.fillRect(0, 0, SONG_LEFT, RIBBON_HEIGHT_PX);
+		const photo = this.images.get(PHOTO_URL);
+		if (photo) drawPhoto(ctx, photo);
+		drawTextBlock(ctx, PH5_BIO);
+		drawTextBlock(ctx, PH5_FAVORITES_TITLE);
+		this.paintStickers(0, SONG_LEFT);
+		this.texture.needsUpdate = true;
+	}
+
+	/** The sticker wall, painted once. */
+	private paintWall() {
+		const { ctx } = this;
+		ctx.setTransform(TEXTURE_SCALE, 0, 0, TEXTURE_SCALE, 0, 0);
+		ctx.fillStyle = BLACK;
+		ctx.fillRect(WALL_LEFT, 0, PH5_SECTION_PX.width - WALL_LEFT, RIBBON_HEIGHT_PX);
+		this.paintStickers(WALL_LEFT, PH5_SECTION_PX.width);
+		this.texture.needsUpdate = true;
+	}
+
+	/** Paints the stickers that reach into one span of the strip, clipped to it, so a span can repaint on its own. */
+	private paintStickers(left: number, right: number) {
+		const { ctx } = this;
+		ctx.save();
+		ctx.beginPath();
+		ctx.rect(left, 0, right - left, RIBBON_HEIGHT_PX);
+		ctx.clip();
+		for (const sticker of STICKER_LIST) {
+			if (wrapsEdge(sticker)) continue;
+			const [file, cx, cy, w, h, angle, radius] = sticker;
+			const reach = stickerReach(sticker);
+			const image = this.images.get(STICKER_DIR + file);
+			if (!image || cx + reach < left || cx - reach > right) continue;
+			ctx.save();
+			ctx.translate(cx, cy);
+			ctx.rotate(THREE.MathUtils.degToRad(angle));
+			if (radius) {
+				ctx.beginPath();
+				ctx.roundRect(-w / 2, -h / 2, w, h, radius);
+				ctx.clip();
+			}
+			drawCover(ctx, image, -w / 2, -h / 2, w, h);
+			ctx.restore();
+		}
+		ctx.restore();
 	}
 
 	private paintSong() {
 		const { ctx } = this;
 		ctx.setTransform(TEXTURE_SCALE, 0, 0, TEXTURE_SCALE, 0, 0);
 		ctx.fillStyle = BLACK;
-		ctx.fillRect(0, 0, PH5_SONG_PX.width, RIBBON_HEIGHT_PX);
+		ctx.fillRect(SONG_LEFT, 0, SONG_RIGHT - SONG_LEFT, RIBBON_HEIGHT_PX);
 
 		if (this.art) {
 			ctx.save();
@@ -572,6 +1133,8 @@ export class Ph5Overlay {
 			drawSegments(ctx, text, PH5_DISPLAY.x + shift * PH5_DISPLAY.pitch, baseline);
 			ctx.restore();
 		});
+		// The intro's last stickers overlap the album art.
+		this.paintStickers(SONG_LEFT, SONG_RIGHT);
 		this.texture.needsUpdate = true;
 	}
 
@@ -580,7 +1143,7 @@ export class Ph5Overlay {
 		const card = PH5_CARD;
 		ctx.setTransform(TEXTURE_SCALE, 0, 0, TEXTURE_SCALE, 0, 0);
 		ctx.fillStyle = BLACK;
-		ctx.fillRect(PH5_SONG_PX.width, 0, LABEL_LEFT - PH5_SONG_PX.width, RIBBON_HEIGHT_PX);
+		ctx.fillRect(SONG_RIGHT, 0, LABEL_LEFT - SONG_RIGHT, RIBBON_HEIGHT_PX);
 
 		ctx.save();
 		ctx.beginPath();
@@ -699,6 +1262,190 @@ export class Ph5Overlay {
 	 * ribbon as in Figma and leans its bottom out of it. The cards are whole, so they hang past the ribbon's bottom edge.
 	 * The tape bends over the hinge, flat on the ribbon above it and flat on the card below.
 	 */
+	private buildNotes() {
+		const size = PH5_NOTE_SIZE;
+		const wpp = this.worldPerPx;
+
+		const row = NOTE_GRID.u + 1;
+		const count = row * (NOTE_GRID.v + 1);
+		const uvs: number[] = [];
+		const index: number[] = [];
+		for (let j = 0; j <= NOTE_GRID.v; j++) {
+			for (let i = 0; i <= NOTE_GRID.u; i++) uvs.push(i / NOTE_GRID.u, 1 - j / NOTE_GRID.v);
+		}
+		for (let j = 0; j < NOTE_GRID.v; j++) {
+			for (let i = 0; i < NOTE_GRID.u; i++) {
+				const p = j * row + i;
+				index.push(p, p + row, p + 1, p + 1, p + row, p + row + 1);
+			}
+		}
+
+		for (const [i, spec] of PH5_NOTES.entries()) {
+			const { anchor, outward } = this.anchorAt(spec.x, spec.y, HINGE_DEPTH);
+			const plane = new THREE.Group();
+			plane.rotation.z = -THREE.MathUtils.degToRad(spec.angle) * outward;
+			anchor.add(plane);
+
+			const canvas = document.createElement('canvas');
+			canvas.width = canvas.height = Math.round(size * NOTE_SCALE);
+			const texture = this.texture3d(canvas);
+
+			// The paper as a grid, (u across, v down) from the note's top left, so it can bend row by row.
+			const geometry = new THREE.BufferGeometry();
+			geometry.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(count * 3), 3));
+			geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+			geometry.setIndex(index);
+			this.geometries.push(geometry);
+			// Flat colour, front and back.
+			const front = this.material(new THREE.MeshBasicMaterial({ map: texture, side: THREE.FrontSide, toneMapped: false }));
+			const back = this.material(new THREE.MeshBasicMaterial({ color: spec.color, side: THREE.BackSide, toneMapped: false }));
+			const paper = [new THREE.Mesh(geometry, front), new THREE.Mesh(geometry, back)];
+			// The lift reaches outside the flat note's bounds, which the bounding sphere is taken from.
+			for (const mesh of paper) mesh.frustumCulled = false;
+			plane.add(...paper);
+
+			const note: StuckNote = {
+				spec,
+				canvas,
+				texture,
+				geometry,
+				outward,
+				weight: WIND_WEIGHTS[i % WIND_WEIGHTS.length],
+				curl: 0,
+				curlVel: 0,
+			};
+			this.paintNote(note);
+			this.poseNote(note);
+			this.notes.push(note);
+		}
+	}
+
+	private paintNote({ spec, canvas, texture }: StuckNote) {
+		const size = PH5_NOTE_SIZE;
+		const ctx = canvas.getContext('2d')!;
+		ctx.setTransform(NOTE_SCALE, 0, 0, NOTE_SCALE, 0, 0);
+		ctx.fillStyle = spec.color;
+		ctx.fillRect(0, 0, size, size);
+		const stick = this.images.get(spec.stick.url);
+		if (stick) ctx.drawImage(stick, spec.stick.x, 0, spec.stick.w, spec.stick.h);
+		for (const { url, cx, cy, w, h, angle, blend, radius, border } of spec.images ?? []) {
+			const image = this.images.get(url);
+			if (!image) continue;
+			ctx.save();
+			ctx.globalCompositeOperation = blend;
+			ctx.translate(cx, cy);
+			ctx.rotate(THREE.MathUtils.degToRad(angle));
+			ctx.beginPath();
+			ctx.roundRect(-w / 2, -h / 2, w, h, radius ?? 0);
+			ctx.clip();
+			drawCover(ctx, image, -w / 2, -h / 2, w, h);
+			if (border) {
+				// An inside border: twice as wide, half of it clipped away.
+				ctx.lineWidth = border * 2;
+				ctx.strokeStyle = BLACK;
+				ctx.stroke();
+			}
+			ctx.restore();
+		}
+		for (const text of spec.texts ?? []) drawTextBlock(ctx, text);
+		texture.needsUpdate = true;
+	}
+
+	/**
+	 * Poses a note: above the stuck strip's bottom edge the paper lies on the ribbon; below it, it is tipped `curl` off the
+	 * ribbon about that edge, staying flat.
+	 */
+	private poseNote(note: StuckNote) {
+		const size = PH5_NOTE_SIZE;
+		const wpp = this.worldPerPx;
+		const { left, right } = note.spec.stick;
+		const position = note.geometry.getAttribute('position') as THREE.BufferAttribute;
+		for (let j = 0, n = 0; j <= NOTE_GRID.v; j++) {
+			for (let i = 0; i <= NOTE_GRID.u; i++, n++) {
+				const u = (i / NOTE_GRID.u) * size;
+				const v = (j / NOTE_GRID.v) * size;
+				const fold = left + ((right - left) * u) / size;
+				const s = Math.max(0, v - fold);
+				const down = v - s + s * Math.cos(note.curl);
+				const out = s * Math.sin(note.curl);
+				position.setXYZ(n, (u - size / 2) * wpp, (size / 2 - down) * wpp, note.outward * out * wpp);
+			}
+		}
+		position.needsUpdate = true;
+	}
+
+	/**
+	 * Where a point of the section lands, carried over the face's top or bottom edge when it lies past it: a point some
+	 * way above the face lies that far in from the outer edge on the ribbon's top, and likewise below.
+	 */
+	private wrappedPoint(xPx: number, yPx: number, depth: number) {
+		const over = yPx < 0 ? -yPx : yPx > RIBBON_HEIGHT_PX ? yPx - RIBBON_HEIGHT_PX : 0;
+		if (!over) return this.point(xPx, yPx, depth);
+		const arcPx = PH5_SECTION_PX.left + (this.forwardIsRight ? xPx : PH5_SECTION_PX.width - xPx);
+		const sample = this.sampler.sampleAtOutwardArc(arcPx * this.worldPerPx);
+		const inward = Math.min(over * this.worldPerPx, 2 * this.halfA);
+		return sample.center
+			.clone()
+			.addScaledVector(sample.U, this.halfA + depth - inward)
+			.addScaledVector(sample.upDir, (yPx < 0 ? 1 : -1) * (this.halfB + depth));
+	}
+
+	/**
+	 * The stickers that run off the face, as sheets wrapped over its edge. On the face a sticker shows its picture; past
+	 * the edge, only its outline. Built once their images are in.
+	 */
+	private buildWrappedStickers() {
+		let layer = 0;
+		for (const sticker of STICKER_LIST) {
+			if (!wrapsEdge(sticker)) continue;
+			const [file, cx, cy, w, h, angle] = sticker;
+			const image = this.images.get(STICKER_DIR + file);
+			if (!image) continue;
+			const depth = STICKER_DEPTH * ++layer;
+			const theta = THREE.MathUtils.degToRad(angle);
+			const positions: number[] = [];
+			const overs: number[] = [];
+			const uvs: number[] = [];
+			const index: number[] = [];
+			for (let j = 0; j <= STICKER_GRID; j++) {
+				for (let i = 0; i <= STICKER_GRID; i++) {
+					const u = (i / STICKER_GRID - 0.5) * w;
+					const v = (j / STICKER_GRID - 0.5) * h;
+					const x = cx + u * Math.cos(theta) - v * Math.sin(theta);
+					const y = cy + u * Math.sin(theta) + v * Math.cos(theta);
+					const p = this.wrappedPoint(x, y, depth);
+					positions.push(p.x, p.y, p.z);
+					overs.push(Math.max(-y, y - RIBBON_HEIGHT_PX));
+					uvs.push(i / STICKER_GRID, 1 - j / STICKER_GRID);
+				}
+			}
+			const row = STICKER_GRID + 1;
+			for (let j = 0; j < STICKER_GRID; j++) {
+				for (let i = 0; i < STICKER_GRID; i++) {
+					const p = j * row + i;
+					index.push(p, p + row, p + 1, p + 1, p + row, p + row + 1);
+				}
+			}
+			const geometry = new THREE.BufferGeometry();
+			geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+			geometry.setAttribute('aOver', new THREE.Float32BufferAttribute(overs, 1));
+			geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+			geometry.setIndex(index);
+			this.geometries.push(geometry);
+			const picture = new THREE.Texture(image);
+			picture.needsUpdate = true;
+			const outline = new THREE.CanvasTexture(stickerOutline(image, (STICKER_OUTLINE_PX * image.naturalWidth) / w));
+			for (const texture of [picture, outline]) {
+				texture.anisotropy = 4;
+				this.textures.push(texture);
+			}
+			this.group.add(
+				new THREE.Mesh(geometry, this.material(stickerMaterial(picture, false))),
+				new THREE.Mesh(geometry, this.material(stickerMaterial(outline, true))),
+			);
+		}
+	}
+
 	private buildPolaroids() {
 		const { w, h, border, tape } = PH5_POLAROID;
 		const wpp = this.worldPerPx;
@@ -884,7 +1631,7 @@ export class Ph5Overlay {
 		const { ctx } = this;
 		ctx.setTransform(TEXTURE_SCALE, 0, 0, TEXTURE_SCALE, 0, 0);
 		ctx.fillStyle = BLACK;
-		ctx.fillRect(LABEL_LEFT, 0, PH5_SECTION_PX.width - LABEL_LEFT, RIBBON_HEIGHT_PX);
+		ctx.fillRect(LABEL_LEFT, 0, WALL_LEFT - LABEL_LEFT, RIBBON_HEIGHT_PX);
 
 		const border = PH5_TILE.border;
 		const innerW = PH5_TILE.w - 2 * border;

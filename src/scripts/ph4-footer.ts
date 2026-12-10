@@ -32,14 +32,14 @@ const MARQUEE = {
 
 /** Figma hover 86:9820: a fill of lit dots slides in from the left behind the black label, and leaves the same way. */
 const WIPE_MS = 280;
-/** Like the headline beside the wordmark, dots fade in over this many columns at an edge. */
+/** The hover fill's soft edges span this many columns. */
 const FADE_COLS = 36;
 /** The label's colour cross-fades to the next of the tricolors in a wave from left to right, as the headline accent does. */
 const ACCENT_EVERY_MS = 3200;
 const ACCENT_WAVE_MS = 1400;
 const easeInOut = (t: number) => t * t * (3 - 2 * t);
 
-// The headers' LED shader, plus the hover fill: the label's dots fade in at the strip's ends and its colour fades between
+// The headers' LED shader, plus the hover fill: the label's colour fades between
 // the tricolors; under the fill every cell lights in a continuous tricolor gradient that rides along with the text, and the
 // label turns black. The fill's edge fades too.
 const FOOTER_FRAG_SHADER = /* glsl */ `
@@ -84,12 +84,10 @@ void main() {
 		* (1.0 - smoothstep(uFillRange.y * (1.0 + w) - w, uFillRange.y * (1.0 + w), fx));
 
 	float shiftedX = cell.x + uMarqueeOffset;
-	float screenCol = cell.x;
 	cell.x = mod(shiftedX, uTileSize.x);
 	vec4 sampleCell = texture2D(uCellsMap, (cell + 0.5) / uTileSize);
 	float dotMask = ledDotMask(gridPos, uDotRadius) * innerMask;
 
-	float edgeFade = smoothstep(0.0, uFadeCols, screenCol + 0.5) * smoothstep(0.0, uFadeCols, totalCols - screenCol - 0.5);
 	float waveFront = mix(0.0, 1.22, uAccentProgress);
 	float accentMix = 1.0 - smoothstep(waveFront - 0.22, waveFront, fx);
 	// Inside a PH4 portal the idle strip flips like the Projects header does.
@@ -107,7 +105,7 @@ void main() {
 	float arrowLit = arrowCell.y >= 0.0 && arrowCell.y < uTileSize.y ? texture2D(uArrowMap, (arrowCell + 0.5) / uTileSize).a : 0.0;
 
 	float isText = step(0.5, max(sampleCell.a, arrowLit));
-	float textAlpha = isText * mix(edgeFade, 1.0, fill);
+	float textAlpha = isText;
 	float alpha = max(textAlpha, fill) * dotMask;
 	if (alpha < 0.01) discard;
 	gl_FragColor = vec4(isText > 0.5 ? mix(base, vec3(0.0), fill) : gradient, alpha * projectMosaicEdgeOpacity(gl_FragCoord.xy));

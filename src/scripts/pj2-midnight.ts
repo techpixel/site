@@ -689,6 +689,8 @@ export class Pj2MidnightOverlay {
 		camera: THREE.PerspectiveCamera,
 		renderer: THREE.WebGLRenderer,
 		transitionReveal = 0,
+		/** Only the project the scroll is on may open from facing alone, so windows on other turns or orbited into view stay shut. */
+		focused = true,
 	) {
 		this.tmpWorldCenter.copy(this.midCenterLocal);
 		this.windowMesh.localToWorld(this.tmpWorldCenter);
@@ -703,7 +705,7 @@ export class Pj2MidnightOverlay {
 
 		// Scroll-driven handoffs must not fire when the camera is orbited away from (or behind) the window.
 		const scrollReveal = transitionReveal * THREE.MathUtils.smoothstep(facing, 0.75, 0.9);
-		const reveal = Math.max(scrollReveal, THREE.MathUtils.smoothstep(facing, 0.915, 0.972));
+		const reveal = Math.max(scrollReveal, focused ? THREE.MathUtils.smoothstep(facing, 0.915, 0.972) : 0);
 		this.maskUniforms.uMaskReveal.value = reveal;
 		this.portalFgMaterial.uniforms.uFgOpacity.value =
 			THREE.MathUtils.smoothstep(reveal, 0.2, 0.65);

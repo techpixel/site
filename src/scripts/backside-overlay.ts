@@ -19,7 +19,12 @@ import { PH4_FOOTER_PX } from './ph4-footer';
 import { DVD2_BACKSIDE_SWATCHES, DVD2_GRID, DVD2_SECTION_PX, DVD2_SWATCH_X } from './dvd2-flipdots';
 import {
 	drawSegments,
+	drawTextBlock,
 	loadImage as loadPh5Image,
+	PH5_BIO,
+	PH5_FAVORITES_TITLE,
+	PH5_HEARTS,
+	PH5_PHOTO,
 	PH5_ART,
 	PH5_CARD,
 	PH5_CODE,
@@ -28,8 +33,6 @@ import {
 	PH5_FONT,
 	PH5_LABEL,
 	PH5_LABEL_ORIGIN,
-	PH5_POLAROID,
-	PH5_POLAROIDS,
 	PH5_SECTION_PX,
 	PH5_TILE,
 } from './ph5';
@@ -597,8 +600,9 @@ export class BacksideOverlay {
 		texture.needsUpdate = true;
 	}
 
-	// Figma 61:8533 ("PH5 Backside") and 62:8975 ("PH6 Backside"), mirrored behind PH5: unlit display cells, an outlined art
-	// slot and the Spotify code, the webring card outlined, and the label tiles and polaroids outlined.
+	// Figma 91:9978 (PH5 backside), mirrored behind PH5: the self-portrait's slot outlined (91:10088), the bio and the notes'
+	// title in black and a row of hearts behind the sticky notes, unlit display cells, an outlined art slot and the Spotify code, the webring card outlined, and the
+	// label tiles outlined.
 	private paintPh5(code?: HTMLImageElement | null) {
 		const { canvas, texture, widthPx, heightPx } = this.ph5;
 		const ctx = canvas.getContext('2d');
@@ -607,6 +611,14 @@ export class BacksideOverlay {
 		ctx.scale(canvas.width / widthPx, canvas.height / heightPx);
 		ctx.fillStyle = '#ffffff';
 		ctx.fillRect(0, 0, widthPx, heightPx);
+		ctx.save();
+		ctx.translate(widthPx, 0);
+		ctx.scale(-1, 1);
+		drawTextBlock(ctx, PH5_BIO, '#000000');
+		drawTextBlock(ctx, PH5_FAVORITES_TITLE, '#000000');
+		drawTextBlock(ctx, PH5_HEARTS);
+		ctx.restore();
+		strokeInsetCard(ctx, widthPx - PH5_PHOTO.x - PH5_PHOTO.size, PH5_PHOTO.y, PH5_PHOTO.size, PH5_PHOTO.size, PH5_PHOTO.radius, 4);
 		strokeInsetCard(ctx, widthPx - PH5_ART.x - PH5_ART.size, PH5_ART.y, PH5_ART.size, PH5_ART.size, PH5_ART.radius, 4);
 		if (code) ctx.drawImage(code, widthPx - PH5_CODE.x - PH5_CODE.w, PH5_CODE.y, PH5_CODE.w, PH5_CODE.h);
 		ctx.font = PH5_FONT;
@@ -620,13 +632,6 @@ export class BacksideOverlay {
 
 		strokeInsetCard(ctx, widthPx - PH5_CARD.x - PH5_CARD.size, PH5_CARD.y, PH5_CARD.size, PH5_CARD.size, PH5_CARD.radius, 4);
 
-		for (const { x, y, angle } of PH5_POLAROIDS) {
-			ctx.save();
-			ctx.translate(widthPx - x, y);
-			ctx.rotate((-angle * Math.PI) / 180);
-			strokeInsetCard(ctx, -PH5_POLAROID.w / 2, -PH5_POLAROID.h / 2, PH5_POLAROID.w, PH5_POLAROID.h, 0, 4);
-			ctx.restore();
-		}
 		ctx.lineWidth = PH5_TILE.border;
 		ctx.strokeStyle = '#000000';
 		for (let i = 0; i < PH5_LABEL.length; i++) {
@@ -673,6 +678,7 @@ export class BacksideOverlay {
 		const [code] = await Promise.all([
 			loadPh5Image(PH5_CODE_BACK_URL),
 			document.fonts.load(PH5_FONT, '~').catch(() => []),
+			document.fonts.load(`500 14px "${ALLO_FONT_FAMILY}"`).catch(() => []),
 		]);
 		this.paintPh5(code);
 		this.onUpdate?.();
