@@ -54,8 +54,13 @@ const LETTER_HOVER = {
 	referenceWidth: 238.014,
 	liftPx: 4,
 	// Picks the push direction from where the letter will be this far ahead, so a letter hovered near the midline
-	// pushes the way it's heading rather than back across.
-	lookaheadS: 0.5,
+	// pushes the way it's heading rather than back across. At WAVE_CONFIG.speed, 1s covers letters within about half
+	// the wave's amplitude of the midline.
+	lookaheadS: 1,
+	// Letters in that middle band push less: this fraction of liftPx on the midline, easing up to the full lift by
+	// midBand (as a fraction of the wave's amplitude) and beyond.
+	midLiftFrac: 0.3,
+	midBand: 0.5,
 	hitPadXPx: 4,
 	hitPadYPx: 6,
 	// Once hovered, a letter keeps the hover within this larger pad, so the wave sliding it about under a resting
@@ -342,6 +347,7 @@ export class WordmarkWaveOverlay {
 	private hoveredLetter = -1;
 	// +1 pushes the hovered letter down, -1 up; fixed for the length of the hover.
 	private hoverDirection = 1;
+	private hoverScale = 1;
 	private lastLetterNow = -Infinity;
 	private readonly raycaster = new THREE.Raycaster();
 	private readonly pointer = new THREE.Vector2();
@@ -486,7 +492,12 @@ export class WordmarkWaveOverlay {
 
 	private letterTarget(i: number): number {
 		if (i !== this.hoveredLetter) return 0;
-		return this.hoverDirection * LETTER_HOVER.liftPx * (MORPH.startWordmarkWidth / LETTER_HOVER.referenceWidth);
+		return (
+			this.hoverDirection *
+			this.hoverScale *
+			LETTER_HOVER.liftPx *
+			(MORPH.startWordmarkWidth / LETTER_HOVER.referenceWidth)
+		);
 	}
 
 	/** Picks the letter under the pointer (padded box, like the corner wordmark's hit rects). */
@@ -494,7 +505,11 @@ export class WordmarkWaveOverlay {
 		const letter = this.pickLetter(clientX, clientY, canvas, camera, occluders);
 		if (letter >= 0 && letter !== this.hoveredLetter) {
 			const box = this.letterBoxes[letter];
-			this.hoverDirection = this.waveOffsetAt((box.left + box.right) / 2, LETTER_HOVER.lookaheadS) < 0 ? -1 : 1;
+			const x = (box.left + box.right) / 2;
+			this.hoverDirection = this.waveOffsetAt(x, LETTER_HOVER.lookaheadS) < 0 ? -1 : 1;
+			const amplitude = (this.material.uniforms.uWaveShape.value as THREE.Vector2).x;
+			const fromMid = THREE.MathUtils.smoothstep(Math.abs(this.waveOffsetAt(x)) / amplitude, 0, LETTER_HOVER.midBand);
+			this.hoverScale = THREE.MathUtils.lerp(LETTER_HOVER.midLiftFrac, 1, fromMid);
 		}
 		this.hoveredLetter = letter;
 		return letter >= 0;
