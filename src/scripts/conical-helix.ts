@@ -1266,6 +1266,73 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 	syncProjectPortals();
 	stripeDivider.setScrollAngle(currentScrollAngle, camera);
 
+	const siteWordmarkEl = document.getElementById('site-wordmark');
+	const sectionNavEl = document.getElementById('section-nav');
+	// Once the corner wordmark has faded in (850ms), the first mouse move in the window's top-left ninth that heads for
+	// it (within 45deg of a line to its centre, judged over each 24px of travel) "hovers" each letter in turn as if a
+	// cursor glided across: letters start 83ms apart (crossing the name in ~1s) and each stays hovered for 200ms, so a
+	// few overlap. Hovering a letter for real stops it: letters still to come are skipped, ones already up finish their
+	// lift; hovering one before it triggers skips it entirely. Once per page load.
+	const WORDMARK_SWEEP = { fadeMs: 850, strokePx: 24, maxAimDeg: 45, perLetterMs: 83, hoverMs: 200 } as const;
+	let wordmarkShownAt = Infinity;
+	let sweepStroke: { x: number; y: number } | null = null;
+	const wordmarkSweepTimers: number[] = [];
+	const sweepWordmark = () => {
+		if (!siteWordmarkEl) return;
+		const lifts = [...siteWordmarkEl.querySelectorAll('.site-wordmark-letter')].map((letter, i) =>
+			window.setTimeout(() => {
+				letter.classList.add('is-swept');
+				wordmarkSweepTimers.push(
+					window.setTimeout(() => letter.classList.remove('is-swept'), WORDMARK_SWEEP.hoverMs),
+				);
+			}, i * WORDMARK_SWEEP.perLetterMs),
+		);
+		wordmarkSweepTimers.push(...lifts);
+		// Only the letters' hit rects take pointer events, so this fires on a real letter hover.
+		siteWordmarkEl.addEventListener('pointerover', () => lifts.forEach((t) => window.clearTimeout(t)), {
+			once: true,
+		});
+	};
+	const onWordmarkSweepPointer = (e: PointerEvent) => {
+		if (siteWordmarkEl?.dataset.visible !== 'true') return;
+		if (performance.now() - wordmarkShownAt < WORDMARK_SWEEP.fadeMs) return;
+		if (!sweepStroke) {
+			sweepStroke = { x: e.clientX, y: e.clientY };
+			return;
+		}
+		const dx = e.clientX - sweepStroke.x;
+		const dy = e.clientY - sweepStroke.y;
+		if (Math.hypot(dx, dy) < WORDMARK_SWEEP.strokePx) return;
+		sweepStroke = { x: e.clientX, y: e.clientY };
+		if (e.clientX > innerWidth / 3 || e.clientY > innerHeight / 3) return;
+		// Heading for the wordmark: the stroke within maxAimDeg of the line from the cursor to the wordmark's centre.
+		const box = siteWordmarkEl.getBoundingClientRect();
+		const toX = box.left + box.width / 2 - e.clientX;
+		const toY = box.top + box.height / 2 - e.clientY;
+		const cos = (dx * toX + dy * toY) / (Math.hypot(dx, dy) * Math.hypot(toX, toY) || 1);
+		if (cos < Math.cos((WORDMARK_SWEEP.maxAimDeg * Math.PI) / 180)) return;
+		window.removeEventListener('pointermove', onWordmarkSweepPointer);
+		sweepWordmark();
+	};
+	if (matchMedia('(hover: hover)').matches && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+		window.addEventListener('pointermove', onWordmarkSweepPointer, { passive: true });
+		// Hovering a letter before the sweep has triggered means they've found it; skip the sweep altogether.
+		siteWordmarkEl?.addEventListener(
+			'pointerover',
+			() => window.removeEventListener('pointermove', onWordmarkSweepPointer),
+			{ once: true },
+		);
+	}
+	// The corner wordmark and section nav fade in from halfway through the banner's shrink, wherever the coil is scrolled.
+	const showSiteChrome = () => {
+		if (siteWordmarkEl) {
+			siteWordmarkEl.dataset.visible = 'true';
+			siteWordmarkEl.setAttribute('aria-hidden', 'false');
+			wordmarkShownAt = performance.now();
+		}
+		if (sectionNavEl) sectionNavEl.dataset.visible = 'true';
+	};
+
 	// Morphing white banner (Figma 14:434 -> 17:541) with shader-animated wordmark & dot color cycle
 	const wordmarkWave = new WordmarkWaveOverlay(
 		renderer,
@@ -1274,6 +1341,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		COIL_CONFIG.faceHeight,
 		(now) => headlineDotMatrix.start(now),
 		(now) => scrollHint.start(now),
+		showSiteChrome,
 	);
 	helixGroup.add(wordmarkWave.mesh);
 
@@ -1398,30 +1466,6 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 	const pitchPerRad =
 		COIL_CONFIG.height / (Math.PI * 2 * Math.max(0.5, COIL_CONFIG.turns));
 
-	// Show the site wordmark when the start of the social links faces the camera.
-	const socialLinksArc = PH2_SECTION_PX.left * COIL_CONFIG.faceHeight / RIBBON_HEIGHT_PX;
-	const { center } = data.outwardSampler.sampleAtOutwardArc(socialLinksArc);
-	const delta = Math.atan2(center.x, center.z) - THREE.MathUtils.degToRad(CAMERA_CONFIG.startRot);
-	const wordmarkExitAngle = THREE.MathUtils.clamp(
-		Math.atan2(Math.sin(delta), Math.cos(delta)) * scrollDirSign,
-		0,
-		maxScrollAngle,
-	);
-	const siteWordmarkEl = document.getElementById('site-wordmark');
-	// The section nav fades in along with the corner wordmark, once the banner's wordmark has scrolled past.
-	const sectionNavEl = document.getElementById('section-nav');
-	let siteWordmarkVisible = false;
-	const syncSiteWordmark = () => {
-		const visible = currentScrollAngle >= wordmarkExitAngle;
-		if (visible === siteWordmarkVisible) return;
-		siteWordmarkVisible = visible;
-		if (siteWordmarkEl) {
-			siteWordmarkEl.dataset.visible = visible ? 'true' : 'false';
-			siteWordmarkEl.setAttribute('aria-hidden', visible ? 'false' : 'true');
-		}
-		if (sectionNavEl) sectionNavEl.dataset.visible = visible ? 'true' : 'false';
-	};
-	syncSiteWordmark();
 
 	const scrollToAngle = (angle: number) => {
 		targetScrollAngle = THREE.MathUtils.clamp(angle, 0, maxScrollAngle);
@@ -1796,6 +1840,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		updateCursorPill(null, 0, 0);
 		updateCardPopover(null, true);
 		ph4Portal.setHover(null);
+		wordmarkWave.clearHover();
 		dvd2?.clearHover();
 		ph4Footer?.setHover(false);
 		htmlRibbon?.handlePointerLeave();
@@ -1849,7 +1894,6 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			const step = Math.abs(diff) > 1e-4 ? diff * (1 - Math.pow(0.88, dt * 60)) : diff;
 			currentScrollAngle += step;
 			scrollRadPerSec = step / dt;
-			syncSiteWordmark();
 			sectionNav.update(currentScrollAngle);
 			const ramp = (start: number, end: number) => THREE.MathUtils.smoothstep(currentScrollAngle, start, end);
 			wordmarkWave.setScrollAngle(currentScrollAngle);
@@ -2096,7 +2140,10 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		outwardMaterial.dispose();
 		otherFacesMaterial.dispose();
 		wireframeDepthMaterial.dispose();
+			wordmarkWave.hover(...hoverArgs);
 		edgeMaterial.dispose();
 		renderer.dispose();
 	};
 }
+		window.removeEventListener('pointermove', onWordmarkSweepPointer);
+		wordmarkSweepTimers.forEach((t) => window.clearTimeout(t));

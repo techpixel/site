@@ -22,6 +22,7 @@ const MORPH = {
 	shrinkStartMs: 830, // Overlap shrink with the dot morph so the full banner doesn't linger
 	durationMs: 850,
 	revealHeadlineAt: 0.22, // Start dot-matrix slide-in as the card edge sweeps across the headline
+	revealChromeAt: 0.5, // Start the corner wordmark & section nav fade halfway through the shrink
 } as const;
 
 const SCROLL_EXTEND = {
@@ -43,6 +44,59 @@ const WAVE_CONFIG = {
 	period: 105,
 	speed: 0.55,
 } as const;
+
+// Hovering a letter pushes it further along the wave, like the corner wordmark in index.astro: letters on the top
+// half rise, letters on the bottom half drop, all by the same amount. (Slope or motion based pushes fight either the
+// visible bend or the travelling wave; this just deepens the wave locally.) The direction is picked once on hover in
+// and held, so every hover lifts the same however the moving wave shifts under the cursor; the spring only shows on
+// hover in and out. Sizes are in the corner wordmark's 238px-wide px and scale with the wordmark.
+const LETTER_HOVER = {
+	referenceWidth: 238.014,
+	liftPx: 4,
+	// Picks the push direction from where the letter will be this far ahead, so a letter hovered near the midline
+	// pushes the way it's heading rather than back across.
+	lookaheadS: 0.5,
+	hitPadXPx: 4,
+	hitPadYPx: 6,
+	// Once hovered, a letter keeps the hover within this larger pad, so the wave sliding it about under a resting
+	// cursor doesn't drop and re-catch the hover (each of which would replay the spring as a snap).
+	stickyPadYPx: 16,
+	// Roughly matches the corner wordmark's CSS overshoot.
+	stiffness: 320,
+	damping: 20,
+} as const;
+
+type LetterBox = { left: number; right: number; top: number; bottom: number };
+
+// Bounds of each glyph path (absolute M/L/H/V/C/Z) in SVG units.
+function pathBounds(d: string): LetterBox {
+	const tokens = d.match(/[MLHVCZ]|-?\d*\.?\d+(?:e-?\d+)?/g) ?? [];
+	const xs: number[] = [];
+	const ys: number[] = [];
+	let cmd = '';
+	let x = 0;
+	let y = 0;
+	for (let i = 0; i < tokens.length; ) {
+		if (/[A-Z]/.test(tokens[i])) cmd = tokens[i++];
+		if (cmd === 'Z') continue;
+		if (cmd === 'H') x = Number(tokens[i++]);
+		else if (cmd === 'V') y = Number(tokens[i++]);
+		else {
+			// C's two control points bound the curve, so they count towards the box too.
+			const pairs = cmd === 'C' ? 3 : 1;
+			for (let k = 0; k < pairs; k++) {
+				x = Number(tokens[i++]);
+				y = Number(tokens[i++]);
+				xs.push(x);
+				ys.push(y);
+			}
+			continue;
+		}
+		xs.push(x);
+		ys.push(y);
+	}
+	return { left: Math.min(...xs), right: Math.max(...xs), top: Math.min(...ys), bottom: Math.max(...ys) };
+}
 
 // Color cycle from Figma 0:1 palette (#ffffff, C2 #eb8996, C1 #f8bdaf, C3 #4f7995)
 // Ink colors match Figma mix-blend-overlay of #000000 on each colored card (exact 17:525 match)
@@ -95,6 +149,8 @@ uniform vec3 uPrevBg;
 uniform vec3 uPrevInk;
 uniform vec3 uNextBg;
 uniform vec3 uNextInk;
+uniform float uLetterEdges[LETTER_COUNT + 1];
+uniform float uLetterLift[LETTER_COUNT];
 varying vec2 vUv;
 
 void main() {
@@ -136,6 +192,10 @@ void main() {
 	// Invert the vertical displacement to sample the original glyph mask.
 	float waveX = wmLocal.x + 0.5 * uBaseWordmarkWidth;
 	wmLocal.y -= uWaveShape.x * sin(waveX / uWaveShape.y - uWavePhase);
+	// Hovered letters' extra push along the wave (displacement is vertical, so x still picks the letter).
+	for (int i = 0; i < LETTER_COUNT; i++) {
+		if (wmLocal.x >= uLetterEdges[i] && wmLocal.x < uLetterEdges[i + 1]) wmLocal.y -= uLetterLift[i];
+	}
 	vec2 wmUv = vec2(
 		wmLocal.x / uWaveCanvasSize.x + 0.5,
 		0.5 - wmLocal.y / uWaveCanvasSize.y
@@ -249,6 +309,7 @@ export class WordmarkWaveOverlay {
 	private readonly reducedMotion: boolean;
 	private readonly onMorphReveal?: (now: number) => void;
 	private readonly onMorphDone?: (now: number) => void;
+	private readonly onMorphMidway?: (now: number) => void;
 	private disposed = false;
 	private waveTime = 0;
 	private nextWaveFrame = 0;
@@ -260,6 +321,7 @@ export class WordmarkWaveOverlay {
 	private introColorDone = false;
 	private morphDone = false;
 	private revealFired = false;
+	private midwayFired = false;
 	private doneFired = false;
 	private colorIdx = 0;
 	private readonly colorState = {
@@ -272,6 +334,17 @@ export class WordmarkWaveOverlay {
 	private scrollDrivingDots = false;
 	private scrollDotAnchor = 0;
 	private lastDotNow = -Infinity;
+	// Letter boxes in the wordmark's centred base px (y down), plus hit columns that meet halfway between letters.
+	private readonly letterBoxes: LetterBox[] = [];
+	private readonly letterEdges: number[] = [];
+	private readonly letterLift: number[] = [];
+	private readonly letterVelocity: number[] = [];
+	private hoveredLetter = -1;
+	// +1 pushes the hovered letter down, -1 up; fixed for the length of the hover.
+	private hoverDirection = 1;
+	private lastLetterNow = -Infinity;
+	private readonly raycaster = new THREE.Raycaster();
+	private readonly pointer = new THREE.Vector2();
 
 	constructor(
 		_renderer: THREE.WebGLRenderer,
@@ -280,9 +353,11 @@ export class WordmarkWaveOverlay {
 		faceHeight: number,
 		onMorphReveal?: (now: number) => void,
 		onMorphDone?: (now: number) => void,
+		onMorphMidway?: (now: number) => void,
 	) {
 		this.onMorphReveal = onMorphReveal;
 		this.onMorphDone = onMorphDone;
+		this.onMorphMidway = onMorphMidway;
 		this.reducedMotion =
 			typeof matchMedia === 'function' &&
 			matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -306,6 +381,22 @@ export class WordmarkWaveOverlay {
 				ctx.fill(new Path2D(path.getAttribute('d') ?? ''));
 			}
 		}
+
+		for (const path of svg.querySelectorAll('path')) {
+			const b = pathBounds(path.getAttribute('d') ?? '');
+			const toX = (v: number) => v * fit - MORPH.startWordmarkWidth / 2;
+			const toY = (v: number) => (v - svgHeight / 2) * fit;
+			this.letterBoxes.push({ left: toX(b.left), right: toX(b.right), top: toY(b.top), bottom: toY(b.bottom) });
+			this.letterLift.push(0);
+			this.letterVelocity.push(0);
+		}
+		const hoverScale = MORPH.startWordmarkWidth / LETTER_HOVER.referenceWidth;
+		const boxes = this.letterBoxes;
+		this.letterEdges.push(boxes[0].left - LETTER_HOVER.hitPadXPx * hoverScale);
+		for (let i = 1; i < boxes.length; i++) {
+			this.letterEdges.push((boxes[i - 1].right + boxes[i].left) / 2);
+		}
+		this.letterEdges.push(boxes[boxes.length - 1].right + LETTER_HOVER.hitPadXPx * hoverScale);
 
 		this.texture = new THREE.CanvasTexture(canvas);
 		this.texture.generateMipmaps = false;
@@ -334,6 +425,7 @@ export class WordmarkWaveOverlay {
 		this.material = new THREE.ShaderMaterial({
 			vertexShader: VERT_SHADER,
 			fragmentShader: FRAG_SHADER,
+			defines: { LETTER_COUNT: this.letterBoxes.length },
 			transparent: true,
 			depthWrite: false,
 			uniforms: {
@@ -359,6 +451,8 @@ export class WordmarkWaveOverlay {
 				uPrevInk: { value: initPrev.ink.clone() },
 				uNextBg: { value: initNext.bg.clone() },
 				uNextInk: { value: initNext.ink.clone() },
+				uLetterEdges: { value: this.letterEdges },
+				uLetterLift: { value: this.letterLift },
 			},
 		});
 
@@ -374,7 +468,104 @@ export class WordmarkWaveOverlay {
 	}
 
 	needsAnimation(visible: boolean): boolean {
-		return !this.morphDone || !this.revealFired || (visible && !this.reducedMotion);
+		return (
+			!this.morphDone ||
+			!this.revealFired ||
+			(visible && !this.reducedMotion) ||
+			this.letterLift.some((v, i) => v !== this.letterTarget(i))
+		);
+	}
+
+	// Wave displacement (base px, y down) at a wordmark-local x, as the shader draws it.
+	private waveOffsetAt(x: number, aheadS = 0): number {
+		const u = this.material.uniforms;
+		const shape = u.uWaveShape.value as THREE.Vector2;
+		const phase = (u.uWavePhase.value as number) + (this.reducedMotion ? 0 : aheadS * WAVE_CONFIG.speed);
+		return shape.x * Math.sin((x + 0.5 * MORPH.startWordmarkWidth) / shape.y - phase);
+	}
+
+	private letterTarget(i: number): number {
+		if (i !== this.hoveredLetter) return 0;
+		return this.hoverDirection * LETTER_HOVER.liftPx * (MORPH.startWordmarkWidth / LETTER_HOVER.referenceWidth);
+	}
+
+	/** Picks the letter under the pointer (padded box, like the corner wordmark's hit rects). */
+	hover(clientX: number, clientY: number, canvas: HTMLCanvasElement, camera: THREE.Camera, occluders: THREE.Object3D[]): boolean {
+		const letter = this.pickLetter(clientX, clientY, canvas, camera, occluders);
+		if (letter >= 0 && letter !== this.hoveredLetter) {
+			const box = this.letterBoxes[letter];
+			this.hoverDirection = this.waveOffsetAt((box.left + box.right) / 2, LETTER_HOVER.lookaheadS) < 0 ? -1 : 1;
+		}
+		this.hoveredLetter = letter;
+		return letter >= 0;
+	}
+
+
+	clearHover() {
+		this.hoveredLetter = -1;
+	}
+
+	private pickLetter(clientX: number, clientY: number, canvas: HTMLCanvasElement, camera: THREE.Camera, occluders: THREE.Object3D[]): number {
+		if (!this.morphDone || this.disposed) return -1;
+		const rect = canvas.getBoundingClientRect();
+		if (!rect.width || !rect.height) return -1;
+		this.pointer.set((clientX - rect.left) / rect.width * 2 - 1, 1 - (clientY - rect.top) / rect.height * 2);
+		this.raycaster.setFromCamera(this.pointer, camera);
+		const [hit] = this.raycaster.intersectObject(this.mesh);
+		if (!hit?.uv) return -1;
+		const [occluder] = this.raycaster.intersectObjects(occluders, false);
+		if (occluder && occluder.distance < hit.distance - 1e-4) return -1;
+
+		const u = this.material.uniforms;
+		const px = hit.uv.x * MORPH.startCardWidth;
+		const py = (1 - hit.uv.y) * MORPH.height;
+		if (px > (u.uCardWidth.value as number)) return -1;
+		const s = (u.uWordmarkWidth.value as number) / MORPH.startWordmarkWidth;
+		const x = (px - (u.uWordmarkCenterX.value as number)) / s;
+		// Unlifted (but wave-displaced) letter box, so the hover push itself never moves a letter off the cursor.
+		const y = (py - MORPH.height * 0.5) / s - this.waveOffsetAt(x);
+		const pad = LETTER_HOVER.hitPadYPx * (MORPH.startWordmarkWidth / LETTER_HOVER.referenceWidth);
+		const stickyPad = LETTER_HOVER.stickyPadYPx * (MORPH.startWordmarkWidth / LETTER_HOVER.referenceWidth);
+		for (let i = 0; i < this.letterBoxes.length; i++) {
+			if (x < this.letterEdges[i] || x >= this.letterEdges[i + 1]) continue;
+			const box = this.letterBoxes[i];
+			const p = i === this.hoveredLetter ? stickyPad : pad;
+			return y >= box.top - p && y <= box.bottom + p ? i : -1;
+		}
+		return -1;
+	}
+
+	// Springs each letter towards its hover lift; reduced motion snaps straight there.
+	private updateLetters(now: number): boolean {
+		const dt = this.lastLetterNow >= 0 ? Math.min(Math.max(0, now - this.lastLetterNow), 33) / 1000 : 0;
+		this.lastLetterNow = now;
+		let dirty = false;
+		for (let i = 0; i < this.letterLift.length; i++) {
+			const target = this.letterTarget(i);
+			let lift = this.letterLift[i];
+			let vel = this.letterVelocity[i];
+			if (lift === target && vel === 0) continue;
+			if (this.reducedMotion) {
+				lift = target;
+				vel = 0;
+			} else {
+				// Fixed substeps keep the spring stable on slow frames.
+				const steps = Math.ceil(dt / (1 / 240));
+				const h = steps ? dt / steps : 0;
+				for (let k = 0; k < steps; k++) {
+					vel += (LETTER_HOVER.stiffness * (target - lift) - LETTER_HOVER.damping * vel) * h;
+					lift += vel * h;
+				}
+				if (Math.abs(target - lift) < 0.01 && Math.abs(vel) < 0.1) {
+					lift = target;
+					vel = 0;
+				}
+			}
+			this.letterLift[i] = lift;
+			this.letterVelocity[i] = vel;
+			dirty = true;
+		}
+		return dirty;
 	}
 
 	get cardRightPx(): number {
@@ -536,6 +727,10 @@ export class WordmarkWaveOverlay {
 					this.revealFired = true;
 					this.onMorphReveal?.(now);
 				}
+				if (!this.midwayFired && rawP >= MORPH.revealChromeAt) {
+					this.midwayFired = true;
+					this.onMorphMidway?.(now);
+				}
 				if (rawP >= 1 && this.introColorDone) {
 					this.morphDone = true;
 					this.dotTimerMs = 0;
@@ -550,6 +745,10 @@ export class WordmarkWaveOverlay {
 			if (!this.revealFired) {
 				this.revealFired = true;
 				this.onMorphReveal?.(now);
+			}
+			if (!this.midwayFired) {
+				this.midwayFired = true;
+				this.onMorphMidway?.(now);
 			}
 			if (!this.doneFired) {
 				this.doneFired = true;
@@ -605,6 +804,8 @@ export class WordmarkWaveOverlay {
 				}
 			}
 		}
+
+		if (this.updateLetters(now)) dirty = true;
 
 		// 3. Ambient 30fps wave morph (clamped dt so pausing/scrolling never snaps)
 		if (!visible) {
