@@ -1,10 +1,12 @@
-// Figma 120:11063 ("Personal Website 2027"): the left section nav. A heading or item turns black only while its own
+// Figma 130:278 ("Personal Website 2027"): the left section nav. A heading or item turns black only while its own
 // phase faces the camera; clicking one scrolls the coil to it, holding the highlight on it until the coil arrives.
-// The three-line marks after each section stand for the dividers between phases (PH2, DVD1, DVD2, DVD4); while one faces
-// the camera its lines turn black one by one, top to bottom, as it scrolls past.
+// The five-tick marks after each section stand for the dividers between phases (PH2, DVD1, DVD2, DVD4); while one faces
+// the camera its ticks turn black one by one, left to right, as it scrolls past.
 
 /** A jump has arrived once the scroll angle is this close to its target (radians). */
 const ARRIVED = 0.02;
+/** Ticks in each divider mark; they light one by one across the divider's span. */
+const DIVIDER_TICKS = 5;
 
 export interface SectionNavItem {
 	id: string;
@@ -88,7 +90,7 @@ export class SectionNav {
 				if (divider >= 0) {
 					const start = sections[divider].end;
 					const progress = (angle - start) / Math.max(1e-6, dividerEnd(divider) - start);
-					lines = Math.min(3, Math.floor(progress * 3) + 1);
+					lines = Math.min(DIVIDER_TICKS, Math.floor(progress * DIVIDER_TICKS) + 1);
 				}
 			}
 		}

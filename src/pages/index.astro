@@ -64,6 +64,15 @@ const navSections = [
 				font-display: swap;
 			}
 
+			/* Figma's nav cut: Allo Variable at opsz 32, wght 500, ROND 24 (lighter and squarer than the text-size Medium). */
+			@font-face {
+				font-family: 'Allo Nav';
+				src: url('/fonts/allo-nav.ttf') format('truetype');
+				font-weight: 500;
+				font-style: normal;
+				font-display: swap;
+			}
+
 			@font-face {
 				font-family: 'DSEG14 Classic';
 				src: url('/fonts/dseg14-classic.ttf') format('truetype');
@@ -128,14 +137,15 @@ const navSections = [
 				clip-path: inset(50%);
 			}
 
-			/* Figma 86:9709 / 120:11063: the bottom-left corner, lined up with the wordmark's left edge. */
+			/* Figma 86:9709 / 130:278: the bottom-left corner, lined up with the wordmark's left edge. */
 			.section-nav {
 				position: fixed;
 				bottom: 24px;
 				left: 24px;
 				z-index: 15;
-				font-family: 'Allo', -apple-system, BlinkMacSystemFont, sans-serif;
+				font-family: 'Allo Nav', 'Allo', -apple-system, BlinkMacSystemFont, sans-serif;
 				font-weight: 500;
+				-webkit-font-smoothing: antialiased;
 				opacity: 0;
 				visibility: hidden;
 				transition:
@@ -159,7 +169,7 @@ const navSections = [
 			.section-nav-list {
 				display: flex;
 				flex-direction: column;
-				gap: 16px;
+				gap: 14px;
 				width: 108px;
 			}
 
@@ -190,12 +200,12 @@ const navSections = [
 				text-box: trim-both cap alphabetic;
 			}
 
-			/* Figma 120:11063: headings sit flush left in grey; the current one turns black. */
+			/* Figma 130:278: headings sit flush left in grey; the current one turns black. */
 			.section-nav-section {
 				padding: 0;
 				font-size: 16px;
 				line-height: normal;
-				color: #7c7c7c;
+				color: #929292;
 				transition: color 200ms ease-out;
 			}
 
@@ -223,27 +233,27 @@ const navSections = [
 				color: #000000;
 			}
 
-			/* The three lines between sections stand for the divider between those phases: PH2, DVD1, DVD2, then DVD4. */
+			/* The five ticks between sections stand for the divider between those phases: PH2, DVD1, DVD2, then DVD4. */
 			.section-nav-divider {
 				height: 12px;
 			}
 
 			.section-nav-divider svg {
 				display: block;
-				margin: -0.875px 0;
-				overflow: visible;
 			}
 
 			.section-nav-divider path {
-				stroke: #929292;
-				stroke-width: 1.75;
+				stroke: #7c7c7c;
+				stroke-width: 1.5;
 				transition: stroke 200ms ease-out;
 			}
 
-			/* While its divider faces the camera, the lines turn black one by one, top to bottom. */
-			.section-nav-divider[data-lines] path:nth-child(1),
-			.section-nav-divider[data-lines='2'] path:nth-child(2),
-			.section-nav-divider[data-lines='3'] path {
+			/* While its divider faces the camera, the ticks turn black one by one, left to right. */
+			.section-nav-divider[data-lines='1'] path:nth-child(-n + 1),
+			.section-nav-divider[data-lines='2'] path:nth-child(-n + 2),
+			.section-nav-divider[data-lines='3'] path:nth-child(-n + 3),
+			.section-nav-divider[data-lines='4'] path:nth-child(-n + 4),
+			.section-nav-divider[data-lines='5'] path {
 				stroke: #000000;
 			}
 
@@ -673,10 +683,12 @@ const navSections = [
 						)}
 					</li>
 					<li class="section-nav-divider" data-nav-divider aria-hidden="true">
-						<svg width="22" height="13.75" viewBox="0 0 22 13.75" fill="none">
-							<path d="M0 0.875H22" />
-							<path d="M0 6.75255H22" />
-							<path d="M0 12.875H22" />
+						<svg width="26" height="12" viewBox="0 0 26 12" fill="none">
+							<path d="M2 0V12" />
+							<path d="M7.5 0V12" />
+							<path d="M13 0V12" />
+							<path d="M18.5 0V12" />
+							<path d="M24 0V12" />
 						</svg>
 					</li>
 				))}
