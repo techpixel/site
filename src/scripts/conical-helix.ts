@@ -38,21 +38,9 @@ import { PH4_FOOTER_PX, Ph4FooterOverlay } from './ph4-footer';
 import { Ph4Popover } from './ph4-popover';
 import { Ph4Portal } from './ph4-portal';
 import { DVD2_SECTION_PX, Dvd2FlipDotsOverlay } from './dvd2-flipdots';
-import { PH5_SECTION_PX, PH5_SONG_PX, Ph5Overlay } from './ph5';
-import { DVD4_SECTION_PX, Dvd4Overlay } from './dvd4-photo';
+import { PH5_SECTION_PX, Ph5Overlay } from './ph5';
 import { SectionNav } from './section-nav';
 
-// DVD4's reveal starts this far (in scroll radians) before the strip centers, and runs for DVD4_REVEAL_RAD.
-const DVD4_REVEAL_LEAD_RAD = 0.8;
-const DVD4_REVEAL_RAD = 1.4;
-// PH5's text slides in once the strip is within PH5_SLIDE_GATE_RAD of center and its display is within
-// PH5_SLIDE_ENTER_NDC of the screen center (-1..1 across the viewport); it slides out to the right when the display
-// drifts past PH5_SLIDE_EXIT_NDC or the strip is more than PH5_SLIDE_EXIT_RAD away. Screen position alone can't decide
-// this: a different turn of the coil can put the strip at the same x.
-const PH5_SLIDE_GATE_RAD = 1;
-const PH5_SLIDE_EXIT_RAD = 1.6;
-const PH5_SLIDE_ENTER_NDC = 0.4;
-const PH5_SLIDE_EXIT_NDC = 0.45;
 // The section nav's "Personal" lands with this much of PH5 (its photo and bio) past the front of the coil.
 const PH5_INTRO_FOCUS_PX = 650;
 // Width of each PH3 card (Hack Club, Purdue Hackers), for the nav's jump to its center.
@@ -1131,14 +1119,6 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		requestRender,
 	);
 	helixGroup.add(ph5.mesh, ph5.group);
-	const dvd4 = new Dvd4Overlay(
-		data.outwardSampler,
-		COIL_CONFIG.radialThickness,
-		COIL_CONFIG.faceHeight,
-		projectMaskUniforms,
-		requestRender,
-	);
-	helixGroup.add(dvd4.mesh);
 	const projectsHeader = new SectionHeaderOverlay(
 		{
 			label: 'PROJECTS',
@@ -1208,13 +1188,10 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 	// The blackout runs while DVD2's section scrolls past: from its left edge to its right.
 	const flipDotsBlackoutStartAngle = flipDotsCenterAngle - DVD2_SECTION_PX.width / 2 / RIBBON_PX_PER_RAD;
 	const ph5CenterAngle = angleAfterLastProject(PH5_SECTION_PX.left + PH5_SECTION_PX.width / 2);
-	// The song's text slides on the song's own span of the strip, not on the strip's middle.
-	const ph5SongCenterAngle = angleAfterLastProject(PH5_SONG_PX.left + PH5_SONG_PX.width / 2);
-	const dvd4CenterPx = DVD4_SECTION_PX.left + DVD4_SECTION_PX.width / 2;
-	const dvd4CenterAngle = angleAfterLastProject(dvd4CenterPx);
+	const ph5CenterPx = PH5_SECTION_PX.left + PH5_SECTION_PX.width / 2;
 	// Scroll angle at which the very end of the ribbon faces the camera.
-	const ribbonEndAngle = dvd4CenterAngle +
-		(data.outwardSampler.totalOutwardLength * RIBBON_HEIGHT_PX / COIL_CONFIG.faceHeight - dvd4CenterPx) / RIBBON_PX_PER_RAD;
+	const ribbonEndAngle = ph5CenterAngle +
+		(data.outwardSampler.totalOutwardLength * RIBBON_HEIGHT_PX / COIL_CONFIG.faceHeight - ph5CenterPx) / RIBBON_PX_PER_RAD;
 	const morphScrollAngle = firstProjectAngle - firstProjectStartAngle;
 	const morphProgress = (startAngle: number) =>
 		THREE.MathUtils.clamp((currentScrollAngle - startAngle) / morphScrollAngle, 0, 1);
@@ -1807,11 +1784,6 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 				ph4Footer.open();
 				return;
 			}
-			const webringHit = e.button === 0 ? ph5.hitTest(...clickArgs) : null;
-			if (webringHit) {
-				ph5.open(webringHit);
-				return;
-			}
 			if (
 				!socialStickers.handleClick(...clickArgs) &&
 				!projectPortals.some(({ portal }) => portal.handleClick(...clickArgs)) &&
@@ -1878,7 +1850,6 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 	let stripesVisible = false;
 	let dvd2Visible = false;
 	let flipDotsVisible = false;
-	let ph5Revealed = false;
 	let ph5OnScreen = false;
 	function animate(now: number) {
 		rafId = null;
@@ -1959,21 +1930,9 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		flipDots.setLooping(flipDotsVisible);
 		flipDots.setBlackout((currentScrollAngle - flipDotsBlackoutStartAngle) * RIBBON_PX_PER_RAD / DVD2_SECTION_PX.width);
 		if (flipDots.update()) needsRender = true;
-		// DVD4's pixels sweep in from the top left once the strip is part-way into view.
-		if (dvd4.setProgress((currentScrollAngle - (dvd4CenterAngle - DVD4_REVEAL_LEAD_RAD)) / DVD4_REVEAL_RAD)) needsRender = true;
-		// PH5's text slides in from the display's left edge when the song nears center and out to the right when it leaves.
-		const ph5Offset = Math.abs(currentScrollAngle - ph5SongCenterAngle);
-		const ph5Ndc = Math.abs(ph5.displayNdcX(camera));
-		ph5.setVisible(
-			ph5Revealed
-				? ph5Offset < PH5_SLIDE_EXIT_RAD && ph5Ndc < PH5_SLIDE_EXIT_NDC
-				: ph5Offset < PH5_SLIDE_GATE_RAD && ph5Ndc < PH5_SLIDE_ENTER_NDC,
-			now,
-		);
-		ph5Revealed = ph5.isVisible;
 		ph5.setOnScreen(ph5OnScreen);
 		ph5.setWind(scrollRadPerSec);
-		if (ph5.update(now, dt)) needsRender = true;
+		if (ph5.update(dt)) needsRender = true;
 		if (wordmarkWave.update(now, waveVisible)) needsRender = true;
 		syncWordmarkClip();
 
@@ -1992,11 +1951,11 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 				? ph3Cards.handlePointerMove(...hoverArgs)
 				: null;
 			const dvd2Surface = dvd2?.hitTest(...hoverArgs);
-			const webringHovered = ph5.hover(...hoverArgs) !== null;
+			ph5.hover(...hoverArgs);
 			const footerHovered = ph4Footer?.hitTest(...hoverArgs) === true;
 			ph4Footer?.setHover(footerHovered);
 			const overlayHovered = stickerLabel !== null || projectHovered || cardHover !== null ||
-				Boolean(dvd2Surface) || webringHovered || footerHovered || flipDots.hitTest(...hoverArgs) !== null || ph3Papers.hitTest(...hoverArgs);
+				Boolean(dvd2Surface) || footerHovered || flipDots.hitTest(...hoverArgs) !== null || ph3Papers.hitTest(...hoverArgs);
 			const stripesHovered =
 				!overlayHovered && stripeDivider.handleHover(...hoverArgs);
 			const ribbonHovered =
@@ -2130,7 +2089,6 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		dvd2?.dispose();
 		flipDots.dispose();
 		ph5.dispose();
-		dvd4.dispose();
 		ph4Portal.dispose();
 		ph4Popover.hide();
 		for (const { portal } of projectPortals) portal.dispose();
