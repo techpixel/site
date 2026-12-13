@@ -17,7 +17,7 @@ import { PJ3_LEFT_PX, PJ3_WIDTH_PX } from './pj3-bloom';
 import { PH4_SECTION_PX } from './ph4-bento';
 import { PH4_FOOTER_PX } from './ph4-footer';
 import { DVD2_BACKSIDE_SWATCHES, DVD2_GRID, DVD2_SECTION_PX, DVD2_SWATCH_X } from './dvd2-flipdots';
-import { drawTextBlock, PH5_BIO, PH5_FAVORITES_TITLE, PH5_HEARTS, PH5_INTRO_WIDTH_PX, PH5_PHOTO, PH5_SECTION_PX } from './ph5';
+import { drawTextBlock, loadImage as loadPh5Image, paintPh6Backside, PH5_BIO, PH5_INTRO_WIDTH_PX, PH5_PHOTO, PH5_SECTION_PX, PH6_BACKSIDE_CODE_URL } from './ph5';
 import { PJ4_LEFT_PX, PJ4_WIDTH_PX } from './pj4-warp';
 import {
 	PH1_WIDTH_PX,
@@ -587,9 +587,9 @@ export class BacksideOverlay {
 		texture.needsUpdate = true;
 	}
 
-	// Figma 91:9978 (PH5 backside), mirrored behind PH5: the self-portrait's slot outlined (91:10088), and the bio and the
-	// notes' title in black, with a row of hearts behind the sticky notes. The rest is white.
-	private paintPh5() {
+	// Figma 166:1541 (PH5 backside), mirrored behind PH5: the self-portrait's slot outlined and the bio in black; then
+	// PH6's (166:1544), drawn by ph5.ts once its fonts and the Spotify code have loaded. The rest is white.
+	private paintPh5(code: HTMLImageElement | null = null, fontsReady = false) {
 		const { canvas, texture, widthPx, heightPx } = this.ph5;
 		const ctx = canvas.getContext('2d');
 		if (!ctx) return;
@@ -601,8 +601,8 @@ export class BacksideOverlay {
 		ctx.translate(widthPx, 0);
 		ctx.scale(-1, 1);
 		drawTextBlock(ctx, PH5_BIO, '#000000');
-		drawTextBlock(ctx, PH5_FAVORITES_TITLE, '#000000');
-		drawTextBlock(ctx, PH5_HEARTS);
+		// PH6 (Figma 166:1544): the favourite things frozen mid-morph and the album panel, in black.
+		if (fontsReady) paintPh6Backside(ctx, code);
 		ctx.restore();
 		strokeInsetCard(ctx, widthPx - PH5_PHOTO.x - PH5_PHOTO.size, PH5_PHOTO.y, PH5_PHOTO.size, PH5_PHOTO.size, PH5_PHOTO.radius, 4);
 		ctx.restore();
@@ -610,12 +610,14 @@ export class BacksideOverlay {
 	}
 
 	private async loadPh5Assets() {
-		await Promise.all([
-			document.fonts.load(`23.297px "${LUMINATOR_FONT_FAMILY}"`, 'RANDOM').catch(() => []),
+		const [code] = await Promise.all([
+			loadPh5Image(PH6_BACKSIDE_CODE_URL),
+			document.fonts.load(`48px "${LUMINATOR_FONT_FAMILY}"`, 'RANDOM').catch(() => []),
+			document.fonts.load('16px "Luminator 4X7"').catch(() => []),
 			// PH5's bio draws in its own Allo cut (ph5.ts).
 			document.fonts.load('500 14px "Allo About"').catch(() => []),
 		]);
-		this.paintPh5();
+		this.paintPh5(code, true);
 		this.onUpdate?.();
 	}
 

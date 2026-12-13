@@ -1764,6 +1764,11 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			scheduleFrame();
 			return;
 		}
+		if (ph5.handlePointerDown(e, canvas, camera, occluders)) {
+			canvas.style.cursor = 'grabbing';
+			pointerDownPos = null;
+			return;
+		}
 		pointerDownPos = { x: e.clientX, y: e.clientY };
 	};
 
@@ -1778,6 +1783,10 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			scheduleFrame();
 			return;
 		}
+		if (ph5.handlePointerDrag(e)) {
+			canvas.style.cursor = 'grabbing';
+			return;
+		}
 		if (e.buttons === 0) {
 			lastPointerPos = { x: e.clientX, y: e.clientY };
 			pendingHover = lastPointerPos;
@@ -1790,6 +1799,11 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 
 	const onPointerUp = (e: PointerEvent) => {
 		if (flipDots.handlePointerRelease(e.pointerId, canvas)) return;
+		if (ph5.handlePointerRelease(e.pointerId, canvas)) {
+			pendingHover = { x: e.clientX, y: e.clientY };
+			scheduleFrame();
+			return;
+		}
 		if (stripeDivider.handlePointerRelease(e.pointerId, canvas)) {
 			lastPointerPos = { x: e.clientX, y: e.clientY };
 			pendingHover = lastPointerPos;
@@ -1822,12 +1836,13 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 	const onPointerCancel = (e: PointerEvent) => {
 		stripeDivider.handlePointerRelease(e.pointerId, canvas);
 		flipDots.handlePointerRelease(e.pointerId, canvas);
+		ph5.handlePointerRelease(e.pointerId, canvas);
 		pointerDownPos = null;
 		canvas.style.cursor = '';
 	};
 
 	const onPointerLeave = () => {
-		if (stripeDivider.isHeld) return;
+		if (stripeDivider.isHeld || ph5.isBlockHeld) return;
 		pendingHover = null;
 		lastPointerPos = null;
 		ph5.clearHover();
@@ -1975,7 +1990,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			arrowsScrollActive = scrollActive;
 			needsRender = true;
 		}
-		if (pendingHover && !stripeDivider.isHeld) {
+		if (pendingHover && !stripeDivider.isHeld && !ph5.isBlockHeld) {
 			const hoverArgs = [pendingHover.x, pendingHover.y, canvas, camera, occluders] as const;
 			const stickerLabel = socialStickers.handlePointerMove(...hoverArgs);
 			const projectHovered = stickerLabel === null &&
@@ -1990,8 +2005,10 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			ph4Footer?.setHover(footerHovered);
 			const overlayHovered = stickerLabel !== null || projectHovered || cardHover !== null ||
 				Boolean(dvd2Surface) || footerHovered || flipDots.hitTest(...hoverArgs) !== null || ph3Papers.hitTest(...hoverArgs);
+			// DVD1's stripes and PH6's striped block can both be grabbed.
+			const blockHovered = ph5.blockHovered(...hoverArgs);
 			const stripesHovered =
-				!overlayHovered && stripeDivider.handleHover(...hoverArgs);
+				!overlayHovered && (stripeDivider.handleHover(...hoverArgs) || blockHovered);
 			const ribbonHovered =
 				!overlayHovered && !stripesHovered && htmlRibbon
 					? htmlRibbon.handlePointerMove(...hoverArgs)

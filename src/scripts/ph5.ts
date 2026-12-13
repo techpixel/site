@@ -4,7 +4,7 @@ import { PROJECT_MOSAIC_MASKS_GLSL, type ProjectMaskUniforms } from './horizons-
 import { bakeLuminatorLine, LED_GRID, loadLuminatorFont, TRICOLOR_CHEVRON } from './dot-matrix';
 import { buildRibbonStripGeometry, RIBBON_HEIGHT_PX, type OutwardSurfaceSampler } from './ribbon-content';
 
-// One 4114px strip on a black ground holding Figma's PH5 (51:8078: a photo and a short bio), PH6 (165:1311: "Random
+// One 4798px strip on a black ground holding Figma's PH5 (51:8078: a photo and a short bio), PH6 (165:1311: "Random
 // Favorite Things", a dot-matrix of rows sliding left to right into bars, under five sticky notes, then the favourite
 // album) and PH7 (165:1368: photos from the album), end to end. The notes are real 3D paper stuck to the spiral by their darker top strip.
 // Each rests slightly lifted; the one under the pointer tips its free part up off the ribbon a little more, as one flat
@@ -12,7 +12,7 @@ import { buildRibbonStripGeometry, RIBBON_HEIGHT_PX, type OutwardSurfaceSampler 
 // Backside 91:9978 is painted by the backside overlay from the constants below.
 /** PH5 starts this far past the end of DVD2. */
 const GAP_AFTER_DVD2_PX = 8;
-export const PH5_SECTION_PX = { left: DVD2_SECTION_PX.left + DVD2_SECTION_PX.width + GAP_AFTER_DVD2_PX, width: 4114 } as const;
+export const PH5_SECTION_PX = { left: DVD2_SECTION_PX.left + DVD2_SECTION_PX.width + GAP_AFTER_DVD2_PX, width: 4798 } as const;
 /** Figma's PH5 frame (51:8078): the photo and bio. The favourite things after it are Figma's PH6 (165:1311). */
 export const PH5_INTRO_WIDTH_PX = 853;
 
@@ -79,18 +79,20 @@ export const PH5_BIO: TextBlock = {
 // The title ("sliding text", 163:1258): rows of the same line repeated end to end, 8px apart, each row starting at its
 // own offset and clipped to the box, in white at falling opacity. The notes sit over most of it. Every row slides left
 // to right forever, and at the box's right end turns into a bar of colour (164:1293). The LED box runs on past the text, under the bars.
-const TITLE_BOX = { x: 822, y: 8, w: 2155, h: 184 } as const;
+// It runs on to the end of PH6, where a block of the same LEDs (168:2732) closes it after the album panel.
+const TITLE_BOX = { x: 822, y: 8, w: 2867, h: 184 } as const;
 /** Where the text ends, in box px (Figma's box is 1095 wide); Figma's black gradient covers its outer 10% at both ends. */
 const TITLE_TEXT_W = 1095;
 const TITLE_EDGE_PX = TITLE_TEXT_W * 0.1;
 const TITLE_TEXT = 'RANDOM FAVORITE THINGS';
-// It is drawn as a dot matrix on PH2's LED grid (its pitch, dot size and marquee speed; lit dots only, no unlit grid),
+// It is drawn as a dot matrix on PH2's LED grid (its pitch and marquee speed; lit dots only, no unlit grid),
 // stepping right one LED column at a time. Figma sets it at 43.084px, Luminator's 16 dots to the em.
 const TITLE_FONT_PX = 43.084;
 const TITLE_FIGMA_PITCH = (TITLE_FONT_PX * 3) / 48;
 const TITLE_PITCH_X = LED_GRID.pitchX;
 const TITLE_PITCH_Y = LED_GRID.pitchY;
-const TITLE_DOT_RADIUS_PX = LED_GRID.dotRadius * Math.min(TITLE_PITCH_X, TITLE_PITCH_Y);
+// Dots as big as the section headers' marquees (work-header.ts), so the same colours read the same.
+const TITLE_DOT_RADIUS_PX = 0.45 * Math.min(TITLE_PITCH_X, TITLE_PITCH_Y);
 const TITLE_DOT_COLS = Math.floor(TITLE_BOX.w / TITLE_PITCH_X);
 const TITLE_DOT_ROWS = Math.floor(RIBBON_HEIGHT_PX / TITLE_PITCH_Y);
 // The font's own dots can be scaled, nearest-neighbour, so its capitals (14 LEDs tall natively) stand CAP_ROWS tall:
@@ -128,10 +130,28 @@ const cellHash = (col: number, row: number, salt = 0) => {
 };
 // The bars (Figma PH6 165:1318-1321, at section x = PH6 x + 822), one beside each row, in section px. Vertically each
 // covers its row's lit text, cap top to baseline, so the letters run straight into it and the bars stack edge to edge.
-// They all run to PH6's right end, where they stop. Their left ends sit BARS_SHIFT px right of Figma's, so the whole
+// They all run to the end of Figma's bar group (2155 in PH6), where they stop. Their left ends sit BARS_SHIFT px right of Figma's, so the whole
 // change from text to bar, recolouring included, starts just about at the last sticky note's right edge (~1983).
 const TITLE_BARS_SHIFT = 225;
-const TITLE_BARS_END = TITLE_BOX.x + TITLE_BOX.w;
+const TITLE_BARS_END = 822 + 2155;
+/** The block at PH6's far end (section px): LEDs over the rows' full height, in a flat colour (blue with the album
+ * cover) crossed by moving stripes of unlit LEDs. */
+const TITLE_BLOCK = { x: 822 + 2766, w: 101 } as const;
+// The block's stripes are the main site's sidebar stripes (Sidebar.astro): 45° bands on a 43.5px tile, lit where
+// (x + y - phase) mod TILE falls under LIT, drifting a tile every 2.5s. They can be grabbed and flung with the same heavy
+// physics as there and DVD1's: pulled after the pointer by a spring (PULL, DAMP), never faster than TOP, coasting back
+// to the drift over COAST_MS once let go. A drag of (dx, dy) shifts them by dx + dy.
+const BLOCK_STRIPES = { tile: 43.5, lit: 22.63, driftPxPerMs: 43.5 / 2500, pull: 0.00012, damp: 0.018, coastMs: 900, top: 0.8 } as const;
+// Its colour holds on each of the tricolour for HOLD_S, then wipes to the next over WIPE_S: a 45° edge, along the
+// stripes, sweeping up from the bottom.
+// Pointing at it sets off HOVER_WIPES wipes back to back, each HOVER_WIPE_S, running through all three.
+const BLOCK_CYCLE = {
+	colors: [[0xf8, 0xbd, 0xaf], [0xeb, 0x89, 0x96], [0x4f, 0x79, 0x95]] as const,
+	holdS: 6,
+	wipeS: 0.3,
+	hoverWipes: 3,
+	hoverWipeS: 0.15,
+} as const;
 const TITLE_BARS = [1874.195, 1851, 1874.195, 1935.345].map((x) => ({ x: x + TITLE_BARS_SHIFT, w: TITLE_BARS_END - x - TITLE_BARS_SHIFT }));
 // Over this many px, from MORPH_LEAD px before its bar, each of a row's characters widens about its middle and its
 // strokes get bolder, until the letters run together and become the bar. Well before that (from RECOLOR_LEAD px before
@@ -166,7 +186,7 @@ const TITLE_BAR_FILLS = [PEACH, PINK, BLUE];
 // the image later: it is re-sampled on every LED step while it shows.
 const TITLE_MEDIA_URL = '/images/ph5/album.png';
 const TITLE_MEDIA_COL = Math.max(0, Math.floor((Math.min(...TITLE_BARS.map((bar) => bar.x)) - TITLE_RECOLOR_LEAD - TITLE_BOX.x) / TITLE_PITCH_X));
-const TITLE_MEDIA_COLS = TITLE_DOT_COLS - TITLE_MEDIA_COL;
+const TITLE_MEDIA_COLS = Math.ceil((TITLE_BARS_END - TITLE_BOX.x) / TITLE_PITCH_X) - TITLE_MEDIA_COL;
 const TITLE_MEDIA_ROWS = TITLE_LINES * TITLE_ROW_PITCH;
 // A slight parallax: the cover is drawn ZOOM times the size it needs and slides across that spare, against the scroll,
 // as the strip scrolls PARALLAX_PX either side of the album's stretch.
@@ -208,17 +228,6 @@ const TITLE_ROW_DOT = TITLE_ROWS.map((_, n) => n * TITLE_ROW_PITCH);
 // Like PH1's headline, scrolling also slides the rows left (LED columns per section px scrolled), each at its own rate
 // so they drift apart a little, on top of their steady slide right.
 const TITLE_ROW_SCROLL = [0.1, 0.14, 0.08, 0.12];
-/** Backside only: the title's first line (the backside inks it black). */
-export const PH5_FAVORITES_TITLE: TextBlock = {
-	x: TITLE_BOX.x + TITLE_FIRST_X,
-	top: TITLE_BOX.y + 3,
-	width: 600,
-	color: '#f8bdaf',
-	paras: [{ size: TITLE_FONT_PX, family: '"Luminator 8X16", monospace', weight: 400, runs: [{ text: TITLE_TEXT }] }],
-};
-/** Backside only: a row of hearts behind the sticky notes. */
-export const PH5_HEARTS: TextBlock = { x: 912, top: 69, width: 1000, color: '#000', paras: [line(68.806, '♡ ♡ ♡ ♡ ♡ ♡ ♡ ♡ ♡')] };
-
 // Sticky notes. Their contents are laid out for a 144.989px note; Figma now draws them 1.1× that.
 const NOTE_SPEC_SCALE = 1.1;
 export const PH5_NOTE_SIZE = 144.989 * NOTE_SPEC_SCALE;
@@ -469,17 +478,26 @@ function drawAlbum(ctx: CanvasRenderingContext2D) {
 	drawTextBlock(ctx, ALBUM_HEADING);
 }
 
-/** The shared-grid cells (col, row from ALBUM_GRID) a dot-font line lights: its dots, found at their own phase. */
+/** The shared-grid cells (col, row from ALBUM_GRID) a dot-font line lights. */
 function albumTextDots(item: (typeof ALBUM_TITLE)[number]): [number, number][] {
-	const pad = 2 * ALBUM_PITCH;
+	return dotFontCells(item.text, LUMINATOR(item.font), item.size, item.x, item.top, ALBUM_PITCH, ALBUM_GRID);
+}
+
+/**
+ * The cells (col, row from `grid`, on `pitch`) a line in a dot font lights when set at (x, top): the font's own dots,
+ * found at their own phase.
+ */
+function dotFontCells(text: string, family: string, size: number, x0: number, top: number, pitch: number, grid: { x: number; y: number }): [number, number][] {
+	const pad = 2 * pitch;
 	const k = ALBUM_SAMPLE_SCALE;
+	const w = text.length * size;
 	const canvas = document.createElement('canvas');
-	canvas.width = Math.ceil((ALBUM_TITLE_BOX.w + 2 * pad) * k);
-	canvas.height = Math.ceil((item.size * 1.6 + 2 * pad) * k);
+	canvas.width = Math.ceil((w + 2 * pad) * k);
+	canvas.height = Math.ceil((size * 1.6 + 2 * pad) * k);
 	const ctx = canvas.getContext('2d', { willReadFrequently: true });
 	if (!ctx) return [];
 	ctx.setTransform(k, 0, 0, k, 0, 0);
-	drawTextBlock(ctx, { x: pad, top: pad, width: ALBUM_TITLE_BOX.w, color: '#fff', paras: [{ ...line(item.size, item.text), family: LUMINATOR(item.font), weight: 400 }] });
+	drawTextBlock(ctx, { x: pad, top: pad, width: w, color: '#fff', paras: [{ ...line(size, text), family, weight: 400 }] });
 	const { data, width, height } = ctx.getImageData(0, 0, canvas.width, canvas.height);
 	const alpha = (x: number, y: number) => {
 		const px = Math.round(x * k);
@@ -492,20 +510,17 @@ function albumTextDots(item: (typeof ALBUM_TITLE)[number]): [number, number][] {
 	let best = { x: 0, y: 0, ink: -1 };
 	for (let i = 0; i < steps; i++) {
 		for (let j = 0; j < steps; j++) {
-			const [ox, oy] = [(i / steps) * ALBUM_PITCH, (j / steps) * ALBUM_PITCH];
+			const [ox, oy] = [(i / steps) * pitch, (j / steps) * pitch];
 			let ink = 0;
-			for (let y = oy; y < height / k; y += ALBUM_PITCH) for (let x = ox; x < width / k; x += ALBUM_PITCH) ink += alpha(x, y);
+			for (let y = oy; y < height / k; y += pitch) for (let x = ox; x < width / k; x += pitch) ink += alpha(x, y);
 			if (ink > best.ink) best = { x: ox, y: oy, ink };
 		}
 	}
 	const cells: [number, number][] = [];
-	for (let y = best.y; y < height / k; y += ALBUM_PITCH) {
-		for (let x = best.x; x < width / k; x += ALBUM_PITCH) {
+	for (let y = best.y; y < height / k; y += pitch) {
+		for (let x = best.x; x < width / k; x += pitch) {
 			if (alpha(x, y) < 110) continue;
-			cells.push([
-				Math.round((item.x - pad + x - ALBUM_GRID.x) / ALBUM_PITCH - 0.5),
-				Math.round((item.top - pad + y - ALBUM_GRID.y) / ALBUM_PITCH - 0.5),
-			]);
+			cells.push([Math.round((x0 - pad + x - grid.x) / pitch - 0.5), Math.round((top - pad + y - grid.y) / pitch - 0.5)]);
 		}
 	}
 	return cells;
@@ -534,26 +549,39 @@ function albumCodeDots(code: HTMLImageElement): [number, number][] {
 	return cells;
 }
 
-// PH7 (Figma 165:1368): "Random Photos of friends", a heading over a row of five photo slots, right after PH6 (the
+// PH7 (Figma 165:1368): "Random Photos of" over a "Friends" tag, beside a row of five photo slots, right after PH6 (the
 // favourite things and the album) on the same strip. The slots are Figma's grey placeholders until the photos are in.
-const PH7_LEFT_PX = PH6_LEFT_PX + 2606;
-// Its contents sit 8px after PH6 and 16px from the top and bottom.
-const PH7_CONTENT = { x: PH7_LEFT_PX + 8, y: 16 } as const;
-const PH7_HEADING: TextBlock = { x: PH7_CONTENT.x, top: PH7_CONTENT.y, width: 400, color: '#fff', paras: [line(20, 'Random Photos')] };
-// "of friends" follows the heading 11px on, wherever the local Allo (a little wider than Figma's) ends it.
-const PH7_SUBHEADING: TextBlock = {
-	x: 0,
-	top: PH7_CONTENT.y + 4.5,
-	width: 400,
-	color: '#fff',
-	paras: [{ ...line(15.496, 'of friends'), family: LUMINATOR('4X7'), weight: 400 }],
-};
-const PH7_SLOTS = { x: PH7_CONTENT.x, y: PH7_CONTENT.y + 40, size: 128, pitch: 135.42, count: 5, radius: 7.42, color: '#d9d9d9' } as const;
+const PH7_LEFT_PX = PH6_LEFT_PX + 2867;
+// Its contents sit 16px in from every edge.
+const PH7_CONTENT = { x: PH7_LEFT_PX + 24, y: 16 } as const;
+const PH7_HEADING: TextBlock = { x: PH7_CONTENT.x, top: PH7_CONTENT.y, width: 300, color: '#fff', paras: [line(20, 'Random Photos of')] };
+// The tag under the heading is a split-flap display in a 38px outlined box: one flap, split at a hinge, showing a word
+// in Allo, as wide as the widest word. It holds each of WORDS for HOLD_S, then flaps over to the next in FLIP_S: the word's top half falls
+// over the hinge onto the next word's top, then the next word's bottom half drops into place.
+const PH7_TAG = {
+	words: ['Friends', 'Food', 'Cities'],
+	font: `500 25.333px "${FONT_FAMILY}", -apple-system, BlinkMacSystemFont, sans-serif`,
+	y: PH7_CONTENT.y + 30,
+	h: 38,
+	/** The flap's inset in the box. */
+	padX: 6.333,
+	insetY: 4,
+	radius: 5.067,
+	border: '#6b6b6b',
+	borderW: 1.267,
+	flap: '#1c1c1c',
+	hinge: '#000000',
+	ink: '#ffffff',
+	holdS: 7,
+	flipS: 0.32,
+} as const;
+/** The strip the tag animates on (section px). */
+const PH7_TAG_BOX = { x: PH7_CONTENT.x - 4, w: 160 } as const;
+const PH7_TAG_SCALE = 3;
+const PH7_SLOTS = { x: PH7_CONTENT.x + 182, y: PH7_CONTENT.y, size: 168, pitch: 177.478, count: 5, radius: 9.739, color: '#d9d9d9' } as const;
 
 function drawPh7(ctx: CanvasRenderingContext2D) {
 	drawTextBlock(ctx, PH7_HEADING);
-	ctx.font = `500 20px "${FONT_FAMILY}", -apple-system, BlinkMacSystemFont, sans-serif`;
-	drawTextBlock(ctx, { ...PH7_SUBHEADING, x: PH7_HEADING.x + ctx.measureText('Random Photos').width + 11 });
 	const { x, y, size, pitch, count, radius, color } = PH7_SLOTS;
 	ctx.fillStyle = color;
 	for (let i = 0; i < count; i++) {
@@ -562,6 +590,172 @@ function drawPh7(ctx: CanvasRenderingContext2D) {
 		ctx.fill();
 	}
 }
+
+/** The title's glyphs (alpha > 0 is lit) at their LED size, and what's derived from them. */
+interface TitleBake {
+	glyphs: Uint8Array;
+	/** The glyph rows the line's lit dots span (cap top to baseline), which the bars cover. */
+	band: { top: number; bottom: number };
+	/** Each glyph column's word in the line, as [from, to) glyph columns, or null in the gaps between words. */
+	wordOf: ({ from: number; to: number } | null)[];
+	/** Per glyph cell in the band, its distance in LEDs to the nearest lit one (wrapping round the period): the strokes
+	 * bolden by lighting cells within a growing distance, up to `boldMax`, when the band is full. */
+	strokeDist: Float32Array;
+	boldMax: number;
+	/** Per glyph column, how far (in LEDs, signed) it sits from the nearest character's middle: letters widen about it. */
+	fromMiddle: Float32Array;
+}
+
+let cachedTitleBake: TitleBake | null = null;
+/** Bakes the title's glyphs from Luminator (which must have loaded), once; the strip and its backside share them. */
+function titleBake(): TitleBake {
+	if (cachedTitleBake) return cachedTitleBake;
+	const native = new Uint8Array(TITLE_NATIVE_PERIOD * TITLE_NATIVE_CAP_ROWS * 4);
+	bakeLuminatorLine({ text: TITLE_TEXT, rgb: [255, 255, 255], startRow: 0 }, native, { cols: TITLE_NATIVE_PERIOD, rows: TITLE_NATIVE_CAP_ROWS });
+	const period = TITLE_PERIOD_DOTS;
+	const glyphs = new Uint8Array(period * TITLE_GLYPH_ROWS * 4);
+	for (let row = 0; row < TITLE_GLYPH_ROWS; row++) {
+		const from = Math.floor((row + 0.5) / TITLE_TEXT_SCALE) * TITLE_NATIVE_PERIOD;
+		for (let col = 0; col < period; col++) {
+			const src = (from + Math.min(Math.floor((col + 0.5) / TITLE_TEXT_SCALE), TITLE_NATIVE_PERIOD - 1)) * 4;
+			glyphs.set(native.subarray(src, src + 4), (row * period + col) * 4);
+		}
+	}
+	const lit = (row: number, col: number) => glyphs[(row * period + THREE.MathUtils.euclideanModulo(col, period)) * 4 + 3] > 0;
+	const litRows = Array.from({ length: TITLE_GLYPH_ROWS }, (_, row) => row).filter((row) =>
+		Array.from({ length: period }, (_, col) => lit(row, col)).some(Boolean),
+	);
+	const band = { top: litRows[0], bottom: litRows[litRows.length - 1] };
+	const { top, bottom } = band;
+	// Words are runs of lit columns broken by gaps wider than the space between letters; characters are the runs of
+	// lit columns themselves, each with its middle halfway along it.
+	const litCol = (col: number) => Array.from({ length: bottom - top + 1 }, (_, i) => lit(top + i, col)).some(Boolean);
+	const litCols = Array.from({ length: period }, (_, col) => col).filter(litCol);
+	const wordOf: TitleBake['wordOf'] = Array.from({ length: period }, () => null);
+	let word = { from: litCols[0], to: litCols[0] + 1 };
+	for (const col of litCols) {
+		if (col - word.to > 4) word = { from: col, to: col + 1 };
+		word.to = col + 1;
+		for (let c = word.from; c < word.to; c++) wordOf[c] = word;
+	}
+	const middles: number[] = [];
+	for (let col = 0; col < period; col++) {
+		if (!litCol(col) || (col > 0 && litCol(col - 1))) continue;
+		let end = col;
+		while (end + 1 < period && litCol(end + 1)) end++;
+		middles.push((col + end) / 2);
+	}
+	const fromMiddle = new Float32Array(period);
+	for (let col = 0; col < period; col++) {
+		let best = Infinity;
+		for (const middle of middles) {
+			const offset = THREE.MathUtils.euclideanModulo(col - middle + period / 2, period) - period / 2;
+			if (Math.abs(offset) < Math.abs(best)) best = offset;
+		}
+		fromMiddle[col] = best;
+	}
+	const reach = 12;
+	const strokeDist = new Float32Array(TITLE_GLYPH_ROWS * period).fill(Infinity);
+	let boldMax = 1;
+	for (let row = top; row <= bottom; row++) {
+		for (let col = 0; col < period; col++) {
+			let best = reach;
+			for (let r = top; r <= bottom; r++) {
+				for (let dc = -reach; dc <= reach; dc++) if (lit(r, col + dc)) best = Math.min(best, Math.hypot(dc, r - row));
+			}
+			strokeDist[row * period + col] = best;
+			boldMax = Math.max(boldMax, best);
+		}
+	}
+	cachedTitleBake = { glyphs, band, wordOf, strokeDist, boldMax, fromMiddle };
+	return cachedTitleBake;
+}
+
+/**
+ * Calls `visit` for every lit LED of the title, its rows slid `shift` columns right and `scrollCols[n]` left: `bar` once
+ * the row has become its bar, otherwise the copy of the line and the glyph column it shows, and how lit the left fade
+ * leaves it. Approaching its bar, each character widens about its middle and its strokes get bolder until the letters
+ * run together.
+ */
+function visitTitleLeds(
+	bake: TitleBake,
+	shift: number,
+	scrollCols: readonly number[],
+	visit: (col: number, row: number, n: number, bar: boolean, copy: number, glyphCol: number, fade: number) => void,
+) {
+	const { glyphs, band, strokeDist, boldMax, fromMiddle } = bake;
+	for (let row = 0; row < TITLE_DOT_ROWS; row++) {
+		// The line whose capitals cover this row of LEDs, if any, and which of its glyph rows; other rows stay dark.
+		const n = TITLE_ROW_DOT.findIndex((dotRow) => row - dotRow >= band.top && row - dotRow <= band.bottom);
+		if (n < 0) continue;
+		const line = TITLE_ROWS[n];
+		const glyphRow = row - TITLE_ROW_DOT[n];
+		const bar = TITLE_BARS[n];
+		for (let col = 0; col < TITLE_DOT_COLS; col++) {
+			const morph = TITLE_ROW_MORPH[n][col];
+			if (morph >= 1) {
+				const x = TITLE_BOX.x + (col + 0.5) * TITLE_PITCH_X;
+				if (x < bar.x + bar.w || (x >= TITLE_BLOCK.x && x < TITLE_BLOCK.x + TITLE_BLOCK.w)) visit(col, row, n, true, 0, 0, 1);
+				continue;
+			}
+			const fade = TITLE_FADE[col];
+			if (fade === 0) continue;
+			const along = col - line.dotCol - shift + scrollCols[n];
+			const copy = Math.floor(along / TITLE_PERIOD_DOTS);
+			const glyphCol = along - copy * TITLE_PERIOD_DOTS;
+			const grow = THREE.MathUtils.clamp((morph - TITLE_GROW_START) / (1 - TITLE_GROW_START), 0, 1);
+			// Read the glyph squeezed toward its character's middle, so the letter shows stretched; then light anything
+			// near enough to a stroke there, so it shows bolder. Bolding builds slower, letting the widening read first,
+			// and fills the whole band by the end.
+			let src = glyphCol;
+			if (grow > 0) {
+				src = THREE.MathUtils.euclideanModulo(Math.round(glyphCol - fromMiddle[glyphCol] * (1 - 1 / (1 + grow * TITLE_WIDEN))), TITLE_PERIOD_DOTS);
+			}
+			const cell = glyphRow * TITLE_PERIOD_DOTS + src;
+			if ((grow > 0 && strokeDist[cell] <= grow * grow * boldMax) || glyphs[cell * 4 + 3] > 0) visit(col, row, n, false, copy, glyphCol, fade);
+		}
+	}
+}
+
+// PH6's backside (Figma 166:1544): the same title, frozen, in black on white: the rows at Figma's opacities darkening
+// to black through the recolouring, and the bars solid black; and the album panel in black. The backside overlay
+// mirrors it.
+const PH6_BACK_ROW_ALPHA = [0.7, 0.6, 0.5, 0.4];
+
+/** Paints PH6's backside, in section px and unmirrored, over a white ground; `code` is the Spotify code. */
+export function paintPh6Backside(ctx: CanvasRenderingContext2D, code: HTMLImageElement | null) {
+	const r = TITLE_DOT_RADIUS_PX;
+	const byAlpha = new Map<number, Path2D>();
+	visitTitleLeds(titleBake(), 0, TITLE_ROWS.map(() => 0), (col, row, n, bar, _copy, _glyphCol, fade) => {
+		const k = bar ? 1 : TITLE_ROW_RECOLOR[n][col];
+		const alpha = Math.round((PH6_BACK_ROW_ALPHA[n] + (1 - PH6_BACK_ROW_ALPHA[n]) * k) * fade * 20) / 20;
+		let path = byAlpha.get(alpha);
+		if (!path) byAlpha.set(alpha, (path = new Path2D()));
+		const cx = TITLE_BOX.x + (col + 0.5) * TITLE_PITCH_X;
+		const cy = TITLE_GRID_TOP + (row + 0.5) * TITLE_PITCH_Y;
+		path.moveTo(cx + r, cy);
+		path.arc(cx, cy, r, 0, Math.PI * 2);
+	});
+	for (const [alpha, path] of byAlpha) {
+		ctx.fillStyle = `rgba(0, 0, 0, ${alpha})`;
+		ctx.fill(path);
+	}
+	drawTextBlock(ctx, ALBUM_HEADING, '#000000');
+	const flush = (cells: [number, number][]) => {
+		const left = Math.min(...cells.map(([col]) => col));
+		return cells.map(([col, row]): [number, number] => [col - left, row]);
+	};
+	ctx.fillStyle = '#000000';
+	ctx.beginPath();
+	for (const [col, row] of [...ALBUM_TITLE.flatMap((item) => flush(albumTextDots(item))), ...(code ? flush(albumCodeDots(code)) : [])]) {
+		const cx = ALBUM_GRID.x + (col + 0.5) * ALBUM_PITCH;
+		const cy = ALBUM_GRID.y + (row + 0.5) * ALBUM_PITCH;
+		ctx.moveTo(cx + ALBUM_DOT_RADIUS, cy);
+		ctx.arc(cx, cy, ALBUM_DOT_RADIUS, 0, Math.PI * 2);
+	}
+	ctx.fill();
+}
+export const PH6_BACKSIDE_CODE_URL = ALBUM_CODE.url;
 
 function drawPhoto(ctx: CanvasRenderingContext2D, photo: HTMLImageElement) {
 	const { x, y, size, radius } = PH5_PHOTO;
@@ -601,20 +795,15 @@ export class Ph5Overlay {
 	/** The album and artist names, on their own strip, and the cover mix they were last painted at. */
 	private readonly albumTitle: { canvas: HTMLCanvasElement; texture: THREE.CanvasTexture };
 	private albumTitleMix = -1;
+	/** PH7's split-flap tag: its strip, whether its font is in, which word it shows, and its clock. */
+	private readonly tag: { canvas: HTMLCanvasElement; texture: THREE.CanvasTexture };
+	private tagReady = false;
+	private tagWord = 0;
+	private tagClock = 0;
 	/** The lit cells of each name, and of the Spotify code, on the album's shared dot grid, once found. */
 	private albumDots: { title: [number, number][][]; code: [number, number][] } | null = null;
-	/** The title's glyphs as baked LED cells (alpha > 0 is lit), once the font has loaded. */
-	private titleGlyphs: Uint8Array | null = null;
-	/** The glyph rows the line's lit dots span (cap top to baseline), which the bars cover. */
-	private titleBand = { top: 0, bottom: TITLE_GLYPH_ROWS - 1 };
-	/** Per glyph cell in the band, its distance in LEDs to the nearest lit one (wrapping round the period): the strokes
-	 * bolden by lighting cells within a growing distance, up to the farthest, when the band is full. */
-	private titleStrokeDist: Float32Array | null = null;
-	private titleBoldMax = 1;
-	/** Per glyph column, how far (in LEDs, signed) it sits from the nearest character's middle: letters widen about it. */
-	private titleFromMiddle: Float32Array | null = null;
-	/** Each glyph column's word in the line, as [from, to) glyph columns, or null in the gaps between words. */
-	private titleWordOf: ({ from: number; to: number } | null)[] = [];
+	/** The title's glyphs and what's derived from them, once the font has loaded. */
+	private titleBake: TitleBake | null = null;
 	/** The album cover (or video) at one pixel per LED over the columns from TITLE_MEDIA_COL on, and how far the bars
 	 * have swapped to it (0 liquid, 1 cover) and which way they're heading. */
 	private titleMedia: CanvasImageSource | null = null;
@@ -627,6 +816,20 @@ export class Ph5Overlay {
 	/** How far (section px) the scroll is past the middle of the album's stretch, and what the cover was sampled at. */
 	private titleMediaScrollPx = 0;
 	private titleMediaSampledPx = NaN;
+	/** The block's stripes (phase along x in px, where the pointer has dragged it, speed in px/ms), whether they're
+	 * held, the phase last painted, and its colour cycle (which colour, and the clock toward the next wipe). */
+	private blockPhase = 0;
+	private blockTarget = 0;
+	private blockVelocity: number = BLOCK_STRIPES.driftPxPerMs;
+	private blockHeld = false;
+	private blockPointerId: number | null = null;
+	private blockLast = { x: 0, y: 0 };
+	private blockPaintedPhase = 0;
+	private blockColor = 0;
+	private blockClock = 0;
+	/** Wipes left in a hover's quick run through the colours, and whether the pointer is over the block. */
+	private blockBurst = 0;
+	private blockPointed = false;
 	/** Seconds the bars' blobs have drifted for. */
 	private titleTime = 0;
 	/** How far the title rows have slid right, in LED columns, within one period: whole columns, and the time toward the next. */
@@ -694,6 +897,7 @@ export class Ph5Overlay {
 		this.mesh = new THREE.Mesh(geometry, material);
 		this.title = this.buildTitle(radialThickness, maskUniforms);
 		this.albumTitle = this.buildAlbumTitle(radialThickness, maskUniforms);
+		this.tag = this.buildCanvasStrip(PH7_TAG_BOX, PH7_TAG_SCALE, radialThickness, maskUniforms);
 
 		this.buildNotes();
 		this.paintStrip();
@@ -707,39 +911,12 @@ export class Ph5Overlay {
 			loadLuminatorFont(),
 			document.fonts.load(`500 14px "${FONT_FAMILY}"`).catch(() => []),
 			document.fonts.load(`16px ${LUMINATOR('4X7')}`).catch(() => []),
+			document.fonts.load(PH7_TAG.font).catch(() => []),
 			loadImage(ALBUM_CODE.url).then((image) => this.images.set(ALBUM_CODE.url, image)),
 		]).then(() => {
 			if (this.disposed) return;
 			this.paintStrip();
-			const native = new Uint8Array(TITLE_NATIVE_PERIOD * TITLE_NATIVE_CAP_ROWS * 4);
-			bakeLuminatorLine({ text: TITLE_TEXT, rgb: [255, 255, 255], startRow: 0 }, native, {
-				cols: TITLE_NATIVE_PERIOD,
-				rows: TITLE_NATIVE_CAP_ROWS,
-			});
-			this.titleGlyphs = new Uint8Array(TITLE_PERIOD_DOTS * TITLE_GLYPH_ROWS * 4);
-			for (let row = 0; row < TITLE_GLYPH_ROWS; row++) {
-				const from = Math.floor((row + 0.5) / TITLE_TEXT_SCALE) * TITLE_NATIVE_PERIOD;
-				for (let col = 0; col < TITLE_PERIOD_DOTS; col++) {
-					const src = (from + Math.min(Math.floor((col + 0.5) / TITLE_TEXT_SCALE), TITLE_NATIVE_PERIOD - 1)) * 4;
-					this.titleGlyphs.set(native.subarray(src, src + 4), (row * TITLE_PERIOD_DOTS + col) * 4);
-				}
-			}
-			const litRows = Array.from({ length: TITLE_GLYPH_ROWS }, (_, row) => row).filter((row) =>
-				Array.from({ length: TITLE_PERIOD_DOTS }, (_, col) => this.titleGlyphs![(row * TITLE_PERIOD_DOTS + col) * 4 + 3]).some((a) => a > 0),
-			);
-			this.titleBand = { top: litRows[0], bottom: litRows[litRows.length - 1] };
-			// Words are runs of lit columns broken by gaps wider than the space between letters.
-			const litCols = Array.from({ length: TITLE_PERIOD_DOTS }, (_, col) => col).filter((col) =>
-				Array.from({ length: TITLE_GLYPH_ROWS }, (_, row) => this.titleGlyphs![(row * TITLE_PERIOD_DOTS + col) * 4 + 3]).some((a) => a > 0),
-			);
-			this.titleWordOf = Array.from({ length: TITLE_PERIOD_DOTS }, () => null);
-			let word = { from: litCols[0], to: litCols[0] + 1 };
-			for (const col of litCols) {
-				if (col - word.to > 4) word = { from: col, to: col + 1 };
-				word.to = col + 1;
-				for (let c = word.from; c < word.to; c++) this.titleWordOf[c] = word;
-			}
-			this.bakeTitleDist();
+			this.titleBake = titleBake();
 			this.paintTitle();
 			const code = this.images.get(ALBUM_CODE.url);
 			// Snapping each line to the grid on its own can leave their left edges a dot apart, so start them all on the
@@ -753,6 +930,8 @@ export class Ph5Overlay {
 				code: code ? flush(albumCodeDots(code)) : [],
 			};
 			this.paintAlbumTitle();
+			this.tagReady = true;
+			this.paintTag();
 			this.notes.forEach((note) => this.paintNote(note));
 			this.requestRender();
 		});
@@ -810,6 +989,8 @@ export class Ph5Overlay {
 		let changed = this.onScreen ? this.curlNotes(dt) : this.settleNotes();
 		if (this.onScreen && !this.reducedMotion) {
 			this.titleTime += dt;
+			if (this.advanceTag(dt)) changed = true;
+			const blockMoved = this.advanceBlock(dt);
 			const swap = dt / TITLE_MEDIA_SWAP_S;
 			this.titleMediaMix = THREE.MathUtils.clamp(this.titleMediaMix + (this.titleMediaOn ? swap : -swap), 0, 1);
 			if (this.titleMediaMix !== this.albumTitleMix) {
@@ -825,6 +1006,9 @@ export class Ph5Overlay {
 				const moved = Math.abs(this.titleMediaScrollPx - this.titleMediaSampledPx) >= 1 || Number.isNaN(this.titleMediaSampledPx);
 				if (this.titleMediaMix > 0 && (this.titleMedia instanceof HTMLVideoElement || moved)) this.sampleTitleMedia();
 				this.paintTitle();
+				changed = true;
+			} else if (blockMoved) {
+				this.paintBlock();
 				changed = true;
 			}
 		}
@@ -888,8 +1072,22 @@ export class Ph5Overlay {
 		this.hoveredNote = point ? this.noteAt(point.x, point.y) : -1;
 	}
 
+	/** Whether the pointer is over the block's stripes, which can be grabbed. */
+	blockHovered(clientX: number, clientY: number, canvas: HTMLCanvasElement, camera: THREE.Camera, occluders: THREE.Object3D[]) {
+		const pointed = !this.reducedMotion && this.onBlock(clientX, clientY, canvas, camera, occluders);
+		// Arriving on it sets off a quick run through all the colours, from wherever the cycle is.
+		if (pointed && !this.blockPointed && this.blockBurst === 0) {
+			this.blockBurst = BLOCK_CYCLE.hoverWipes;
+			this.blockClock = 0;
+			this.requestRender();
+		}
+		this.blockPointed = pointed;
+		return pointed;
+	}
+
 	clearHover() {
 		this.hoveredNote = -1;
+		this.blockPointed = false;
 	}
 
 	/** Which sticky note a point of the section lies on, or -1. */
@@ -918,15 +1116,96 @@ export class Ph5Overlay {
 		this.texture.needsUpdate = true;
 	}
 
+	/** One frame of the tag: hold, then flap over to the next word; true when it needs repainting. */
+	private advanceTag(dt: number) {
+		if (!this.tagReady) return false;
+		this.tagClock += dt;
+		if (this.tagClock < PH7_TAG.holdS) return false;
+		if (this.tagClock - PH7_TAG.holdS >= PH7_TAG.flipS) {
+			this.tagWord = (this.tagWord + 1) % PH7_TAG.words.length;
+			this.tagClock = 0;
+		}
+		this.paintTag();
+		return true;
+	}
+
+	/**
+	 * The tag: its box and the flap, split at a hinge. While flapping it shows the next word's top behind the current
+	 * top half as that falls over the hinge, then the next word's bottom half falling into place over the current one.
+	 */
+	private paintTag() {
+		const { canvas, texture } = this.tag;
+		const ctx = canvas.getContext('2d')!;
+		ctx.setTransform(1, 0, 0, 1, 0, 0);
+		ctx.clearRect(0, 0, canvas.width, canvas.height);
+		if (!this.tagReady) return;
+		ctx.setTransform(PH7_TAG_SCALE, 0, 0, PH7_TAG_SCALE, -PH7_TAG_BOX.x * PH7_TAG_SCALE, 0);
+		const { y: y0, h, padX, insetY, borderW } = PH7_TAG;
+		const x0 = PH7_CONTENT.x;
+		ctx.font = PH7_TAG.font;
+		const w = Math.max(...PH7_TAG.words.map((word) => ctx.measureText(word).width));
+		ctx.strokeStyle = PH7_TAG.border;
+		ctx.lineWidth = borderW;
+		ctx.beginPath();
+		ctx.roundRect(x0 + borderW / 2, y0 + borderW / 2, w + padX * 2 - borderW, h - borderW, PH7_TAG.radius);
+		ctx.stroke();
+		ctx.textAlign = 'left';
+		ctx.textBaseline = 'alphabetic';
+		const capHeight = ctx.measureText('F').actualBoundingBoxAscent;
+		const left = x0 + padX - 2;
+		const flapW = w + 4;
+		const top = y0 + insetY;
+		const bottom = y0 + h - insetY;
+		const hinge = (top + bottom) / 2;
+		const { words } = PH7_TAG;
+		const cur = words[this.tagWord];
+		const next = words[(this.tagWord + 1) % words.length];
+		const turn = THREE.MathUtils.clamp((this.tagClock - PH7_TAG.holdS) / PH7_TAG.flipS, 0, 1);
+		// One half of the flap showing a word, squashed toward the hinge by `scale`.
+		const half = (word: string, upper: boolean, scale: number) => {
+			ctx.save();
+			ctx.beginPath();
+			ctx.rect(left, upper ? top : hinge, flapW, upper ? hinge - top : bottom - hinge);
+			ctx.clip();
+			ctx.translate(0, hinge);
+			ctx.scale(1, scale);
+			ctx.translate(0, -hinge);
+			ctx.fillStyle = PH7_TAG.flap;
+			ctx.beginPath();
+			ctx.roundRect(left, top, flapW, bottom - top, 2);
+			ctx.fill();
+			ctx.fillStyle = PH7_TAG.ink;
+			ctx.fillText(word, x0 + padX, hinge + capHeight / 2);
+			ctx.restore();
+		};
+		if (turn === 0) {
+			half(cur, true, 1);
+			half(cur, false, 1);
+		} else {
+			half(next, true, 1);
+			half(cur, false, 1);
+			if (turn < 0.5) half(cur, true, Math.cos(turn * Math.PI));
+			else half(next, false, -Math.cos(turn * Math.PI));
+		}
+		ctx.fillStyle = PH7_TAG.hinge;
+		ctx.fillRect(left, hinge - 0.4, flapW, 0.8);
+		texture.needsUpdate = true;
+	}
+
 	/** A strip of the ribbon face over the album and artist names, in front of the main strip, with its own texture. */
 	private buildAlbumTitle(radialThickness: number, maskUniforms: ProjectMaskUniforms) {
+		return this.buildCanvasStrip(ALBUM_TITLE_BOX, ALBUM_TITLE_SCALE, radialThickness, maskUniforms);
+	}
+
+	/** A strip of the ribbon face over a box of the section, in front of the main strip, with its own clear canvas. */
+	private buildCanvasStrip(box: { x: number; w: number }, scale: number, radialThickness: number, maskUniforms: ProjectMaskUniforms) {
 		const { left, width } = PH5_SECTION_PX;
-		const { x, w } = ALBUM_TITLE_BOX;
+		const { x, w } = box;
 		const arcLeft = left + (this.forwardIsRight ? x : width - x - w);
 		const geometry = buildRibbonStripGeometry(this.sampler, arcLeft, w, radialThickness, this.faceHeight);
 		const canvas = document.createElement('canvas');
-		canvas.width = w * ALBUM_TITLE_SCALE;
-		canvas.height = RIBBON_HEIGHT_PX * ALBUM_TITLE_SCALE;
+		canvas.width = w * scale;
+		canvas.height = RIBBON_HEIGHT_PX * scale;
 		const texture = new THREE.CanvasTexture(canvas);
 		texture.minFilter = THREE.LinearFilter;
 		texture.generateMipmaps = false;
@@ -1054,48 +1333,24 @@ export class Ph5Overlay {
 	private paintTitle() {
 		const { leds, texture } = this.title;
 		leds.fill(0);
-		const glyphs = this.titleGlyphs;
-		for (let row = 0; row < TITLE_DOT_ROWS; row++) {
-			// The line whose capitals cover this row of LEDs, if any, and which of its glyph rows; other rows stay dark.
-			const n = TITLE_ROW_DOT.findIndex((dotRow) => row - dotRow >= this.titleBand.top && row - dotRow <= this.titleBand.bottom);
-			if (n < 0) continue;
-			const line = TITLE_ROWS[n];
-			const glyphRow = row - TITLE_ROW_DOT[n];
-			const bar = TITLE_BARS[n];
-			for (let col = 0; col < TITLE_DOT_COLS; col++) {
+		const bake = this.titleBake;
+		if (bake) {
+			visitTitleLeds(bake, this.titleShift, this.titleScrollCols, (col, row, n, bar, copy, glyphCol, fade) => {
 				const i = (row * TITLE_DOT_COLS + col) * 4;
-				const morph = TITLE_ROW_MORPH[n][col];
-				// Once the morph is done a row is the bar: the blob fill over its capitals' rows.
-				if (morph >= 1) {
-					if (TITLE_BOX.x + (col + 0.5) * TITLE_PITCH_X >= bar.x + bar.w) continue;
+				// The bars show the blob liquid (or the cover).
+				if (bar) {
 					const fill = this.barFill(col, row);
+					if (!fill) return;
 					leds[i] = fill[0];
 					leds[i + 1] = fill[1];
 					leds[i + 2] = fill[2];
 					leds[i + 3] = 255;
-					continue;
+					return;
 				}
-				const fade = TITLE_FADE[col];
-				if (!glyphs || fade === 0) continue;
-				const along = col - line.dotCol - this.titleShift + this.titleScrollCols[n];
-				const copy = Math.floor(along / TITLE_PERIOD_DOTS);
-				const glyphCol = along - copy * TITLE_PERIOD_DOTS;
-				const grow = THREE.MathUtils.clamp((morph - TITLE_GROW_START) / (1 - TITLE_GROW_START), 0, 1);
-				// Read the glyph squeezed toward its character's middle, so the letter shows stretched; then light anything
-				// near enough to a stroke there, so it shows bolder. Bolding builds slower, letting the widening read first,
-				// and fills the whole band by the end.
-				let src = glyphCol;
-				if (grow > 0 && this.titleFromMiddle) {
-					const offset = this.titleFromMiddle[glyphCol];
-					src = THREE.MathUtils.euclideanModulo(Math.round(glyphCol - offset * (1 - 1 / (1 + grow * TITLE_WIDEN))), TITLE_PERIOD_DOTS);
-				}
-				const cell = glyphRow * TITLE_PERIOD_DOTS + src;
-				const bold = grow > 0 && this.titleStrokeDist !== null && this.titleStrokeDist[cell] <= grow * grow * this.titleBoldMax;
-				if (!bold && glyphs[cell * 4 + 3] === 0) continue;
-				const base = line.colors[THREE.MathUtils.euclideanModulo(copy, line.colors.length)];
-				let [r, g, b] = base;
+				const line = TITLE_ROWS[n];
+				let [r, g, b] = line.colors[THREE.MathUtils.euclideanModulo(copy, line.colors.length)];
 				// Top-row words take on peach while their middle is in the peach span.
-				const word = n === 0 ? this.titleWordOf[glyphCol] : null;
+				const word = n === 0 ? bake.wordOf[glyphCol] : null;
 				if (word) {
 					const middle = (col - glyphCol + (word.from + word.to) / 2) * TITLE_PITCH_X;
 					const inside = Math.min(middle - TITLE_PEACH_SPAN.from, TITLE_PEACH_SPAN.to - middle) / TITLE_PEACH_FADE_PX;
@@ -1105,8 +1360,8 @@ export class Ph5Overlay {
 					b += (PEACH[2] - b) * k;
 				}
 				const k = TITLE_ROW_RECOLOR[n][col];
-				if (k > 0) {
-					const fill = this.barFill(col, row);
+				const fill = k > 0 ? this.barFill(col, row) : null;
+				if (fill) {
 					r += (fill[0] - r) * k;
 					g += (fill[1] - g) * k;
 					b += (fill[2] - b) * k;
@@ -1115,16 +1370,17 @@ export class Ph5Overlay {
 				leds[i + 1] = g;
 				leds[i + 2] = b;
 				leds[i + 3] = 255 * fade;
-			}
+			});
 		}
 		texture.needsUpdate = true;
 	}
 
 	/** The colour the bars show at an LED: the liquid, or, as far as the swap has reached this LED, the album cover. */
-	private barFill(col: number, row: number): readonly number[] {
+	private barFill(col: number, row: number): readonly number[] | null {
+		if (TITLE_BOX.x + (col + 0.5) * TITLE_PITCH_X >= TITLE_BLOCK.x) return this.blockFill(col, row);
 		const pixels = this.titleMediaPixels;
 		const mediaCol = col - TITLE_MEDIA_COL;
-		if (pixels && mediaCol >= 0 && row < TITLE_MEDIA_ROWS && this.titleMediaMix > cellHash(col, row, 5)) {
+		if (pixels && mediaCol >= 0 && mediaCol < TITLE_MEDIA_COLS && row < TITLE_MEDIA_ROWS && this.titleMediaMix > cellHash(col, row, 5)) {
 			const i = (row * TITLE_MEDIA_COLS + mediaCol) * 4;
 			this.mediaFill[0] = pixels[i];
 			this.mediaFill[1] = pixels[i + 1];
@@ -1134,6 +1390,133 @@ export class Ph5Overlay {
 		return TITLE_BAR_FILLS[this.blobColor(col, row)];
 	}
 	private readonly mediaFill = [0, 0, 0];
+
+	/**
+	 * The block's colour at an LED, or null where a stripe leaves it off: its tricolour (mid-wipe, the next one below
+	 * the wipe's edge), or, as far as the swap to the cover has reached this LED, the album names' blue.
+	 */
+	private blockFill(col: number, row: number): readonly number[] | null {
+		const x = TITLE_BOX.x + (col + 0.5) * TITLE_PITCH_X - TITLE_BLOCK.x;
+		const y = TITLE_GRID_TOP + (row + 0.5) * TITLE_PITCH_Y;
+		if (THREE.MathUtils.euclideanModulo(x + y - this.blockPhase, BLOCK_STRIPES.tile) >= BLOCK_STRIPES.lit) return null;
+		if (this.titleMediaMix > cellHash(col, row, 5)) return ALBUM_BLUE;
+		const { colors } = BLOCK_CYCLE;
+		const { holdS, wipeS } = this.blockTiming;
+		const wipe = (this.blockClock - holdS) / wipeS;
+		const height = TITLE_LINES * TITLE_ROW_PITCH * TITLE_PITCH_Y;
+		const next = wipe > 0 && x + (y - TITLE_GRID_TOP) > (1 - wipe) * (TITLE_BLOCK.w + height);
+		return colors[(this.blockColor + (next ? 1 : 0)) % colors.length];
+	}
+
+	/** The current hold and wipe: the slow cycle's, or none and a quick one while a hover's run lasts. */
+	private get blockTiming() {
+		return this.blockBurst > 0 ? { holdS: 0, wipeS: BLOCK_CYCLE.hoverWipeS } : { holdS: BLOCK_CYCLE.holdS, wipeS: BLOCK_CYCLE.wipeS };
+	}
+
+	/** Rewrites only the block's LEDs, for when only its stripes or colour have moved. */
+	private paintBlock() {
+		const bake = this.titleBake;
+		if (!bake) return;
+		const { leds, texture } = this.title;
+		const col0 = Math.floor((TITLE_BLOCK.x - TITLE_BOX.x) / TITLE_PITCH_X);
+		for (let row = 0; row < TITLE_DOT_ROWS; row++) {
+			const n = TITLE_ROW_DOT.findIndex((dotRow) => row - dotRow >= bake.band.top && row - dotRow <= bake.band.bottom);
+			if (n < 0) continue;
+			for (let col = col0; col < TITLE_DOT_COLS; col++) {
+				const x = TITLE_BOX.x + (col + 0.5) * TITLE_PITCH_X;
+				if (x < TITLE_BLOCK.x || x >= TITLE_BLOCK.x + TITLE_BLOCK.w) continue;
+				const i = (row * TITLE_DOT_COLS + col) * 4;
+				const fill = this.blockFill(col, row);
+				leds[i] = fill ? fill[0] : 0;
+				leds[i + 1] = fill ? fill[1] : 0;
+				leds[i + 2] = fill ? fill[2] : 0;
+				leds[i + 3] = fill ? 255 : 0;
+			}
+		}
+		texture.needsUpdate = true;
+	}
+
+	/** One frame of the block: its stripes' drift or fling, and its colour cycle; true when its LEDs moved. */
+	private advanceBlock(dt: number) {
+		const ms = Math.min(dt * 1000, 32);
+		const base = BLOCK_STRIPES.driftPxPerMs;
+		if (this.blockHeld) {
+			this.blockVelocity += (BLOCK_STRIPES.pull * (this.blockTarget - this.blockPhase) - BLOCK_STRIPES.damp * this.blockVelocity) * ms;
+			this.blockVelocity = THREE.MathUtils.clamp(this.blockVelocity, -BLOCK_STRIPES.top, BLOCK_STRIPES.top);
+		} else {
+			this.blockVelocity = base + (this.blockVelocity - base) * Math.exp(-ms / BLOCK_STRIPES.coastMs);
+		}
+		this.blockPhase += this.blockVelocity * ms;
+		if (!this.blockHeld && Math.abs(this.blockPhase) > BLOCK_STRIPES.tile * 100) {
+			this.blockPhase = THREE.MathUtils.euclideanModulo(this.blockPhase, BLOCK_STRIPES.tile);
+		}
+		this.blockClock += dt;
+		const { holdS, wipeS } = this.blockTiming;
+		if (this.blockClock >= holdS + wipeS) {
+			this.blockClock = 0;
+			this.blockColor = (this.blockColor + 1) % BLOCK_CYCLE.colors.length;
+			if (this.blockBurst > 0) this.blockBurst--;
+		}
+		// Repaint once the stripes have moved a fair part of an LED, or while wiping.
+		const wiping = this.blockClock > this.blockTiming.holdS;
+		if (!wiping && Math.abs(this.blockPhase - this.blockPaintedPhase) < TITLE_PITCH_X / 3) return false;
+		this.blockPaintedPhase = this.blockPhase;
+		return true;
+	}
+
+	/** Whether a point of the screen is on the block (and not behind anything). */
+	private onBlock(clientX: number, clientY: number, canvas: HTMLCanvasElement, camera: THREE.Camera, occluders: THREE.Object3D[]) {
+		const point = this.pick(clientX, clientY, canvas, camera, occluders);
+		return (
+			point !== null &&
+			point.x >= TITLE_BLOCK.x &&
+			point.x < TITLE_BLOCK.x + TITLE_BLOCK.w &&
+			point.y >= TITLE_GRID_TOP &&
+			point.y < TITLE_GRID_TOP + TITLE_LINES * TITLE_ROW_PITCH * TITLE_PITCH_Y
+		);
+	}
+
+	get isBlockHeld() {
+		return this.blockHeld;
+	}
+
+	/** Grabs the block's stripes if the pointer went down on it. */
+	handlePointerDown(e: PointerEvent, canvas: HTMLCanvasElement, camera: THREE.Camera, occluders: THREE.Object3D[]) {
+		if (e.button !== 0 || this.reducedMotion || !this.onBlock(e.clientX, e.clientY, canvas, camera, occluders)) return false;
+		e.preventDefault();
+		try {
+			canvas.setPointerCapture(e.pointerId);
+		} catch {
+			// Synthetic pointer events can't be captured.
+		}
+		this.blockHeld = true;
+		this.blockPointerId = e.pointerId;
+		this.blockTarget = this.blockPhase;
+		this.blockLast = { x: e.clientX, y: e.clientY };
+		this.requestRender();
+		return true;
+	}
+
+	handlePointerDrag(e: PointerEvent) {
+		if (!this.blockHeld) return false;
+		this.blockTarget += e.clientX - this.blockLast.x + (e.clientY - this.blockLast.y);
+		this.blockLast = { x: e.clientX, y: e.clientY };
+		this.requestRender();
+		return true;
+	}
+
+	handlePointerRelease(pointerId: number, canvas: HTMLCanvasElement) {
+		if (!this.blockHeld || (this.blockPointerId !== null && pointerId !== this.blockPointerId)) return false;
+		try {
+			if (canvas.hasPointerCapture(pointerId)) canvas.releasePointerCapture(pointerId);
+		} catch {
+			// Already released.
+		}
+		this.blockHeld = false;
+		this.blockPointerId = null;
+		this.requestRender();
+		return true;
+	}
 
 	/** Draws the album cover (or the video's current frame), cover-fit, at one pixel per LED into `titleMediaPixels`. */
 	private sampleTitleMedia() {
@@ -1178,49 +1561,6 @@ export class Ph5Overlay {
 		return THREE.MathUtils.euclideanModulo(Math.floor(level), 3) as 0 | 1 | 2;
 	}
 
-	/** Bakes `titleStrokeDist` and `titleFromMiddle` from the glyphs. */
-	private bakeTitleDist() {
-		const glyphs = this.titleGlyphs;
-		if (!glyphs) return;
-		const { top, bottom } = this.titleBand;
-		const period = TITLE_PERIOD_DOTS;
-		const lit = (row: number, col: number) => glyphs[(row * period + THREE.MathUtils.euclideanModulo(col, period)) * 4 + 3] > 0;
-		// Characters are the runs of lit columns; each one's middle is halfway along it.
-		const litCol = (col: number) => Array.from({ length: bottom - top + 1 }, (_, i) => lit(top + i, col)).some(Boolean);
-		const middles: number[] = [];
-		for (let col = 0; col < period; col++) {
-			if (!litCol(col) || (col > 0 && litCol(col - 1))) continue;
-			let end = col;
-			while (end + 1 < period && litCol(end + 1)) end++;
-			middles.push((col + end) / 2);
-		}
-		const fromMiddle = new Float32Array(period);
-		for (let col = 0; col < period; col++) {
-			let best = Infinity;
-			for (const middle of middles) {
-				const offset = THREE.MathUtils.euclideanModulo(col - middle + period / 2, period) - period / 2;
-				if (Math.abs(offset) < Math.abs(best)) best = offset;
-			}
-			fromMiddle[col] = best;
-		}
-		const reach = 12;
-		const strokeDist = new Float32Array(TITLE_GLYPH_ROWS * period).fill(Infinity);
-		let max = 1;
-		for (let row = top; row <= bottom; row++) {
-			for (let col = 0; col < period; col++) {
-				let best = reach;
-				for (let r = top; r <= bottom; r++) {
-					for (let dc = -reach; dc <= reach; dc++) if (lit(r, col + dc)) best = Math.min(best, Math.hypot(dc, r - row));
-				}
-				strokeDist[row * period + col] = best;
-				max = Math.max(max, best);
-			}
-		}
-		this.titleFromMiddle = fromMiddle;
-		this.titleStrokeDist = strokeDist;
-		this.titleBoldMax = max;
-	}
-
 	/** Where a point of the section lands on the ribbon face, `depth` world units off it. */
 	private point(xPx: number, yPx: number, depth: number, out = new THREE.Vector3()) {
 		const arcPx = PH5_SECTION_PX.left + (this.forwardIsRight ? xPx : PH5_SECTION_PX.width - xPx);
@@ -1257,7 +1597,6 @@ export class Ph5Overlay {
 	 */
 	private buildNotes() {
 		const size = PH5_NOTE_SIZE;
-		const wpp = this.worldPerPx;
 
 		const row = NOTE_GRID.u + 1;
 		const count = row * (NOTE_GRID.v + 1);
