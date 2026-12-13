@@ -1,17 +1,58 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { PROJECT_MOSAIC_MASKS_GLSL, type ProjectMaskUniforms } from './horizons-mask';
 import { PH4_SECTION_PX } from './ph4-bento';
 import { buildRibbonStripGeometry, RIBBON_HEIGHT_PX, type OutwardSurfaceSampler } from './ribbon-content';
 
 // Figma DVD2 51:7904: a flip-dot display (mask 51:7907) beside three colour swatches (58:8198).
+// The swatches are painted on the strip; the dots are real discs that turn about their vertical diameters, which lie
+// on the spiral's surface: midway through a flip a disc stands edge-on, half out of the face and half into it. So it
+// never clips the spiral, each dot has a round opening in the face and a shallow dark pocket behind it. A disc turning
+// about a diameter sweeps a ball that meets the face exactly at its own footprint, so at rest the disc plugs its
+// opening. The pockets are black like the face, so the openings never show.
 
 const TEXTURE_SCALE = 2;
 const COLORS = ['#f8bdaf', '#eb8996', '#4f7995'] as const; // C1 peach, C2 pink, C3 slate
+/** A hex colour as a raw sRGB vector (a THREE.Color in a ShaderMaterial comes out dark). */
+const srgbVector = (hex: string) => new THREE.Vector3(...[1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255));
+/** COLORS then the dark grey off face. */
+const DISC_COLORS = [...COLORS, '#1c1c1c'].map(srgbVector);
+const DISC_THICKNESS_PX = 2;
+/** The openings reach this far past a disc's edge, enough to clear its rim's corners as it turns. */
+const HOLE_MARGIN_PX = 0.4;
+const HOLE_RADIUS_PX = Math.hypot(10.275, DISC_THICKNESS_PX / 2) + HOLE_MARGIN_PX;
+/** Past the disc's radius, so its inner half never reaches the pocket's back. */
+const POCKET_DEPTH_PX = 13;
+const POCKET_SIDES = 40;
+// The pocket's wall reaches a little past the opening and starts a little in front of the face (still behind the
+// strip), so no crack between them lets the ribbon's white inside show at the opening's edge.
+const POCKET_OVERLAP_PX = 0.25;
+const POCKET_LIP_PX = 0.1;
+/** The disc's rim, whatever its faces show. */
+const DISC_RIM_COLOR = srgbVector('#1c1c1c');
+/** A black ring around the outside of each face. */
+const DISC_BORDER_PX = 1;
 // The selector leads the section, 16px after the last PH4 card (8px of it is PH4's own trailing margin); the dots follow after a 16px gap.
 export const DVD2_SWATCH_X = 8;
 const SWATCH_W = 50;
 const SWATCH_DOT_GAP = 16;
 export const DVD2_GRID = { cols: 59, rows: 7, pitch: 27.7447, x: DVD2_SWATCH_X + SWATCH_W + SWATCH_DOT_GAP + 10.275, y: 4.266 + 12.5, radius: 10.275 } as const;
+/**
+ * GLSL: whether a point (px along the ribbon, px down from its top) falls in one of the dots' openings. uDvd2Holes is
+ * the first column's x, the column pitch (negative when the columns run backwards), the first row's y and the row
+ * pitch; uDvd2HoleCount is the columns, rows and the openings' radius (no openings while it is zero).
+ */
+export const DVD2_HOLES_GLSL = /* glsl */ `
+	uniform vec4 uDvd2Holes;
+	uniform vec3 uDvd2HoleCount;
+	bool inDvd2Hole(vec2 px) {
+		vec2 cell = (px - uDvd2Holes.xz) / uDvd2Holes.yw;
+		vec2 k = floor(cell + 0.5);
+		if (any(lessThan(k, vec2(0.0))) || any(greaterThanEqual(k, uDvd2HoleCount.xy))) return false;
+		vec2 d = (cell - k) * abs(uDvd2Holes.yw);
+		return dot(d, d) < uDvd2HoleCount.z * uDvd2HoleCount.z;
+	}
+`;
 /** Black margin after the last dot; PH5's own 8px inset makes the visible gap 16px. */
 const END_MARGIN_PX = 8;
 export const DVD2_SECTION_PX = {
@@ -29,6 +70,10 @@ export const DVD2_BACKSIDE_SWATCHES = [
 const FLIP_MS = 260;
 // A dot's flip to or from black, started by the scroll-driven wave front reaching it and always played out in full.
 const BLACK_FLIP_MS = 300;
+// A fast scroll moves the blackout front faster than its flips can follow: past this many dots per flip (a normal
+// scroll moves it about 20), the flips it starts (and any flip it finds mid-turn) speed up to keep pace, up to BLACK_MAX_SPEEDUP.
+const BLACK_LAG_DOTS = 30;
+const BLACK_MAX_SPEEDUP = 4;
 // Where the blackout front rests once the user takes over: the middle row black for its last two dots.
 const SETTLED_BLACKOUT_FRONT = 4.5;
 const SWEEP_DOTS_PER_SEC = 10;
@@ -52,7 +97,7 @@ const sweepTurn = (steps: number) =>
 const DOUBLE_CLICK_MS = 350;
 const EXPLOSION_RADIUS_DOTS = 4.5;
 const EXPLOSION_RIPPLE_MS = 45;
-/** A dot's face: 0-2 index COLORS, BLACK shows nothing. */
+/** A dot's face: 0-2 index COLORS, BLACK is the dark grey off face. */
 const BLACK = 3;
 const easeInOut = (t: number) => t * t * (3 - 2 * t);
 
@@ -67,6 +112,8 @@ interface Dot {
 	/** Infinity parks the dot on `from` until a reveal schedules its flip. */
 	flipStart: number;
 	dur: number;
+	/** A sweep flip, which holds edge-on through the middle of its turn. */
+	sweep: boolean;
 	pending: { face: number; delay: number; dur: number } | null;
 	/** The colour the dot shows when nothing overrides it. */
 	base: number;
@@ -76,8 +123,42 @@ interface Dot {
 
 type Hit = { kind: 'dot'; col: number; row: number } | { kind: 'swatch'; index: number };
 
+/** A thin disc in world units, its faces along local ±z and its flip axis along local y. */
+function buildDiscGeometry(worldPerPx: number) {
+	const geometry = new THREE.CylinderGeometry(DVD2_GRID.radius * worldPerPx, DVD2_GRID.radius * worldPerPx, DISC_THICKNESS_PX * worldPerPx, 40);
+	geometry.rotateX(Math.PI / 2);
+	return geometry;
+}
+
+/** A dot's pocket in world units: an open-fronted cylinder from the face (z 0) back into the ribbon. */
+function buildPocketGeometry(worldPerPx: number) {
+	// Wide enough that the flats between the wall's corners clear the round opening.
+	const radius = (HOLE_RADIUS_PX / Math.cos(Math.PI / POCKET_SIDES) + POCKET_OVERLAP_PX) * worldPerPx;
+	const depth = POCKET_DEPTH_PX * worldPerPx;
+	const lip = POCKET_LIP_PX * worldPerPx;
+	const walls = new THREE.CylinderGeometry(radius, radius, depth + lip, POCKET_SIDES, 1, true).rotateX(Math.PI / 2).translate(0, 0, (lip - depth) / 2);
+	const back = new THREE.CircleGeometry(radius, POCKET_SIDES).translate(0, 0, -depth);
+	back.deleteAttribute('uv');
+	walls.deleteAttribute('uv');
+	const geometry = mergeGeometries([walls, back])!;
+	walls.dispose();
+	back.dispose();
+	return geometry;
+}
+
 export class Dvd2FlipDotsOverlay {
+	readonly group = new THREE.Group();
+	/** The strip behind the dots: black, with the swatches. */
 	readonly mesh: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
+	private readonly discs: THREE.InstancedMesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
+	private readonly pockets: THREE.InstancedMesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
+	/** The dots' openings in the ribbon face, for the face's shader (see DVD2_HOLES_GLSL), in px along the ribbon. */
+	readonly faceHoles = { grid: new THREE.Vector4(0, 1, 0, 1), count: new THREE.Vector3() };
+	/** Per disc: how far it has turned (radians, 0-π), and the faces it turns from and to. */
+	private readonly turns = new THREE.InstancedBufferAttribute(new Float32Array(DVD2_GRID.rows * DVD2_GRID.cols), 1).setUsage(THREE.DynamicDrawUsage);
+	private readonly faces = new THREE.InstancedBufferAttribute(new Float32Array(DVD2_GRID.rows * DVD2_GRID.cols * 2), 2).setUsage(THREE.DynamicDrawUsage);
+	/** The swatches still need repainting after a slide (its last frame may land short of the end). */
+	private stripStale = false;
 	private readonly canvas = document.createElement('canvas');
 	private readonly ctx: CanvasRenderingContext2D;
 	private readonly texture: THREE.CanvasTexture;
@@ -87,6 +168,9 @@ export class Dvd2FlipDotsOverlay {
 	private readonly reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 	private selected = 0;
 	private blackProgress = 0;
+	private lastBlackoutAt = -Infinity;
+	/** Smoothed speed of the blackout front, in dots per second. */
+	private blackFrontSpeed = 0;
 	private sweepPhase = 0;
 	private looping = false;
 	/** Set by the first press on the dots: the sweep and the blackout stop and the display settles as is. */
@@ -119,7 +203,7 @@ export class Dvd2FlipDotsOverlay {
 			for (let col = 0; col < DVD2_GRID.cols; col++) {
 				const wave = Math.sin(col * 0.21 + row * 0.9) + Math.sin(col * 0.067 - row * 0.4 + 2) + (Math.random() - 0.5) * 1.1;
 				const color = wave < -0.5 ? 2 : wave < 0.55 ? 1 : 0;
-				this.dots.push({ face: color, from: color, flipStart: -Infinity, dur: FLIP_MS, pending: null, base: color, blacked: false });
+				this.dots.push({ face: color, from: color, flipStart: -Infinity, dur: FLIP_MS, sweep: false, pending: null, base: color, blacked: false });
 			}
 		}
 		this.arm();
@@ -135,20 +219,131 @@ export class Dvd2FlipDotsOverlay {
 			`,
 			fragmentShader: /* glsl */ `
 				uniform sampler2D uMap;
+				uniform vec2 uSize;
 				varying vec2 vUv;
 				${PROJECT_MOSAIC_MASKS_GLSL}
+				${DVD2_HOLES_GLSL}
 				void main() {
 					if (projectMosaicCoverage(gl_FragCoord.xy) > 0.5) discard;
+					if (inDvd2Hole(vec2(vUv.x, 1.0 - vUv.y) * uSize)) discard;
 					gl_FragColor = vec4(texture2D(uMap, vUv).rgb, 1.0);
 				}
 			`,
-			uniforms: { uMap: { value: this.texture }, ...maskUniforms },
+			uniforms: {
+				uMap: { value: this.texture },
+				uSize: { value: new THREE.Vector2(width, RIBBON_HEIGHT_PX) },
+				uDvd2Holes: { value: new THREE.Vector4(DVD2_GRID.x, DVD2_GRID.pitch, DVD2_GRID.y, DVD2_GRID.pitch) },
+				uDvd2HoleCount: { value: new THREE.Vector3(DVD2_GRID.cols, DVD2_GRID.rows, HOLE_RADIUS_PX) },
+				...maskUniforms,
+			},
 			polygonOffset: true,
 			polygonOffsetFactor: 1,
 			polygonOffsetUnits: 1,
 		});
 		this.mesh = new THREE.Mesh(geometry, material);
-		this.paint(performance.now());
+		({ discs: this.discs, pockets: this.pockets } = this.buildDiscs(sampler, radialThickness, faceHeight, maskUniforms));
+		this.group.add(this.mesh, this.pockets, this.discs);
+		const now = performance.now();
+		this.paintStrip(now);
+		this.paint(now);
+	}
+
+	private buildDiscs(sampler: OutwardSurfaceSampler, radialThickness: number, faceHeight: number, maskUniforms: ProjectMaskUniforms) {
+		const worldPerPx = faceHeight / RIBBON_HEIGHT_PX;
+		const halfA = radialThickness / 2;
+		const halfB = faceHeight / 2;
+		const { left, width } = DVD2_SECTION_PX;
+		const { forwardIsRight } = sampler.sampleAtOutwardArc(left * worldPerPx);
+		this.faceHoles.grid.set(left + (forwardIsRight ? DVD2_GRID.x : width - DVD2_GRID.x), forwardIsRight ? DVD2_GRID.pitch : -DVD2_GRID.pitch, DVD2_GRID.y, DVD2_GRID.pitch);
+		this.faceHoles.count.set(DVD2_GRID.cols, DVD2_GRID.rows, HOLE_RADIUS_PX);
+		// Where a point of the section lands on the ribbon face.
+		const point = (xPx: number, yPx: number) => {
+			const sample = sampler.sampleAtOutwardArc((left + (forwardIsRight ? xPx : width - xPx)) * worldPerPx);
+			return sample.center.clone().addScaledVector(sample.U, halfA).addScaledVector(sample.upDir, halfB - yPx * worldPerPx);
+		};
+		const material = new THREE.ShaderMaterial({
+			// The disc turns aTurn about its vertical diameter, which lies on the face. Its +z face shows aFaces.x (the
+			// face it turns from) and its -z face aFaces.y, which faces out once the turn is done.
+			vertexShader: /* glsl */ `
+				attribute float aTurn;
+				attribute vec2 aFaces;
+				uniform vec3 uColors[4];
+				uniform vec3 uRimColor;
+				varying vec3 vColor;
+				varying vec2 vFacePos;
+				varying float vFace;
+				void main() {
+					vFacePos = position.xy;
+					vFace = abs(normal.z);
+					float c = cos(aTurn);
+					float s = sin(aTurn);
+					vec3 p = vec3(position.x * c + position.z * s, position.y, position.z * c - position.x * s);
+					vec3 from = uColors[int(aFaces.x + 0.5)];
+					vec3 to = uColors[int(aFaces.y + 0.5)];
+					vColor = normal.z > 0.5 ? from : normal.z < -0.5 ? to : uRimColor;
+					gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(p, 1.0);
+				}
+			`,
+			fragmentShader: /* glsl */ `
+				uniform float uRadius;
+				uniform float uBorder;
+				varying vec3 vColor;
+				varying vec2 vFacePos;
+				varying float vFace;
+				${PROJECT_MOSAIC_MASKS_GLSL}
+				void main() {
+					if (projectMosaicCoverage(gl_FragCoord.xy) > 0.5) discard;
+					// Each face's outer ring is black, eased over under a screen pixel.
+					float r = length(vFacePos);
+					float aa = fwidth(r) * 0.5;
+					float ring = vFace > 0.5 ? smoothstep(uRadius - uBorder - aa, uRadius - uBorder + aa, r) : 0.0;
+					gl_FragColor = vec4(vColor * (1.0 - ring), 1.0);
+				}
+			`,
+			uniforms: {
+				uColors: { value: DISC_COLORS },
+				uRadius: { value: DVD2_GRID.radius * worldPerPx },
+				uRimColor: { value: DISC_RIM_COLOR },
+				uBorder: { value: DISC_BORDER_PX * worldPerPx },
+				...maskUniforms,
+			},
+		});
+		const geometry = buildDiscGeometry(worldPerPx);
+		geometry.setAttribute('aTurn', this.turns);
+		geometry.setAttribute('aFaces', this.faces);
+		const discs = new THREE.InstancedMesh(geometry, material, this.dots.length);
+		const pocketMaterial = new THREE.ShaderMaterial({
+			vertexShader: /* glsl */ `
+				void main() {
+					gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position, 1.0);
+				}
+			`,
+			fragmentShader: /* glsl */ `
+				${PROJECT_MOSAIC_MASKS_GLSL}
+				void main() {
+					if (projectMosaicCoverage(gl_FragCoord.xy) > 0.5) discard;
+					gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0);
+				}
+			`,
+			uniforms: { ...maskUniforms },
+			side: THREE.DoubleSide,
+		});
+		const pockets = new THREE.InstancedMesh(buildPocketGeometry(worldPerPx), pocketMaterial, this.dots.length);
+		const anchor = new THREE.Matrix4();
+		for (let row = 0; row < DVD2_GRID.rows; row++) {
+			for (let col = 0; col < DVD2_GRID.cols; col++) {
+				const cx = DVD2_GRID.x + col * DVD2_GRID.pitch;
+				const cy = DVD2_GRID.y + row * DVD2_GRID.pitch;
+				const right = point(cx + 1, cy).sub(point(cx - 1, cy)).normalize();
+				const up = point(cx, cy - 1).sub(point(cx, cy + 1)).normalize();
+				up.addScaledVector(right, -up.dot(right)).normalize();
+				const out = new THREE.Vector3().crossVectors(right, up).normalize();
+				anchor.makeBasis(right, up, out).setPosition(point(cx, cy));
+				discs.setMatrixAt(row * DVD2_GRID.cols + col, anchor);
+				pockets.setMatrixAt(row * DVD2_GRID.cols + col, anchor);
+			}
+		}
+		return { discs, pockets };
 	}
 
 	private flipInProgress(dot: Dot, now: number) {
@@ -164,7 +359,15 @@ export class Dvd2FlipDotsOverlay {
 		dot.face = face;
 		dot.flipStart = start;
 		dot.dur = dur;
+		dot.sweep = dur === SWEEP_FLIP_MS;
 		dot.pending = null;
+	}
+
+	/** Plays the rest of a flip in progress `speedup` times faster, from the same point in its turn. */
+	private hurry(dot: Dot, now: number, speedup: number) {
+		const progress = Math.max(0, (now - dot.flipStart) / dot.dur);
+		dot.dur /= speedup;
+		dot.flipStart = now - progress * dot.dur;
 	}
 
 	/** Asks a dot to end up on `face`; mid-flip it finishes the flip it is in first. */
@@ -203,6 +406,7 @@ export class Dvd2FlipDotsOverlay {
 			dot.from = (dot.base + 1 + Math.floor(Math.random() * 2)) % COLORS.length;
 			dot.flipStart = Infinity;
 			dot.dur = FLIP_MS;
+			dot.sweep = false;
 		});
 	}
 
@@ -233,17 +437,26 @@ export class Dvd2FlipDotsOverlay {
 	private moveBlackout(progress: number) {
 		const next = THREE.MathUtils.clamp(progress, 0, 1);
 		if (next === this.blackProgress) return;
-		this.blackProgress = next;
 		const travel = DVD2_GRID.cols - 1 + MID_ROW;
-		const front = next * travel;
 		const now = performance.now();
+		const sinceMs = now - this.lastBlackoutAt;
+		if (sinceMs > 200 || this.blackProgress < 0) this.blackFrontSpeed = 0;
+		else if (sinceMs > 0) {
+			const inst = Math.abs(next - this.blackProgress) * travel / sinceMs * 1000;
+			this.blackFrontSpeed += (inst - this.blackFrontSpeed) * 0.5;
+		}
+		this.lastBlackoutAt = now;
+		this.blackProgress = next;
+		const front = next * travel;
+		const speedup = THREE.MathUtils.clamp(this.blackFrontSpeed * BLACK_FLIP_MS / 1000 / BLACK_LAG_DOTS, 1, BLACK_MAX_SPEEDUP);
 		this.dots.forEach((dot, i) => {
 			const col = i % DVD2_GRID.cols;
 			const row = Math.floor(i / DVD2_GRID.cols);
 			const black = next > 0 && front >= DVD2_GRID.cols - 1 - col + (MID_ROW - chevronOffset(row));
 			if (black === dot.blacked) return;
 			dot.blacked = black;
-			this.flipTo(dot, this.desiredFace(dot), now, 0, BLACK_FLIP_MS);
+			if (speedup > 1 && Number.isFinite(dot.flipStart) && this.flipInProgress(dot, now)) this.hurry(dot, now, speedup);
+			this.flipTo(dot, this.desiredFace(dot), now, 0, BLACK_FLIP_MS / speedup);
 		});
 		this.paint(now);
 		this.requestRender();
@@ -312,21 +525,14 @@ export class Dvd2FlipDotsOverlay {
 		return this.flipping > 0 || this.looping || this.swatchSliding(performance.now());
 	}
 
-	private paintDot(cx: number, cy: number, dot: Dot, now: number) {
-		const { ctx } = this;
-		const { radius } = DVD2_GRID;
+	private poseDisc(index: number, dot: Dot, now: number) {
 		const progress = this.reducedMotion ? 1 : (now - dot.flipStart) / dot.dur;
-		// The disc turns half a revolution about its vertical axis: it narrows to an edge-on sliver,
-		// then widens again showing its other face. A black face is simply no disc. A sweep flip
+		// The disc turns half a revolution about its vertical axis: it stands edge-on through the face midway,
+		// then lies back down showing its other face. A black face matches the ground. A sweep flip
 		// holds edge-on through the middle of its turn (see SWEEP_LINE_DOTS).
 		const t = THREE.MathUtils.clamp(progress, 0, 1);
-		const turn = (dot.dur === SWEEP_FLIP_MS ? sweepTurn(t * SWEEP_FLIP_STEPS) : easeInOut(t)) * Math.PI;
-		const face = turn < Math.PI / 2 ? dot.from : dot.face;
-		if (face === BLACK) return;
-		ctx.fillStyle = COLORS[face];
-		ctx.beginPath();
-		ctx.ellipse(cx, cy, Math.max(radius * Math.abs(Math.cos(turn)), 0.4), radius, 0, 0, Math.PI * 2);
-		ctx.fill();
+		this.turns.setX(index, (dot.sweep ? sweepTurn(t * SWEEP_FLIP_STEPS) : easeInOut(t)) * Math.PI);
+		this.faces.setXY(index, dot.from, dot.face);
 	}
 
 	/** Swatch rows as [y, height], easing between the old and new selection. */
@@ -353,33 +559,43 @@ export class Dvd2FlipDotsOverlay {
 		});
 	}
 
-	private paint(now: number) {
+	/** Paints the strip behind the dots: the black ground and the swatches. */
+	private paintStrip(now: number) {
 		const { ctx } = this;
 		const { width } = DVD2_SECTION_PX;
 		ctx.setTransform(TEXTURE_SCALE, 0, 0, TEXTURE_SCALE, 0, 0);
 		ctx.fillStyle = '#000';
 		ctx.fillRect(0, 0, width, RIBBON_HEIGHT_PX);
-		let flipping = 0;
-		for (let row = 0; row < DVD2_GRID.rows; row++) {
-			for (let col = 0; col < DVD2_GRID.cols; col++) {
-				const dot = this.dots[row * DVD2_GRID.cols + col];
-				if (dot.pending && now >= dot.flipStart + dot.dur) {
-					this.startFlip(dot, dot.pending.face, now + dot.pending.delay, dot.pending.dur);
-				}
-				if (Number.isFinite(dot.flipStart) && !this.reducedMotion && this.flipInProgress(dot, now)) flipping++;
-				this.paintDot(DVD2_GRID.x + col * DVD2_GRID.pitch, DVD2_GRID.y + row * DVD2_GRID.pitch, dot, now);
-			}
-		}
-		this.flipping = flipping;
 		this.paintSwatches(now);
 		this.texture.needsUpdate = true;
 	}
 
-	/** Advances the sweep loop and repaints while any dot is mid-flip. */
+	/** Starts any flips waiting on finished ones and poses every disc for `now`. */
+	private paint(now: number) {
+		let flipping = 0;
+		this.dots.forEach((dot, i) => {
+			if (dot.pending && now >= dot.flipStart + dot.dur) {
+				this.startFlip(dot, dot.pending.face, now + dot.pending.delay, dot.pending.dur);
+			}
+			if (Number.isFinite(dot.flipStart) && !this.reducedMotion && this.flipInProgress(dot, now)) flipping++;
+			this.poseDisc(i, dot, now);
+		});
+		this.flipping = flipping;
+		this.turns.needsUpdate = true;
+		this.faces.needsUpdate = true;
+	}
+
+	/** Advances the sweep loop and repaints while any dot is mid-flip or the swatches slide. */
 	update(): boolean {
 		const now = performance.now();
 		const swept = this.looping && this.sweep(now);
-		if (!this.flipping && !this.swatchSliding(now)) return swept;
+		const sliding = this.swatchSliding(now);
+		const restripe = sliding || this.stripStale;
+		if (restripe) {
+			this.paintStrip(now);
+			this.stripStale = sliding;
+		}
+		if (!this.flipping) return swept || restripe;
 		this.paint(now);
 		return true;
 	}
@@ -424,7 +640,8 @@ export class Dvd2FlipDotsOverlay {
 			this.swatchFromH = this.swatchRows(now).map(([, h]) => h);
 			this.selected = hit.index;
 			this.swatchSlideStart = now;
-			this.paint(now);
+			this.stripStale = true;
+			this.paintStrip(now);
 			this.requestRender();
 			return true;
 		}
@@ -515,6 +732,10 @@ export class Dvd2FlipDotsOverlay {
 	dispose() {
 		this.mesh.geometry.dispose();
 		this.mesh.material.dispose();
+		this.discs.geometry.dispose();
+		this.discs.material.dispose();
+		this.pockets.geometry.dispose();
+		this.pockets.material.dispose();
 		this.texture.dispose();
 	}
 }

@@ -37,7 +37,7 @@ import { PH4_SECTION_PX, Ph4Overlay } from './ph4-bento';
 import { PH4_FOOTER_PX, Ph4FooterOverlay } from './ph4-footer';
 import { Ph4Popover } from './ph4-popover';
 import { Ph4Portal } from './ph4-portal';
-import { DVD2_SECTION_PX, Dvd2FlipDotsOverlay } from './dvd2-flipdots';
+import { DVD2_HOLES_GLSL, DVD2_SECTION_PX, Dvd2FlipDotsOverlay } from './dvd2-flipdots';
 import { PH5_ALBUM_FOCUS_PX, PH5_INTRO_WIDTH_PX, PH5_SECTION_PX, Ph5Overlay } from './ph5';
 import { SectionNav } from './section-nav';
 
@@ -799,10 +799,13 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			uniform float uSlotOpen[${DVD1_WINDOW_PX.count}];
 			varying vec2 vRibbonPx;
 			${PROJECT_MOSAIC_MASKS_GLSL}
+			${DVD2_HOLES_GLSL}
 			void main() {
 				if (projectMosaicCoverage(gl_FragCoord.xy) > 0.5) {
 					discard;
 				}
+				// DVD2's flip dots turn through openings in the face.
+				if (inDvd2Hole(vRibbonPx)) discard;
 				if (
 					vRibbonPx.x > uHoleRect.x &&
 					vRibbonPx.x < uHoleRect.y &&
@@ -837,6 +840,8 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 				value: new THREE.Vector2(DVD1_WINDOW_PX.pitchPx, DVD1_WINDOW_PX.widthPx),
 			},
 			uSlotOpen: { value: initialSlotFlags },
+			uDvd2Holes: { value: new THREE.Vector4(0, 1, 0, 1) },
+			uDvd2HoleCount: { value: new THREE.Vector3() },
 			...projectMaskUniforms,
 		},
 		polygonOffset: true,
@@ -1112,7 +1117,9 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		projectMaskUniforms,
 		requestRender,
 	);
-	helixGroup.add(flipDots.mesh);
+	outwardMaterial.uniforms.uDvd2Holes.value = flipDots.faceHoles.grid;
+	outwardMaterial.uniforms.uDvd2HoleCount.value = flipDots.faceHoles.count;
+	helixGroup.add(flipDots.group);
 	const ph5 = new Ph5Overlay(
 		data.outwardSampler,
 		COIL_CONFIG.radialThickness,
@@ -1928,12 +1935,16 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			const dvd2Azimuth = THREE.MathUtils.euclideanModulo(currentScrollAngle - dvd2CenterAngle + Math.PI, 2 * Math.PI) - Math.PI;
 			dvd2Visible = dvd2 !== null && frustum.intersectsObject(dvd2.mesh) &&
 				Math.abs(dvd2Azimuth) < Math.PI / 2 + PH4_SECTION_PX.width / 2 / RIBBON_PX_PER_RAD;
-			const flipDotsInView = frustum.intersectsObject(flipDots.mesh) &&
-				Math.abs(currentScrollAngle - flipDotsCenterAngle) < Math.PI / 2;
-			if (flipDotsInView !== flipDotsVisible) {
-				flipDotsVisible = flipDotsInView;
-				if (flipDotsInView) flipDots.reveal();
-				else if (currentScrollAngle < flipDotsCenterAngle) flipDots.rearm();
+			// The reveal plays once the dots' middle turns toward the camera, but they only rearm once every dot has
+			// turned out of sight: rearming parks the discs flat, which would show as a snap while any are on screen.
+			const flipDotsInFrustum = frustum.intersectsObject(flipDots.mesh);
+			const flipDotsFromFront = Math.abs(currentScrollAngle - flipDotsCenterAngle);
+			if (!flipDotsVisible && flipDotsInFrustum && flipDotsFromFront < Math.PI / 2) {
+				flipDotsVisible = true;
+				flipDots.reveal();
+			} else if (flipDotsVisible && (!flipDotsInFrustum || flipDotsFromFront > Math.PI / 2 + DVD2_SECTION_PX.width / 2 / RIBBON_PX_PER_RAD)) {
+				flipDotsVisible = false;
+				if (currentScrollAngle < flipDotsCenterAngle) flipDots.rearm();
 			}
 			ph5OnScreen = frustum.intersectsObject(ph5.mesh)
 				&& Math.abs(currentScrollAngle - ph5CenterAngle) < Math.PI / 2 + PH5_SECTION_PX.width / 2 / RIBBON_PX_PER_RAD;
