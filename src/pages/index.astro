@@ -25,6 +25,37 @@ const navSections = [
 	},
 	{ id: 'about', label: 'About', items: [] },
 ];
+// Corner wordmark letters (one absolute M/C/Z path each). A hovered letter pushes further along the wave:
+// letters sitting below the curve's midline drop, letters above it rise, by more the closer they are to a peak.
+// The bbox rect is a still hit area, so a letter sliding out from under the cursor doesn't flicker.
+const WORDMARK_LIFT_PX = 4;
+const wordmarkLetters = [...wordmarkSvg.matchAll(/<path[^>]* d="([^"]+)"/g)].map(([, d]) => {
+	const nums = d.match(/-?\d*\.?\d+(?:e-?\d+)?/g)!.map(Number);
+	const xs = nums.filter((_, i) => i % 2 === 0);
+	const ys = nums.filter((_, i) => i % 2 === 1);
+	const [x, y] = [Math.min(...xs), Math.min(...ys)];
+	return { d, x, y, w: Math.max(...xs) - x, h: Math.max(...ys) - y };
+});
+const wordmarkCenters = wordmarkLetters.map((l) => l.y + l.h / 2);
+const wordmarkMidline = (Math.min(...wordmarkCenters) + Math.max(...wordmarkCenters)) / 2;
+const wordmarkAmplitude = Math.max(...wordmarkCenters) - wordmarkMidline;
+// Letters on the midline (the J) still move this much; the range scales up to WORDMARK_LIFT_PX at the peaks.
+const WORDMARK_MIN_LIFT_PX = 2;
+// Hit boxes overhang the glyphs: taller, and widened to meet halfway between letters so there are no dead gaps.
+const WORDMARK_HIT_PAD_Y = 6;
+const WORDMARK_HIT_PAD_X = 4;
+const wordmarkHit = (i: number) => {
+	const l = wordmarkLetters[i];
+	const prev = wordmarkLetters[i - 1];
+	const next = wordmarkLetters[i + 1];
+	const left = prev ? (prev.x + prev.w + l.x) / 2 : l.x - WORDMARK_HIT_PAD_X;
+	const right = next ? (l.x + l.w + next.x) / 2 : l.x + l.w + WORDMARK_HIT_PAD_X;
+	return { x: left, y: l.y - WORDMARK_HIT_PAD_Y, width: right - left, height: l.h + WORDMARK_HIT_PAD_Y * 2 };
+};
+const wordmarkLift = (i: number) => {
+	const t = (wordmarkCenters[i] - wordmarkMidline) / wordmarkAmplitude;
+	return (Math.sign(t) * (WORDMARK_MIN_LIFT_PX + Math.abs(t) * (WORDMARK_LIFT_PX - WORDMARK_MIN_LIFT_PX))).toFixed(2);
+};
 ---
 
 <!doctype html>
@@ -300,6 +331,27 @@ const navSections = [
 				display: block;
 				width: 238.014px;
 				height: 40px;
+				overflow: visible;
+			}
+
+			.site-wordmark-letter path {
+				pointer-events: none;
+				transition: transform 380ms cubic-bezier(0.34, 1.56, 0.64, 1);
+			}
+
+			.site-wordmark[data-visible='true'] .site-wordmark-letter rect {
+				pointer-events: all;
+			}
+
+			@media (hover: hover) {
+				.site-wordmark-letter:hover path {
+					transform: translateY(var(--lift));
+				}
+			}
+
+			/* conical-helix sweeps this across the letters once after the fade-in, like a cursor gliding over them. */
+			.site-wordmark-letter.is-swept path {
+				transform: translateY(var(--lift));
 			}
 
 			.cursor-pill {
@@ -338,29 +390,6 @@ const navSections = [
 			.cursor-pill[data-visible='true'] .cursor-pill-badge {
 				opacity: 1;
 				transform: translateY(0) scale(1);
-			}
-
-				overflow: visible;
-			}
-
-			.site-wordmark-letter path {
-				pointer-events: none;
-				transition: transform 380ms cubic-bezier(0.34, 1.56, 0.64, 1);
-			}
-
-			.site-wordmark[data-visible='true'] .site-wordmark-letter rect {
-				pointer-events: all;
-			}
-
-			@media (hover: hover) {
-				.site-wordmark-letter:hover path {
-					transform: translateY(var(--lift));
-				}
-			}
-
-			/* conical-helix sweeps this across the letters once after the fade-in, like a cursor gliding over them. */
-			.site-wordmark-letter.is-swept path {
-				transform: translateY(var(--lift));
 			}
 
 			.ph4-popover {
@@ -676,6 +705,7 @@ const navSections = [
 
 			@media (prefers-reduced-motion: reduce) {
 				.site-wordmark,
+				.site-wordmark-letter path,
 				.section-nav,
 				.section-nav-section,
 				.section-nav-item,
@@ -820,4 +850,3 @@ const navSections = [
 		</script>
 	</body>
 </html>
-				.site-wordmark-letter path,

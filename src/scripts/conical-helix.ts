@@ -1975,6 +1975,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			const dvd2Surface = dvd2?.hitTest(...hoverArgs);
 			ph5.hover(...hoverArgs);
 			const footerHovered = ph4Footer?.hitTest(...hoverArgs) === true;
+			wordmarkWave.hover(...hoverArgs);
 			ph4Footer?.setHover(footerHovered);
 			const overlayHovered = stickerLabel !== null || projectHovered || cardHover !== null ||
 				Boolean(dvd2Surface) || footerHovered || flipDots.hitTest(...hoverArgs) !== null || ph3Papers.hitTest(...hoverArgs);
@@ -2088,6 +2089,8 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		updateCursorPill(null, 0, 0);
 		updateCardPopover(null, true);
 		updateFixedProjectPopover(null);
+		window.removeEventListener('pointermove', onWordmarkSweepPointer);
+		wordmarkSweepTimers.forEach((t) => window.clearTimeout(t));
 		if (siteWordmarkEl) {
 			siteWordmarkEl.dataset.visible = 'false';
 			siteWordmarkEl.setAttribute('aria-hidden', 'true');
@@ -2123,10 +2126,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		outwardMaterial.dispose();
 		otherFacesMaterial.dispose();
 		wireframeDepthMaterial.dispose();
-			wordmarkWave.hover(...hoverArgs);
 		edgeMaterial.dispose();
 		renderer.dispose();
 	};
 }
-		window.removeEventListener('pointermove', onWordmarkSweepPointer);
-		wordmarkSweepTimers.forEach((t) => window.clearTimeout(t));
