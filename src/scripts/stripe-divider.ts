@@ -8,7 +8,7 @@ import {
 
 // Figma 22:2299 / 22:2300 ("DVD1A", 23-panel full-section span) + 19:1053 (3-color interlocking stripes):
 // 23 thin 3D panels pinned along their vertical center Y axis inside sealed very-dark-grey pockets.
-// All 23 panels start flush solid black (#000000) and cascade-flip slowly around Y into the
+// All 23 panels start flush on their dark grey (#1c1c1c) off face and cascade-flip slowly around Y into the
 // interlocking 3-color diagonal stripe pattern as each panel enters front view on scroll, with
 // continuous gentle stripe drift and heavy grab-and-fling physics.
 const DVD1_START_PX = PH3_SECTION_PX.right;
@@ -21,6 +21,7 @@ const PANEL = {
 	topPx: 4,
 	heightPx: 192,
 	radiusPx: 2,
+	borderPx: 1, // Black border inside the rim of each face
 	// Exact horizontal repeat period of the interlocking 3-color pattern (Figma 19:1053 / 17:444)
 	tilePx: 810,
 	// Thin 3D wafer thickness in world units (~3.5px) visible as tiles spin around Y
@@ -47,10 +48,19 @@ export const DVD1_WINDOW_PX = {
 const SCROLL_CHOREO = {
 	revealStartRad: 2.32,
 	revealStaggerRad: 0.084, // Matches ~97px panel angular pitch along the helix
+	revealDelayPanels: 4, // Panels of scroll the first flip waits past revealStartRad
 	revealSpringOmega: 5.4, // Critically damped spring frequency (rad/s; ~950ms velvety 180-deg flip)
 	revealMaxSpeedup: 3, // Spring frequency multiplier at/above fastScrollRadPerSec
 	fastScrollRadPerSec: 4, // Scroll angular speed that earns the full speedup
+	// Past fastScrollRadPerSec the speedup keeps growing, up to veryFastMaxSpeedup at veryFastScrollRadPerSec.
+	veryFastScrollRadPerSec: 12,
+	veryFastMaxSpeedup: 8,
 	arrowSlideMs: 500,
+	// A panel the scroll has carried this share of the on-screen panels past its flip point flips faster to
+	// catch up, reaching catchUpMaxSpeedup at catchUpFullView, so it settles before it leaves the view.
+	catchUpFreeView: 0.6,
+	catchUpFullView: 1,
+	catchUpMaxSpeedup: 6,
 	firstArrowTriggerPanel: 6,
 	exitLeadPanels: 2,
 } as const;
@@ -59,7 +69,7 @@ const SCROLL_CHOREO = {
 const RESTING_FLIPPED_FROM = 17;
 const RESTING_UNFLIP_RAD = 0.95;
 const revealStartRad = SCROLL_CHOREO.revealStartRad +
-	(PH3_PAPERS_WIDTH_PX / PANEL.pitchPx) * SCROLL_CHOREO.revealStaggerRad;
+	(PH3_PAPERS_WIDTH_PX / PANEL.pitchPx + SCROLL_CHOREO.revealDelayPanels) * SCROLL_CHOREO.revealStaggerRad;
 
 // Heavy grab-and-fling stripe physics ported from main:src/components/Sidebar.astro
 const PHYSICS = {
@@ -98,7 +108,7 @@ void main() {
 }
 `;
 
-// Opaque tile face shader: uShowStripes = 0 renders solid black (initial front face),
+// Opaque tile face shader: uShowStripes = 0 renders the dark grey off face (initial front face),
 // uShowStripes = 1 renders the interlocking 3-color diagonal stripe slice (Figma 22:2299 / 19:1053).
 const FRAG_SHADER = /* glsl */ `
 uniform float uShowStripes;
@@ -107,6 +117,7 @@ uniform float uSliceWidth;
 uniform float uPanelTop;
 uniform float uPanelHeight;
 uniform float uRadius;
+uniform float uBorder;
 uniform float uTile;
 uniform float uPhase;
 uniform float uShade;
@@ -183,7 +194,7 @@ void main() {
 	float boxDist = sdRoundedBox(vec2(localX, localY) - boxHalf, boxHalf, uRadius);
 	if (boxDist > 0.0) discard;
 
-	vec3 rgb = vec3(0.0);
+	vec3 rgb = vec3(0.10980); // #1c1c1c
 	if (uShowStripes > 0.5) {
 		float pxX = uSliceStartX + localX;
 		float pxY = uPanelTop + localY;
@@ -197,10 +208,18 @@ void main() {
 		}
 		rgb *= uShade;
 	}
+	// 1px black border just inside the rounded rim, never thinner than a screen pixel so it holds as the panel turns edge-on.
+	float pxPerScreen = fwidth(boxDist);
+	float border = max(uBorder, pxPerScreen);
+	float borderAa = max(pxPerScreen * 0.5, 0.35);
+	rgb *= smoothstep(-border - borderAa, -border + borderAa, -boxDist);
 
 	gl_FragColor = vec4(rgb, 1.0);
 }
 `;
+
+// Each step is a half turn; steps run negative when panels turn backwards.
+const stepFace = (step: number) => ((step % 2) + 2) % 2;
 
 interface FlipTile {
 	index: number;
@@ -218,6 +237,8 @@ interface FlipTile {
 	targetStep: number;
 	currentStep: number;
 	stepVelocity: number;
+	// Scroll angle at which the scroll choreography set the current target; NaN when the arrow group set it.
+	triggerAt: number;
 }
 
 const tmpE1 = new THREE.Vector3();
@@ -422,6 +443,9 @@ export class StripeDividerOverlay {
 	private lastNow = -Infinity;
 	private flipActive = false;
 	private lastScrollAngle = NaN;
+	private scrollAngle = 0;
+	private scrollDirection = 1;
+	private visiblePanels = PANEL.count;
 	private lastScrollAt = 0;
 	private scrollSpeed = 0; // Smoothed |d(scrollAngle)/dt| in rad/s
 	private arrowsMoving = false;
@@ -474,6 +498,7 @@ export class StripeDividerOverlay {
 						uPanelTop: { value: PANEL.topPx },
 						uPanelHeight: { value: PANEL.heightPx },
 						uRadius: { value: PANEL.radiusPx },
+						uBorder: { value: PANEL.borderPx },
 						uTile: { value: PANEL.tilePx },
 						uPhase: { value: 0 },
 						uShade: { value: 1 },
@@ -529,6 +554,7 @@ export class StripeDividerOverlay {
 				targetStep: initStep,
 				currentStep: initStep,
 				stepVelocity: 0,
+				triggerAt: NaN,
 			});
 		}
 
@@ -700,6 +726,8 @@ export class StripeDividerOverlay {
 
 	setScrollAngle(scrollAngle: number, camera: THREE.Camera, scrollActive = false) {
 		if (this.disposed) return;
+		if (scrollAngle !== this.scrollAngle) this.scrollDirection = Math.sign(scrollAngle - this.scrollAngle);
+		this.scrollAngle = scrollAngle;
 
 		const nowMs = performance.now();
 		const sinceMs = nowMs - this.lastScrollAt;
@@ -727,6 +755,9 @@ export class StripeDividerOverlay {
 			}
 		}
 
+		if (lastVisiblePanel >= firstVisiblePanel) {
+			this.visiblePanels = Math.max(lastVisiblePanel - firstVisiblePanel + 1, 4);
+		}
 		const latestEntry = lastVisiblePanel - (SCROLL_CHOREO.firstArrowTriggerPanel - 1);
 		let anyMoving = false;
 		for (const tile of this.tiles) {
@@ -740,12 +771,18 @@ export class StripeDividerOverlay {
 			const unflipAt = RESTING_UNFLIP_RAD + (tile.index - RESTING_FLIPPED_FROM) * SCROLL_CHOREO.revealStaggerRad;
 			const restingFlipped = tile.index >= RESTING_FLIPPED_FROM && scrollAngle < unflipAt;
 			const face = Number(restingFlipped || scrollAngle >= revealAt || inArrowGroup);
-			if (tile.targetStep % 2 !== face) {
-				const nextStep = Math.ceil(tile.currentStep);
-				tile.targetStep = nextStep % 2 === face ? nextStep : nextStep + 1;
+			if (stepFace(tile.targetStep) !== face) {
+				// Panels turn one way scrolling down and the other way scrolling up.
+				const nextStep = this.scrollDirection < 0 ? Math.floor(tile.currentStep) : Math.ceil(tile.currentStep);
+				tile.targetStep = stepFace(nextStep) === face ? nextStep : nextStep + this.scrollDirection;
+				tile.triggerAt = inArrowGroup && scrollAngle < revealAt ? NaN
+					: tile.index >= RESTING_FLIPPED_FROM && scrollAngle < revealAt ? unflipAt
+					: revealAt;
 				// On rapid retargets, keep the spring from overshooting the nearer face.
-				tile.stepVelocity = Math.min(tile.stepVelocity,
-					this.flipOmega() * (tile.targetStep - tile.currentStep));
+				const maxVelocity = this.tileOmega(tile) * (tile.targetStep - tile.currentStep);
+				tile.stepVelocity = this.scrollDirection < 0
+					? Math.max(tile.stepVelocity, maxVelocity)
+					: Math.min(tile.stepVelocity, maxVelocity);
 			}
 			if (this.reducedMotion) {
 				tile.arrowPhase = tile.arrowTarget;
@@ -768,8 +805,24 @@ export class StripeDividerOverlay {
 
 	// Flip spring frequency, boosted while the user is scrolling fast.
 	private flipOmega(): number {
-		const t = Math.min(1, this.scrollSpeed / SCROLL_CHOREO.fastScrollRadPerSec);
-		return SCROLL_CHOREO.revealSpringOmega * (1 + (SCROLL_CHOREO.revealMaxSpeedup - 1) * t);
+		const { fastScrollRadPerSec: fast, veryFastScrollRadPerSec: veryFast } = SCROLL_CHOREO;
+		const t = Math.min(1, this.scrollSpeed / fast);
+		const u = THREE.MathUtils.clamp((this.scrollSpeed - fast) / (veryFast - fast), 0, 1);
+		return SCROLL_CHOREO.revealSpringOmega * (1 + (SCROLL_CHOREO.revealMaxSpeedup - 1) * t +
+			(SCROLL_CHOREO.veryFastMaxSpeedup - SCROLL_CHOREO.revealMaxSpeedup) * u);
+	}
+
+	// A panel left far behind its flip point by a fast scroll catches up; one near it keeps the scroll-speed pace.
+	private tileOmega(tile: FlipTile): number {
+		const omega = this.flipOmega();
+		if (Number.isNaN(tile.triggerAt)) return omega;
+		const lagView = Math.abs(this.scrollAngle - tile.triggerAt) / SCROLL_CHOREO.revealStaggerRad / this.visiblePanels;
+		const t = THREE.MathUtils.clamp(
+			(lagView - SCROLL_CHOREO.catchUpFreeView) /
+				(SCROLL_CHOREO.catchUpFullView - SCROLL_CHOREO.catchUpFreeView),
+			0, 1,
+		);
+		return Math.max(omega, SCROLL_CHOREO.revealSpringOmega * (1 + (SCROLL_CHOREO.catchUpMaxSpeedup - 1) * t));
 	}
 
 	needsAnimation(visible: boolean): boolean {
@@ -795,11 +848,13 @@ export class StripeDividerOverlay {
 
 		if (this.arrowsMoving) {
 			this.arrowsMoving = false;
+			// Arrows slide at their own pace, sped up only by fast scrolling so they still show before the group moves on.
+			const arrowRate = this.flipOmega() / SCROLL_CHOREO.revealSpringOmega;
 			for (const tile of this.tiles) {
 				if (tile.arrowPhase === tile.arrowTarget) continue;
 				// Always travel upward, even if scroll reverses mid-slide.
 				const target = tile.arrowTarget < tile.arrowPhase ? tile.arrowTarget + 2 : tile.arrowTarget;
-				tile.arrowPhase = Math.min(target, tile.arrowPhase + dt / SCROLL_CHOREO.arrowSlideMs) % 2;
+				tile.arrowPhase = Math.min(target, tile.arrowPhase + dt * arrowRate / SCROLL_CHOREO.arrowSlideMs) % 2;
 				const leg = Math.floor(tile.arrowPhase);
 				tile.backMaterial.uniforms.uArrowReveal.value =
 					leg + THREE.MathUtils.smootherstep(tile.arrowPhase - leg, 0, 1);
@@ -839,11 +894,11 @@ export class StripeDividerOverlay {
 		this.scrollSpeed *= Math.exp(-dt / 150);
 		if (this.flipActive) {
 			const dtSec = dt / 1000;
-			const omega = this.flipOmega();
-			const exp = Math.exp(-omega * dtSec);
 			let stillMoving = false;
 
 			for (const tile of this.tiles) {
+				const omega = this.tileOmega(tile);
+				const exp = Math.exp(-omega * dtSec);
 				const x0 = tile.currentStep - tile.targetStep;
 				const v0 = tile.stepVelocity;
 				if (Math.abs(x0) <= 0.0012 && Math.abs(v0) <= 0.004) {
