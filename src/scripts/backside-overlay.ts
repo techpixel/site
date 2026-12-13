@@ -17,7 +17,7 @@ import { PJ3_LEFT_PX, PJ3_WIDTH_PX } from './pj3-bloom';
 import { PH4_SECTION_PX } from './ph4-bento';
 import { PH4_FOOTER_PX } from './ph4-footer';
 import { DVD2_BACKSIDE_SWATCHES, DVD2_GRID, DVD2_SECTION_PX, DVD2_SWATCH_X } from './dvd2-flipdots';
-import { drawTextBlock, PH5_BIO, PH5_FAVORITES_TITLE, PH5_HEARTS, PH5_PHOTO, PH5_SECTION_PX } from './ph5';
+import { drawTextBlock, PH5_BIO, PH5_FAVORITES_TITLE, PH5_HEARTS, PH5_INTRO_WIDTH_PX, PH5_PHOTO, PH5_SECTION_PX } from './ph5';
 import { PJ4_LEFT_PX, PJ4_WIDTH_PX } from './pj4-warp';
 import {
 	PH1_WIDTH_PX,
@@ -344,6 +344,7 @@ export class BacksideOverlay {
 	private readonly ph5: BacksideSection;
 	private readonly workHeader: BacksideSection;
 	private readonly projectsHeader: BacksideSection;
+	private readonly aboutHeader: BacksideSection;
 	private readonly ph4Footer: BacksideSection;
 	private readonly sections: BacksideSection[];
 	private readonly onUpdate?: () => void;
@@ -459,6 +460,14 @@ export class BacksideOverlay {
 			headerTopWorld,
 			PROJECT_HEADER_OFFSET_EPS,
 		);
+		this.aboutHeader = makeSection(
+			PH5_SECTION_PX.left,
+			PH5_INTRO_WIDTH_PX,
+			SECTION_HEADER_PX.height,
+			headerBotWorld,
+			headerTopWorld,
+			INNER_HEADER_OFFSET_EPS,
+		);
 		this.ph4Footer = makeSection(
 			PH4_FOOTER_PX.left,
 			PH4_FOOTER_PX.width,
@@ -481,6 +490,7 @@ export class BacksideOverlay {
 			this.ph5,
 			this.workHeader,
 			this.projectsHeader,
+			this.aboutHeader,
 			this.ph4Footer,
 			horizons,
 			midnight,
@@ -498,6 +508,7 @@ export class BacksideOverlay {
 		void this.loadPh5Assets();
 		this.paintSectionHeader(this.workHeader, 'Work');
 		this.paintSectionHeader(this.projectsHeader, 'Projects');
+		this.paintSectionHeader(this.aboutHeader, 'About');
 		this.paintPh4Footer();
 		this.paintProjectCard(horizons);
 		this.paintProjectCard(midnight);
@@ -601,7 +612,8 @@ export class BacksideOverlay {
 	private async loadPh5Assets() {
 		await Promise.all([
 			document.fonts.load(`23.297px "${LUMINATOR_FONT_FAMILY}"`, 'RANDOM').catch(() => []),
-			document.fonts.load(`500 14px "${ALLO_FONT_FAMILY}"`).catch(() => []),
+			// PH5's bio draws in its own Allo cut (ph5.ts).
+			document.fonts.load('500 14px "Allo About"').catch(() => []),
 		]);
 		this.paintPh5();
 		this.onUpdate?.();
@@ -782,6 +794,7 @@ export class BacksideOverlay {
 		this.paintPh3();
 		this.paintSectionHeader(this.workHeader, 'Work');
 		this.paintSectionHeader(this.projectsHeader, 'Projects');
+		this.paintSectionHeader(this.aboutHeader, 'About');
 		this.paintPh4Footer();
 		this.onUpdate?.();
 	}

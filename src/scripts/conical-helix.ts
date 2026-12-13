@@ -38,10 +38,10 @@ import { PH4_FOOTER_PX, Ph4FooterOverlay } from './ph4-footer';
 import { Ph4Popover } from './ph4-popover';
 import { Ph4Portal } from './ph4-portal';
 import { DVD2_SECTION_PX, Dvd2FlipDotsOverlay } from './dvd2-flipdots';
-import { PH5_SECTION_PX, Ph5Overlay } from './ph5';
+import { PH5_ALBUM_FOCUS_PX, PH5_INTRO_WIDTH_PX, PH5_SECTION_PX, Ph5Overlay } from './ph5';
 import { SectionNav } from './section-nav';
 
-// The section nav's "Personal" lands with this much of PH5 (its photo and bio) past the front of the coil.
+// The section nav's "About" lands with this much of PH5 (its photo and bio) past the front of the coil.
 const PH5_INTRO_FOCUS_PX = 650;
 // Width of each PH3 card (Hack Club, Purdue Hackers), for the nav's jump to its center.
 const PH3_CARD_WIDTH_PX = 656;
@@ -314,7 +314,7 @@ function buildConicalHelixData(cfg: HelixConfig): HelixMeshData {
 		},
 	};
 
-	// Build longitudinal helix spans so PH3 (Work) and PJ1 (Projects/Horizons) step up into
+	// Build longitudinal helix spans so PH3 (Work), PJ1 (Projects/Horizons) and PH5 (About) step up into
 	// 256px-tall spiral sections that carry their LED marquees directly on the black outward face.
 	// The PH4 footer hangs below the ribbon the same way: that stretch of the spiral drops by its height.
 	const extraTopWorld = SECTION_HEADER_PX.extraTop * worldPerPx;
@@ -322,6 +322,8 @@ function buildConicalHelixData(cfg: HelixConfig): HelixMeshData {
 	const raisedSections = [
 		{ leftPx: PH3_SECTION_PX.left, rightPx: PH3_SECTION_PX.right },
 		{ leftPx: PJ1_LEFT_PX, rightPx: PH4_SECTION_PX.left + PH4_SECTION_PX.width },
+		// About: PH5's photo and bio, not the favourite things after them.
+		{ leftPx: PH5_SECTION_PX.left, rightPx: PH5_SECTION_PX.left + PH5_INTRO_WIDTH_PX },
 	];
 	const loweredSections = [
 		{ leftPx: PH4_FOOTER_PX.left, rightPx: PH4_FOOTER_PX.left + PH4_FOOTER_PX.width },
@@ -1132,6 +1134,19 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		requestRender,
 	);
 	helixGroup.add(projectsHeader.mesh);
+	// About marquee (Figma 58:8218) over PH5 alone (the photo and bio), not the favourite things after it.
+	const aboutHeader = new SectionHeaderOverlay(
+		{
+			label: 'ABOUT',
+			leftPx: PH5_SECTION_PX.left,
+			widthPx: PH5_INTRO_WIDTH_PX,
+		},
+		data.outwardSampler,
+		COIL_CONFIG.radialThickness,
+		COIL_CONFIG.faceHeight,
+		requestRender,
+	);
+	helixGroup.add(aboutHeader.mesh);
 	const moreProjectsLink = document.querySelector<HTMLAnchorElement>('#more-projects');
 	const ph4Footer = moreProjectsLink
 		? new Ph4FooterOverlay(
@@ -1189,6 +1204,8 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 	const flipDotsBlackoutStartAngle = flipDotsCenterAngle - DVD2_SECTION_PX.width / 2 / RIBBON_PX_PER_RAD;
 	const ph5CenterAngle = angleAfterLastProject(PH5_SECTION_PX.left + PH5_SECTION_PX.width / 2);
 	const ph5CenterPx = PH5_SECTION_PX.left + PH5_SECTION_PX.width / 2;
+	// The bars show the album cover while the stretch from their second half to the album panel faces the camera.
+	const ph5AlbumFocusAngles = [PH5_ALBUM_FOCUS_PX.from, PH5_ALBUM_FOCUS_PX.to].map((px) => angleAfterLastProject(PH5_SECTION_PX.left + px));
 	// Scroll angle at which the very end of the ribbon faces the camera.
 	const ribbonEndAngle = ph5CenterAngle +
 		(data.outwardSampler.totalOutwardLength * RIBBON_HEIGHT_PX / COIL_CONFIG.faceHeight - ph5CenterPx) / RIBBON_PX_PER_RAD;
@@ -1483,7 +1500,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 				],
 			},
 			{
-				id: 'personal',
+				id: 'about',
 				// Land on PH5's intro (photo and bio), not the middle of the long strip.
 				angle: angleAfterLastProject(PH5_SECTION_PX.left + PH5_INTRO_FOCUS_PX),
 				...ribbonSpan(PH5_SECTION_PX.left, PH5_SECTION_PX.width),
@@ -1846,6 +1863,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 	let arrowsVisible = true;
 	let workVisible = false;
 	let projectsVisible = false;
+	let aboutVisible = false;
 	let footerVisible = false;
 	let stripesVisible = false;
 	let dvd2Visible = false;
@@ -1903,6 +1921,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			arrowsVisible = frustum.intersectsObject(ph2Arrows.mesh);
 			workVisible = frustum.intersectsObject(workHeader.mesh);
 			projectsVisible = frustum.intersectsObject(projectsHeader.mesh);
+			aboutVisible = frustum.intersectsObject(aboutHeader.mesh);
 			footerVisible = ph4Footer !== null && frustum.intersectsObject(ph4Footer.mesh);
 			stripesVisible = stripeDivider.isInFrustum(frustum);
 			// PH4 also shows on the coil turns above and below, so only its azimuth has to face the camera.
@@ -1931,6 +1950,9 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		flipDots.setBlackout((currentScrollAngle - flipDotsBlackoutStartAngle) * RIBBON_PX_PER_RAD / DVD2_SECTION_PX.width);
 		if (flipDots.update()) needsRender = true;
 		ph5.setOnScreen(ph5OnScreen);
+		ph5.setAlbumFocus(currentScrollAngle >= ph5AlbumFocusAngles[0] && currentScrollAngle <= ph5AlbumFocusAngles[1]);
+		ph5.setScroll((currentScrollAngle - ph5CenterAngle) * RIBBON_PX_PER_RAD);
+		ph5.setAlbumScroll((currentScrollAngle - (ph5AlbumFocusAngles[0] + ph5AlbumFocusAngles[1]) / 2) * RIBBON_PX_PER_RAD);
 		ph5.setWind(scrollRadPerSec);
 		if (ph5.update(dt)) needsRender = true;
 		if (wordmarkWave.update(now, waveVisible)) needsRender = true;
@@ -2015,6 +2037,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		lastPapersScrollAngle = currentScrollAngle;
 		if (ph3Papers.update(now, workVisible)) needsRender = true;
 		if (projectsHeader.update(now, projectsVisible)) needsRender = true;
+		if (aboutHeader.update(now, aboutVisible)) needsRender = true;
 		if (ph4Footer?.update(now, footerVisible)) needsRender = true;
 		if (stripeDivider.update(now, stripesVisible)) needsRender = true;
 		if (pj1Horizons.update(now)) needsRender = true;
@@ -2037,6 +2060,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			workHeader.needsAnimation(workVisible) ||
 			ph3Papers.needsAnimation(workVisible) ||
 			projectsHeader.needsAnimation(projectsVisible) ||
+			aboutHeader.needsAnimation(aboutVisible) ||
 			ph4Footer?.needsAnimation(footerVisible) ||
 			stripeDivider.needsAnimation(stripesVisible) ||
 			animateDvd2Button ||
@@ -2084,6 +2108,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		ph3Papers.dispose();
 		workHeader.dispose();
 		projectsHeader.dispose();
+		aboutHeader.dispose();
 		ph4Footer?.dispose();
 		stripeDivider.dispose();
 		dvd2?.dispose();

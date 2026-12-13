@@ -23,7 +23,7 @@ const navSections = [
 			{ id: 'more', label: 'More Projects ↗', href: 'https://github.com/techpixel?tab=repositories' },
 		],
 	},
-	{ id: 'personal', label: 'Personal', items: [] },
+	{ id: 'about', label: 'About', items: [] },
 ];
 ---
 
@@ -58,8 +58,25 @@ const navSections = [
 			}
 
 			@font-face {
+				font-family: 'Luminator 4X7';
+				src: url('/fonts/luminator-4x7.otf') format('opentype');
+				font-weight: 400;
+				font-style: normal;
+				font-display: swap;
+			}
+
+			@font-face {
 				font-family: 'Allo';
 				src: url('/fonts/allo-medium.otf') format('opentype');
+				font-weight: 500;
+				font-style: normal;
+				font-display: swap;
+			}
+
+			/* PH5-PH7's cut: Allo Variable at opsz 32, wght 500, ROND 14. */
+			@font-face {
+				font-family: 'Allo About';
+				src: url('/fonts/allo-about.ttf') format('truetype');
 				font-weight: 500;
 				font-style: normal;
 				font-display: swap;
