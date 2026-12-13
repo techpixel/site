@@ -6,7 +6,7 @@ import { RIBBON_HEIGHT_PX, type OutwardSurfaceSampler } from './ribbon-content';
 import { buildHeaderGeometry, HEADER_VERT_SHADER } from './work-header';
 
 // Figma PH4 Footer 86:9818 / backside 86:9822: a 45px black strip hung under all of PH4 whose
-// "VIEW MORE PROJECTS ↗" marquee is lit on the same LED shader as the section headers.
+// "VIEW ALL PROJECTS ↗" marquee is lit on the same LED shader as the section headers.
 export const PH4_FOOTER_PX = {
 	left: PH4_SECTION_PX.left,
 	width: PH4_SECTION_PX.width,
@@ -16,7 +16,7 @@ export const PH4_FOOTER_PX = {
 	extraBottom: 43.5,
 } as const;
 
-const LABEL = 'VIEW MORE PROJECTS';
+const LABEL = 'VIEW ALL PROJECTS';
 // A finer grid than the headers' ~3px pitch: the font's 16 rows at this pitch are Figma's 35.419px text.
 const LED_PITCH = 35.419 / 16;
 const MARQUEE = {

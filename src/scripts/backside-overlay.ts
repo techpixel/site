@@ -556,7 +556,7 @@ export class BacksideOverlay {
 			: '500 22.5px -apple-system, BlinkMacSystemFont, sans-serif';
 		ctx.textAlign = 'left';
 		ctx.textBaseline = 'middle';
-		ctx.fillText('View More Projects', 0, 1);
+		ctx.fillText('View All Projects', 0, 1);
 		ctx.restore();
 		texture.needsUpdate = true;
 	}
