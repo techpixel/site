@@ -28,6 +28,8 @@ const MORPH = {
 const SCROLL_EXTEND = {
 	startRad: 0.08,
 	endRad: 1.2,
+	// The scroll-driven dot sweep runs on past full extension, so it's still going as the card turns out of view.
+	dotEndRad: 1.45,
 	cardWidth: MORPH.startCardWidth,
 	wordmarkWidth: MORPH.startWordmarkWidth,
 	wordmarkCenterX: MORPH.startWordmarkCenterX,
@@ -129,6 +131,21 @@ const DOT_CYCLE = {
 	morphMs: 1350,
 } as const;
 
+// The sweep's stagger across the card (x, y) and the progress scale that lets the last cell finish at progress 1.
+const DOT_STAGGER = { x: 0.42, y: 0.14 } as const;
+// Extending the compact card stretches the old color out to the full card, so the sweep is laid out at the compact
+// card's px scale and carries on across the uncovered area (and keeps going a little after the card is full). Dots shrink out of sight before their cell's morph quite
+// completes, so the far end is only 90% through at full extension: its dots fade out with the last of the scroll rather
+// than vanishing early, and what's left when the color commits is too small to see.
+const EXTEND_SWEEP_SPAN =
+	0.9 + DOT_STAGGER.x * (MORPH.startCardWidth / MORPH.endCardWidth) + DOT_STAGGER.y;
+// Retracting lays the sweep out at the full card's px scale, so cells keep their stagger as the card shrinks under them
+// (laid out across the shrinking card, they'd slide back in the sweep and their dots would regrow). The span brings the
+// compact card's far end to the same 90% as the card settles.
+const RETRACT_SWEEP_SPAN =
+	0.9 + DOT_STAGGER.x * (MORPH.endCardWidth / MORPH.startCardWidth) + DOT_STAGGER.y;
+const AUTO_SWEEP_SPAN = 1 + DOT_STAGGER.x + DOT_STAGGER.y;
+
 const VERT_SHADER = /* glsl */ `
 varying vec2 vUv;
 void main() {
@@ -150,6 +167,8 @@ uniform float uWordmarkCenterX;
 uniform float uWordmarkWidth;
 uniform float uDotPitch;
 uniform float uDotProgress;
+uniform float uDotStaggerWidth;
+uniform float uDotSpan;
 uniform vec3 uPrevBg;
 uniform vec3 uPrevInk;
 uniform vec3 uNextBg;
@@ -177,10 +196,12 @@ void main() {
 		vec2 cellCoord = px / uDotPitch;
 		vec2 cellLocal = fract(cellCoord) - 0.5;
 		vec2 cellCenterPx = (floor(cellCoord) + 0.5) * uDotPitch;
+		// uDotStaggerWidth 0 lays the sweep across the card as it is now; otherwise across that fixed px width.
+		float staggerWidth = uDotStaggerWidth > 0.0 ? uDotStaggerWidth : uCardWidth;
 		float stagger =
-			clamp(cellCenterPx.x / max(1.0, uCardWidth), 0.0, 1.0) * 0.42 +
-			clamp(cellCenterPx.y / uMaxSize.y, 0.0, 1.0) * 0.14;
-		float localP = clamp(uDotProgress * 1.56 - stagger, 0.0, 1.0);
+			clamp(cellCenterPx.x, 0.0, uCardWidth) / max(1.0, staggerWidth) * DOT_STAGGER_X +
+			clamp(cellCenterPx.y / uMaxSize.y, 0.0, 1.0) * DOT_STAGGER_Y;
+		float localP = clamp(uDotProgress * uDotSpan - stagger, 0.0, 1.0);
 		float easedP = localP * localP * (3.0 - 2.0 * localP);
 		float r = 0.74 * (1.0 - easedP);
 		float dotDist = length(cellLocal);
@@ -323,6 +344,7 @@ export class WordmarkWaveOverlay {
 	private lastMorphNow = -Infinity;
 	private morphShrinkEased = 0;
 	private scrollExtend = 0;
+	private scrollTravel = 0;
 	private introColorDone = false;
 	private morphDone = false;
 	private revealFired = false;
@@ -337,7 +359,14 @@ export class WordmarkWaveOverlay {
 	private dotPhase: 'hold' | 'morph' = 'hold';
 	private dotTimerMs = 0;
 	private scrollDrivingDots = false;
-	private scrollDotAnchor = 0;
+	// Where the current scroll-driven morph picked up: the travel it started at, the end it is heading to, and the
+	// dot progress the auto loop had reached (and that progress on the scroll sweep's scale), so taking over mid-morph
+	// never snaps the dots or the headline accent back.
+	private scrollDotStart = 0;
+	private scrollDotTarget = 1;
+	private scrollDotBase = 0;
+	private scrollDotSweepBase = 0;
+	private scrollDotSweep = false;
 	private lastDotNow = -Infinity;
 	// Letter boxes in the wordmark's centred base px (y down), plus hit columns that meet halfway between letters.
 	private readonly letterBoxes: LetterBox[] = [];
@@ -431,7 +460,11 @@ export class WordmarkWaveOverlay {
 		this.material = new THREE.ShaderMaterial({
 			vertexShader: VERT_SHADER,
 			fragmentShader: FRAG_SHADER,
-			defines: { LETTER_COUNT: this.letterBoxes.length },
+			defines: {
+				LETTER_COUNT: this.letterBoxes.length,
+				DOT_STAGGER_X: DOT_STAGGER.x.toFixed(4),
+				DOT_STAGGER_Y: DOT_STAGGER.y.toFixed(4),
+			},
 			transparent: true,
 			depthWrite: false,
 			uniforms: {
@@ -453,6 +486,8 @@ export class WordmarkWaveOverlay {
 				uWordmarkWidth: { value: initWmW },
 				uDotPitch: { value: DOT_CYCLE.pitchPx },
 				uDotProgress: { value: 0 },
+				uDotStaggerWidth: { value: 0 },
+				uDotSpan: { value: AUTO_SWEEP_SPAN },
 				uPrevBg: { value: initPrev.bg.clone() },
 				uPrevInk: { value: initPrev.ink.clone() },
 				uNextBg: { value: initNext.bg.clone() },
@@ -625,7 +660,7 @@ export class WordmarkWaveOverlay {
 		);
 	}
 
-	private setDotColors(idx: number, progress: number) {
+	private setDotColors(idx: number, progress: number, accentProgress = progress) {
 		const nextIdx = (idx + 1) % PALETTE.length;
 		const u = this.material.uniforms;
 		u.uPrevBg.value.copy(PALETTE[idx].bg);
@@ -635,29 +670,69 @@ export class WordmarkWaveOverlay {
 		u.uDotProgress.value = progress;
 		this.colorState.prev.copy(PALETTE[idx].bg);
 		this.colorState.next.copy(PALETTE[nextIdx].bg);
-		this.colorState.progress = progress;
+		this.colorState.progress = accentProgress;
 	}
 
 	// While the wordmark extends/retracts, the dot morph is scrubbed by that same motion (faster scroll = faster morph).
-	// Reaching the opposite end commits the new color; returning to the start end cancels it. The auto loop resumes after.
-	private driveDotsFromScroll(prevExtend: number, extend: number) {
+	// Travel is linear in scroll angle (out to SCROLL_EXTEND.dotEndRad), not the eased card width, so the sweep keeps
+	// moving out to the card's far end instead of finishing while the card is still easing into place. Reaching the end
+	// of travel commits the new color; coming
+	// back to where it started hands the morph back to the auto loop at the progress it left off.
+	// Extending from the compact card switches to the extend sweep, and retracting from the full card to the retract
+	// sweep. Each lays out exactly like the auto sweep at the width it starts from, so only the progress scale differs,
+	// and converting the picked-up progress between the two keeps every dot in place. The headline accent keeps the
+	// auto-scale progress, so it carries on from where it was too.
+	private driveDotsFromScroll(prevTravel: number, travel: number) {
 		if (!this.morphDone || this.reducedMotion) return;
-		if (extend > 0 && extend < 1) {
+		if (travel > 0 && travel < 1) {
 			if (!this.scrollDrivingDots) {
 				this.scrollDrivingDots = true;
-				this.scrollDotAnchor = prevExtend >= 0.5 ? 1 : 0;
+				this.scrollDotStart = prevTravel;
+				this.scrollDotTarget = travel > prevTravel ? 1 : 0;
+				this.scrollDotBase = this.dotPhase === 'morph' ? (this.material.uniforms.uDotProgress.value as number) : 0;
+				this.scrollDotSweepBase = this.scrollDotBase;
+				this.scrollDotSweep = this.scrollDotStart === 1 - this.scrollDotTarget;
+				if (this.scrollDotSweep) {
+					const extending = this.scrollDotTarget === 1;
+					// A retract picking up late in a morph widens its span so the converted progress stays within 1.
+					const span = extending
+						? EXTEND_SWEEP_SPAN
+						: Math.max(RETRACT_SWEEP_SPAN, AUTO_SWEEP_SPAN * this.scrollDotBase);
+					this.setSweep(extending ? MORPH.endCardWidth : MORPH.startCardWidth, span);
+					this.scrollDotSweepBase *= AUTO_SWEEP_SPAN / span;
+				}
 			}
-			this.setDotColors(this.colorIdx, Math.abs(extend - this.scrollDotAnchor));
+			const t = THREE.MathUtils.clamp(
+				(travel - this.scrollDotStart) / (this.scrollDotTarget - this.scrollDotStart),
+				0,
+				1,
+			);
+			this.setDotColors(
+				this.colorIdx,
+				THREE.MathUtils.lerp(this.scrollDotSweepBase, 1, t),
+				THREE.MathUtils.lerp(this.scrollDotBase, 1, t),
+			);
 		} else if (this.scrollDrivingDots) {
 			this.scrollDrivingDots = false;
-			if (extend === 1 - this.scrollDotAnchor) {
-				this.colorIdx = (this.colorIdx + 1) % PALETTE.length;
-			}
-			this.setDotColors(this.colorIdx, 0);
-			this.dotTimerMs = 0;
-			this.dotPhase = 'hold';
 			this.lastDotNow = -Infinity;
+			if (this.scrollDotSweep) this.setSweep(0, AUTO_SWEEP_SPAN);
+			if (travel === this.scrollDotTarget) {
+				this.colorIdx = (this.colorIdx + 1) % PALETTE.length;
+				this.setDotColors(this.colorIdx, 0);
+				this.dotTimerMs = 0;
+				this.dotPhase = 'hold';
+			} else {
+				// Back where it started: the progress is scrollDotBase again, so the auto morph carries on from there.
+				this.setDotColors(this.colorIdx, this.scrollDotBase);
+				this.dotPhase = this.scrollDotBase > 0 ? 'morph' : 'hold';
+				this.dotTimerMs = this.scrollDotBase * DOT_CYCLE.morphMs;
+			}
 		}
+	}
+
+	private setSweep(staggerWidth: number, span: number) {
+		this.material.uniforms.uDotStaggerWidth.value = staggerWidth;
+		this.material.uniforms.uDotSpan.value = span;
 	}
 
 	setScrollAngle(angle: number) {
@@ -667,11 +742,19 @@ export class WordmarkWaveOverlay {
 			SCROLL_EXTEND.startRad,
 			SCROLL_EXTEND.endRad,
 		);
-		if (nextExtend === this.scrollExtend) return;
-		const prevExtend = this.scrollExtend;
-		this.scrollExtend = nextExtend;
-		this.applyLayout();
-		this.driveDotsFromScroll(prevExtend, nextExtend);
+		const nextTravel = THREE.MathUtils.clamp(
+			(angle - SCROLL_EXTEND.startRad) / (SCROLL_EXTEND.dotEndRad - SCROLL_EXTEND.startRad),
+			0,
+			1,
+		);
+		if (nextExtend !== this.scrollExtend) {
+			this.scrollExtend = nextExtend;
+			this.applyLayout();
+		}
+		if (nextTravel === this.scrollTravel) return;
+		const prevTravel = this.scrollTravel;
+		this.scrollTravel = nextTravel;
+		this.driveDotsFromScroll(prevTravel, nextTravel);
 	}
 
 	rebuildGeometry(
