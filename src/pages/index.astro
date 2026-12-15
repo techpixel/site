@@ -25,9 +25,9 @@ const navSections = [
 	},
 	{ id: 'about', label: 'About', items: [] },
 ];
-// Corner wordmark letters (one absolute M/C/Z path each). A hovered letter pushes further along the wave:
-// letters sitting below the curve's midline drop, letters above it rise, by more the closer they are to a peak.
-// The bbox rect is a still hit area, so a letter sliding out from under the cursor doesn't flicker.
+// Corner wordmark letters (one absolute M/C/Z path each). Hovering the wordmark sweeps a lift across the letters
+// left to right (conical-helix): each pushes further along the wave, letters sitting below the curve's midline
+// dropping and letters above it rising, by more the closer they are to a peak.
 const WORDMARK_LIFT_PX = 4;
 const wordmarkLetters = [...wordmarkSvg.matchAll(/<path[^>]* d="([^"]+)"/g)].map(([, d]) => {
 	const nums = d.match(/-?\d*\.?\d+(?:e-?\d+)?/g)!.map(Number);
@@ -39,22 +39,27 @@ const wordmarkLetters = [...wordmarkSvg.matchAll(/<path[^>]* d="([^"]+)"/g)].map
 const wordmarkCenters = wordmarkLetters.map((l) => l.y + l.h / 2);
 const wordmarkMidline = (Math.min(...wordmarkCenters) + Math.max(...wordmarkCenters)) / 2;
 const wordmarkAmplitude = Math.max(...wordmarkCenters) - wordmarkMidline;
-// Letters on the midline (the J) still move this much; the range scales up to WORDMARK_LIFT_PX at the peaks.
-const WORDMARK_MIN_LIFT_PX = 2;
-// Hit boxes overhang the glyphs: taller, and widened to meet halfway between letters so there are no dead gaps.
-const WORDMARK_HIT_PAD_Y = 6;
+// One still click area over the whole name, overhanging the glyphs by more than the lift, so the pointer cursor
+// doesn't flicker across the gaps between letters, their counters, or a letter sliding under a still cursor.
 const WORDMARK_HIT_PAD_X = 4;
-const wordmarkHit = (i: number) => {
-	const l = wordmarkLetters[i];
-	const prev = wordmarkLetters[i - 1];
-	const next = wordmarkLetters[i + 1];
-	const left = prev ? (prev.x + prev.w + l.x) / 2 : l.x - WORDMARK_HIT_PAD_X;
-	const right = next ? (l.x + l.w + next.x) / 2 : l.x + l.w + WORDMARK_HIT_PAD_X;
-	return { x: left, y: l.y - WORDMARK_HIT_PAD_Y, width: right - left, height: l.h + WORDMARK_HIT_PAD_Y * 2 };
-};
+const WORDMARK_HIT_PAD_Y = 6;
+const wordmarkHit = (() => {
+	const left = Math.min(...wordmarkLetters.map((l) => l.x)) - WORDMARK_HIT_PAD_X;
+	const right = Math.max(...wordmarkLetters.map((l) => l.x + l.w)) + WORDMARK_HIT_PAD_X;
+	const top = Math.min(...wordmarkLetters.map((l) => l.y)) - WORDMARK_HIT_PAD_Y;
+	const bottom = Math.max(...wordmarkLetters.map((l) => l.y + l.h)) + WORDMARK_HIT_PAD_Y;
+	return { x: left, y: top, width: right - left, height: bottom - top };
+})();
+// Where each letter's centre sits along the name, 0 (M) to 1 (u): the hover sweep starts letters by this, so the lift
+// travels at one steady speed, word gap included, like a cursor gliding across.
+const wordmarkCentersX = wordmarkLetters.map((l) => l.x + l.w / 2);
+const wordmarkSweepAt = (i: number) =>
+	((wordmarkCentersX[i] - wordmarkCentersX[0]) / (wordmarkCentersX.at(-1)! - wordmarkCentersX[0])).toFixed(3);
+// The lift eases through zero at the midline (sin of the letter's place on the wave), so the j and the B, either side
+// of the crossing, move only a little and in step with their neighbours rather than snapping apart in opposite ways.
 const wordmarkLift = (i: number) => {
 	const t = (wordmarkCenters[i] - wordmarkMidline) / wordmarkAmplitude;
-	return (Math.sign(t) * (WORDMARK_MIN_LIFT_PX + Math.abs(t) * (WORDMARK_LIFT_PX - WORDMARK_MIN_LIFT_PX))).toFixed(2);
+	return (Math.sin((t * Math.PI) / 2) * WORDMARK_LIFT_PX).toFixed(2);
 };
 ---
 
@@ -313,6 +318,7 @@ const wordmarkLift = (i: number) => {
 			}
 
 			.site-wordmark {
+				display: block;
 				position: fixed;
 				top: 24px;
 				left: 24px;
@@ -339,17 +345,30 @@ const wordmarkLift = (i: number) => {
 				transition: transform 380ms cubic-bezier(0.34, 1.56, 0.64, 1);
 			}
 
-			.site-wordmark[data-visible='true'] .site-wordmark-letter rect {
+			/* The glyphs' painted shapes start the hover sweep; the still box behind them takes the click and cursor. */
+			.site-wordmark-hit {
+				pointer-events: none;
+			}
+
+			.site-wordmark[data-visible='true'] .site-wordmark-letter path {
+				pointer-events: visiblePainted;
+			}
+
+			.site-wordmark[data-visible='true'] .site-wordmark-hit {
 				pointer-events: all;
 			}
 
-			@media (hover: hover) {
-				.site-wordmark-letter:hover path {
-					transform: translateY(var(--lift));
-				}
+			.site-wordmark[data-visible='true'] {
+				cursor: pointer;
 			}
 
-			/* conical-helix sweeps this across the letters once after the fade-in, like a cursor gliding over them. */
+			.site-wordmark:focus-visible {
+				outline: 2px solid #000000;
+				outline-offset: 4px;
+				border-radius: 4px;
+			}
+
+			/* conical-helix sweeps this across the letters, left to right, each time the wordmark is hovered. */
 			.site-wordmark-letter.is-swept path {
 				transform: translateY(var(--lift));
 			}
@@ -766,16 +785,16 @@ const wordmarkLift = (i: number) => {
 				))}
 			</ul>
 		</nav>
-		<div id="site-wordmark" class="site-wordmark" aria-hidden="true">
-			<svg viewBox="0 0 238.014 40" width="238" height="40" role="img" aria-label="Manitej Boorgu">
+		<a id="site-wordmark" class="site-wordmark" href="/" aria-label="Manitej Boorgu, home" aria-hidden="true" tabindex="-1">
+			<svg viewBox="0 0 238.014 40" width="238" height="40" aria-hidden="true">
+				<rect class="site-wordmark-hit" {...wordmarkHit} fill="transparent" />
 				{wordmarkLetters.map((l, i) => (
-					<g class="site-wordmark-letter" style={`--lift: ${wordmarkLift(i)}px`}>
-						<rect {...wordmarkHit(i)} fill="transparent" />
+					<g class="site-wordmark-letter" style={`--lift: ${wordmarkLift(i)}px`} data-sweep-at={wordmarkSweepAt(i)}>
 						<path d={l.d} />
 					</g>
 				))}
 			</svg>
-		</div>
+		</a>
 		<div id="ph4-popover" class="ph4-popover" data-visible="false" aria-hidden="true">
 			<div class="ph4-popover-surface">
 				<div class="ph4-popover-copy">

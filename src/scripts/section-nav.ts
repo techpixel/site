@@ -52,6 +52,11 @@ export class SectionNav {
 	private readonly onClick = (e: MouseEvent) => {
 		const button = (e.target as Element | null)?.closest<HTMLElement>('[data-nav-id]');
 		const id = button?.dataset.navId;
+		if (id) this.go(id);
+	};
+
+	/** Does what a click on the section or item with this id does, e.g. for the corner wordmark going Home. */
+	go(id: string) {
 		for (const section of this.sections) {
 			const target = section.id === id ? section : section.items.find((item) => item.id === id);
 			if (target?.angle === undefined) continue;
@@ -59,7 +64,7 @@ export class SectionNav {
 			this.scrollTo(target.angle);
 			return;
 		}
-	};
+	}
 
 	/** Drops a click's held highlight, e.g. when the visitor scrolls the coil themselves mid-jump. */
 	cancelJump() {

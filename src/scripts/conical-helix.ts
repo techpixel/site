@@ -1269,67 +1269,58 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 
 	const siteWordmarkEl = document.getElementById('site-wordmark');
 	const sectionNavEl = document.getElementById('section-nav');
-	// Once the corner wordmark has faded in (850ms), the first mouse move in the window's top-left ninth that heads for
-	// it (within 45deg of a line to its centre, judged over each 24px of travel) "hovers" each letter in turn as if a
-	// cursor glided across: letters start 83ms apart (crossing the name in ~1s) and each stays hovered for 200ms, so a
-	// few overlap. Hovering a letter for real stops it: letters still to come are skipped, ones already up finish their
-	// lift; hovering one before it triggers skips it entirely. Once per page load.
-	const WORDMARK_SWEEP = { fadeMs: 850, strokePx: 24, maxAimDeg: 45, perLetterMs: 83, hoverMs: 200 } as const;
-	let wordmarkShownAt = Infinity;
-	let sweepStroke: { x: number; y: number } | null = null;
+	// Hovering onto the corner wordmark's glyphs (their painted shapes, not the box around the name) lifts each letter in
+	// turn, left to right, as if a cursor glided across at a steady speed: each starts by its centre's place along the
+	// name (data-sweep-at, 0-1), crossing it in ~1s (83ms a letter on average), and stays lifted for 200ms, so a few
+	// overlap. One sweep per visit: once it has played, crossing letters on the way out
+	// (or a settling letter sliding back under a still cursor) does nothing until the pointer has left the name's box,
+	// padded for the lift. A hover while a sweep is still running is ignored, so one sweep always plays out whole.
+	const WORDMARK_SWEEP = { perLetterMs: 83, hoverMs: 200, leavePadPx: 8 } as const;
 	const wordmarkSweepTimers: number[] = [];
-	const sweepWordmark = () => {
+	let wordmarkSweepEndsAt = 0;
+	let wordmarkVisited = false;
+	const onWordmarkRearm = (e: PointerEvent) => {
 		if (!siteWordmarkEl) return;
-		const lifts = [...siteWordmarkEl.querySelectorAll('.site-wordmark-letter')].map((letter, i) =>
-			window.setTimeout(() => {
-				letter.classList.add('is-swept');
-				wordmarkSweepTimers.push(
-					window.setTimeout(() => letter.classList.remove('is-swept'), WORDMARK_SWEEP.hoverMs),
-				);
-			}, i * WORDMARK_SWEEP.perLetterMs),
-		);
-		wordmarkSweepTimers.push(...lifts);
-		// Only the letters' hit rects take pointer events, so this fires on a real letter hover.
-		siteWordmarkEl.addEventListener('pointerover', () => lifts.forEach((t) => window.clearTimeout(t)), {
-			once: true,
-		});
-	};
-	const onWordmarkSweepPointer = (e: PointerEvent) => {
-		if (siteWordmarkEl?.dataset.visible !== 'true') return;
-		if (performance.now() - wordmarkShownAt < WORDMARK_SWEEP.fadeMs) return;
-		if (!sweepStroke) {
-			sweepStroke = { x: e.clientX, y: e.clientY };
-			return;
-		}
-		const dx = e.clientX - sweepStroke.x;
-		const dy = e.clientY - sweepStroke.y;
-		if (Math.hypot(dx, dy) < WORDMARK_SWEEP.strokePx) return;
-		sweepStroke = { x: e.clientX, y: e.clientY };
-		if (e.clientX > innerWidth / 3 || e.clientY > innerHeight / 3) return;
-		// Heading for the wordmark: the stroke within maxAimDeg of the line from the cursor to the wordmark's centre.
 		const box = siteWordmarkEl.getBoundingClientRect();
-		const toX = box.left + box.width / 2 - e.clientX;
-		const toY = box.top + box.height / 2 - e.clientY;
-		const cos = (dx * toX + dy * toY) / (Math.hypot(dx, dy) * Math.hypot(toX, toY) || 1);
-		if (cos < Math.cos((WORDMARK_SWEEP.maxAimDeg * Math.PI) / 180)) return;
-		window.removeEventListener('pointermove', onWordmarkSweepPointer);
-		sweepWordmark();
+		const pad = WORDMARK_SWEEP.leavePadPx;
+		const inside =
+			e.clientX >= box.left - pad &&
+			e.clientX <= box.right + pad &&
+			e.clientY >= box.top - pad &&
+			e.clientY <= box.bottom + pad;
+		if (inside) return;
+		wordmarkVisited = false;
+		window.removeEventListener('pointermove', onWordmarkRearm);
 	};
-	if (matchMedia('(hover: hover)').matches && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
-		window.addEventListener('pointermove', onWordmarkSweepPointer, { passive: true });
-		// Hovering a letter before the sweep has triggered means they've found it; skip the sweep altogether.
-		siteWordmarkEl?.addEventListener(
-			'pointerover',
-			() => window.removeEventListener('pointermove', onWordmarkSweepPointer),
-			{ once: true },
+	const onWordmarkHover = (e: PointerEvent) => {
+		// The click box behind the letters takes pointer events too; only reaching a glyph starts the sweep.
+		if (!(e.target instanceof SVGPathElement)) return;
+		if (!siteWordmarkEl || wordmarkVisited || performance.now() < wordmarkSweepEndsAt) return;
+		wordmarkVisited = true;
+		window.addEventListener('pointermove', onWordmarkRearm, { passive: true });
+		const letters = [...siteWordmarkEl.querySelectorAll<HTMLElement>('.site-wordmark-letter')];
+		const crossMs = (letters.length - 1) * WORDMARK_SWEEP.perLetterMs;
+		wordmarkSweepEndsAt = performance.now() + crossMs + WORDMARK_SWEEP.hoverMs;
+		wordmarkSweepTimers.length = 0;
+		letters.forEach((letter, i) =>
+			wordmarkSweepTimers.push(
+				window.setTimeout(() => {
+					letter.classList.add('is-swept');
+					wordmarkSweepTimers.push(
+						window.setTimeout(() => letter.classList.remove('is-swept'), WORDMARK_SWEEP.hoverMs),
+					);
+				}, Number(letter.dataset.sweepAt ?? i / (letters.length - 1)) * crossMs),
+			),
 		);
-	}
+	};
+	const hoverWordmark = matchMedia('(hover: hover)').matches && !matchMedia('(prefers-reduced-motion: reduce)').matches;
+	if (hoverWordmark) siteWordmarkEl?.addEventListener('pointerover', onWordmarkHover);
 	// The corner wordmark and section nav fade in from halfway through the banner's shrink, wherever the coil is scrolled.
 	const showSiteChrome = () => {
 		if (siteWordmarkEl) {
 			siteWordmarkEl.dataset.visible = 'true';
 			siteWordmarkEl.setAttribute('aria-hidden', 'false');
-			wordmarkShownAt = performance.now();
+			siteWordmarkEl.tabIndex = 0;
 		}
 		if (sectionNavEl) sectionNavEl.dataset.visible = 'true';
 	};
@@ -1518,6 +1509,14 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		maxScrollAngle,
 	);
 	sectionNav.update(currentScrollAngle);
+	// The corner wordmark is a link home: a plain click scrolls the coil back to the banner like the nav's Home; a
+	// modified click (new tab, etc.) follows the href.
+	const onWordmarkClick = (e: MouseEvent) => {
+		if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+		e.preventDefault();
+		sectionNav.go('home');
+	};
+	siteWordmarkEl?.addEventListener('click', onWordmarkClick);
 
 	const onWheel = (e: WheelEvent) => {
 		e.preventDefault();
@@ -2117,11 +2116,14 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		updateCursorPill(null, 0, 0);
 		updateCardPopover(null, true);
 		updateFixedProjectPopover(null);
-		window.removeEventListener('pointermove', onWordmarkSweepPointer);
+		siteWordmarkEl?.removeEventListener('pointerover', onWordmarkHover);
+		window.removeEventListener('pointermove', onWordmarkRearm);
+		siteWordmarkEl?.removeEventListener('click', onWordmarkClick);
 		wordmarkSweepTimers.forEach((t) => window.clearTimeout(t));
 		if (siteWordmarkEl) {
 			siteWordmarkEl.dataset.visible = 'false';
 			siteWordmarkEl.setAttribute('aria-hidden', 'true');
+			siteWordmarkEl.tabIndex = -1;
 		}
 		if (sectionNavEl) sectionNavEl.dataset.visible = 'false';
 		resizeObserver.disconnect();
