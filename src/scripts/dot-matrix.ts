@@ -36,7 +36,13 @@ float ledDotMask(vec2 gridPos, float radius) {
 	vec2 cellLocal = fract(gridPos) - 0.5;
 	float dotDist = length(cellLocal);
 	float dotAa = max(fwidth(dotDist) * 0.85, 0.025);
-	return 1.0 - smoothstep(radius - dotAa, radius + dotAa, dotDist);
+	float dot = 1.0 - smoothstep(radius - dotAa, radius + dotAa, dotDist);
+	// Zoomed out, dots under ~4 screen px apart beat against the pixel grid: whole rows of them fall between pixel
+	// centres and read as black bands across the text. They fade to their average coverage instead, reaching it at
+	// 2 px apart (cells per screen px from the continuous position, as fract jumps at every cell edge).
+	vec2 footprint = fwidth(gridPos);
+	float cellsPerPx = max(footprint.x, footprint.y);
+	return mix(dot, min(1.0, 3.14159265 * radius * radius), smoothstep(0.25, 0.5, cellsPerPx));
 }
 `;
 

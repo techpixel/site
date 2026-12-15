@@ -149,7 +149,7 @@ export class Ph4FooterOverlay {
 		radialThickness: number,
 		faceHeight: number,
 		maskUniforms: ProjectMaskUniforms,
-		private readonly link: HTMLAnchorElement,
+		private readonly link: HTMLElement,
 		private readonly onUpdate: () => void,
 	) {
 		this.cellsTexture = new THREE.DataTexture(new Uint8Array(MARQUEE.rows * 4), 1, MARQUEE.rows, THREE.RGBAFormat);

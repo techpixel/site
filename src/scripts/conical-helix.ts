@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import ghostPencilPathsUrl from '../assets/ghost-pencil-paths.png?url';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
@@ -13,7 +14,7 @@ import {
 } from './ribbon-content';
 import { WordmarkWaveOverlay } from './wordmark-wave';
 import { HEADLINE_PANEL_PX, HeadlineDotMatrixOverlay } from './headline-dotmatrix';
-import { LED_GRID, TricolorMarqueeClock } from './dot-matrix';
+import { LED_DOT_MASK_GLSL, LED_GRID, TricolorMarqueeClock } from './dot-matrix';
 import { ScrollHintOverlay } from './scroll-hint';
 import { Ph2ArrowsOverlay } from './ph2-arrows';
 import { SocialStickersOverlay } from './social-stickers';
@@ -24,6 +25,7 @@ import { SECTION_HEADER_PX, SectionHeaderOverlay } from './work-header';
 import { DVD1_WINDOW_PX, StripeDividerOverlay } from './stripe-divider';
 import {
 	createProjectMaskUniforms,
+	MOSAIC_DITHER_GLSL,
 	PROJECT_MOSAIC_MASKS_GLSL,
 	projectMaskUniform,
 } from './horizons-mask';
@@ -60,6 +62,23 @@ const COIL_CONFIG: HelixConfig = {
 };
 
 const EDGE_WIDTH = 2;
+const GHOST_TURNS = 6;
+const GHOST_FPS = 8;
+/** How far the pencil lines travel per radian scrolled; they only move while the coil scrolls. */
+const GHOST_SCROLL_SPEED = 1;
+/**
+ * The ghost's corner lines are pencil strokes laid end to end, each this many radians long. GHOST_EDGE_PAD is the
+ * off-screen run-up a stroke wraps through, so it must exceed the longest stroke.
+ */
+const GHOST_EDGE_STROKE = [0.25, 0.5] as const;
+const GHOST_EDGE_PAD = 0.6;
+/** The coil draws at most this often (ms), and less often while another app has focus, so the tab doesn't hog the GPU. */
+const FRAME_MS = 1000 / 60;
+const UNFOCUSED_FRAME_MS = 1000 / 30;
+/** Most device pixels the coil renders; a bigger window renders below its devicePixelRatio and is scaled up. */
+const MAX_RENDER_PIXELS = 5_000_000;
+const renderPixelRatio = (width: number, height: number) =>
+	Math.min(window.devicePixelRatio || 1, 2, Math.sqrt(MAX_RENDER_PIXELS / Math.max(1, width * height)));
 
 const CAMERA_CONFIG = {
 	perspective: 0.4,
@@ -84,6 +103,8 @@ export interface HelixConfig {
 }
 
 interface HelixMeshData {
+	ghostGeometry: THREE.BufferGeometry;
+	edgeGeometry: THREE.BufferGeometry;
 	outwardGeometry: THREE.BufferGeometry;
 	otherFacesGeometry: THREE.BufferGeometry;
 	outwardSampler: OutwardSurfaceSampler;
@@ -580,7 +601,113 @@ function buildConicalHelixData(cfg: HelixConfig): HelixMeshData {
 	);
 	otherFacesGeometry.computeVertexNormals();
 
+	// Each strip starts in the end-cap plane. The shader carries it down the coil by
+	// rotating around Y and translating by the same pitch as the solid ribbon.
+	const travel = GHOST_TURNS * 2 * Math.PI;
+	const strokeStarts: number[] = [];
+	const strokeAxes: number[] = [];
+	const strokeMotions: number[] = [];
+	const strokeGaps: number[] = [];
+	// Every corner trails a pencil line (edgeGeometry below) pieced together from pencil strokes laid end to end.
+	// Only the outward face (corners 0–1) carries loose marks through its interior.
+	const edgeStarts: number[] = [];
+	const edgeAxes: number[] = [];
+	const edgeSpans: number[] = [];
+	const edgeCycle = travel + GHOST_EDGE_PAD;
+	for (let face = 0; face < 4; face++) {
+		const start = endRing[face];
+		const across = endRing[(face + 1) % 4].clone().sub(start);
+		const previousSide = endRing[(face + 3) % 4].clone().sub(start).normalize();
+		const nextSide = across.clone().normalize();
+		// Stroke lengths fill one wrap cycle exactly, so the chain stays seamless as it scrolls round.
+		const slots: number[] = [];
+		let filled = 0;
+		while (filled < edgeCycle) {
+			const slot = THREE.MathUtils.randFloat(...GHOST_EDGE_STROKE);
+			slots.push(slot);
+			filled += slot;
+		}
+		let slotStart = 0;
+		for (const slot of slots) {
+			const scaled = slot * edgeCycle / filled;
+			edgeStarts.push(start.x, start.y, start.z);
+			edgeAxes.push(nextSide.x, nextSide.y, nextSide.z);
+			// Where in the cycle it starts, its length (a hair over its slot, so the joins never gap), which of the
+			// straight pencil paths it draws, and a seed that staggers its boil.
+			edgeSpans.push(slotStart / edgeCycle, scaled * 1.02, Math.floor(Math.random() * 3), Math.floor(Math.random() * 2));
+			slotStart += scaled;
+		}
+		const rows = face === 0 ? 9 : 1;
+		for (let row = 1; row < rows; row++) {
+			const point = start.clone().addScaledVector(across, row / rows);
+			const radius = Math.hypot(point.x, point.z);
+			const count = Math.ceil(travel * radius / (faceHeight * 4.7));
+			const stride = travel / count;
+			const phase = Math.random();
+			const speed = THREE.MathUtils.randFloat(0.45, 1.25);
+			for (let bar = 0; bar < count; bar++) {
+				// Scatter in the ring's local coordinates so the loose bands follow the helix.
+				const alongFace = THREE.MathUtils.randFloat(-1, 1) * faceHeight * 0.17;
+				const inDepth = THREE.MathUtils.randFloat(-1, 1) * radialThickness * 0.16;
+				const origin = point.clone()
+					.addScaledVector(nextSide, alongFace)
+					.addScaledVector(previousSide, inDepth);
+				const offset = (bar + phase + THREE.MathUtils.randFloatSpread(0.6)) / count;
+				const length = stride * THREE.MathUtils.randFloat(0.16, 0.42);
+				strokeStarts.push(origin.x, origin.y, origin.z);
+				strokeAxes.push(nextSide.x, nextSide.y, nextSide.z);
+				strokeMotions.push(offset, speed, length, Math.floor(Math.random() * 10));
+				// Each bar starts a little past the ribbon's end cap; sqrt skews the gaps long, so few marks start close.
+				strokeGaps.push(faceHeight * (0.08 + 0.4 * Math.sqrt(Math.random())) / Math.hypot(origin.x, origin.z));
+			}
+		}
+	}
+	// A shared subdivided strip bends each bar around the coil in one instanced draw.
+	const ghostGeometry = new THREE.InstancedBufferGeometry();
+	const strip: number[] = [];
+	const indices: number[] = [];
+	for (let step = 0; step <= 32; step++) {
+		strip.push(step / 32, -1, 0, step / 32, 1, 0);
+		const n = step * 2;
+		if (step > 0) indices.push(n - 2, n - 1, n, n, n - 1, n + 1);
+	}
+	ghostGeometry.setAttribute('position', new THREE.Float32BufferAttribute(strip, 3));
+	ghostGeometry.setAttribute('strokeStart', new THREE.InstancedBufferAttribute(new Float32Array(strokeStarts), 3));
+	ghostGeometry.setAttribute('strokeAxis', new THREE.InstancedBufferAttribute(new Float32Array(strokeAxes), 3));
+	ghostGeometry.setAttribute('barMotion', new THREE.InstancedBufferAttribute(new Float32Array(strokeMotions), 4));
+	ghostGeometry.setAttribute('strokeGap', new THREE.InstancedBufferAttribute(new Float32Array(strokeGaps), 1));
+	ghostGeometry.setIndex(indices);
+	ghostGeometry.instanceCount = strokeStarts.length / 3;
+	const ghostDrop = height * GHOST_TURNS / turns;
+	const boundRadius = bottomRadius + halfA + halfB;
+	ghostGeometry.boundingBox = new THREE.Box3(
+		new THREE.Vector3(-boundRadius, bounds.min.y - boxCenter.y - ghostDrop, -boundRadius),
+		new THREE.Vector3(boundRadius, Math.max(...endRing.map(p => p.y)), boundRadius),
+	);
+	ghostGeometry.boundingSphere = ghostGeometry.boundingBox.getBoundingSphere(new THREE.Sphere());
+
+	// One strip per corner stroke, stepped finely enough to keep its curve round.
+	const edgeGeometry = new THREE.InstancedBufferGeometry();
+	const edgeSteps = 47;
+	const edgeStrip: number[] = [];
+	const edgeIndices: number[] = [];
+	for (let step = 0; step <= edgeSteps; step++) {
+		edgeStrip.push(step / edgeSteps, -1, 0, step / edgeSteps, 1, 0);
+		const n = step * 2;
+		if (step > 0) edgeIndices.push(n - 2, n - 1, n, n, n - 1, n + 1);
+	}
+	edgeGeometry.setAttribute('position', new THREE.Float32BufferAttribute(edgeStrip, 3));
+	edgeGeometry.setAttribute('strokeStart', new THREE.InstancedBufferAttribute(new Float32Array(edgeStarts), 3));
+	edgeGeometry.setAttribute('strokeAxis', new THREE.InstancedBufferAttribute(new Float32Array(edgeAxes), 3));
+	edgeGeometry.setAttribute('edgeSpan', new THREE.InstancedBufferAttribute(new Float32Array(edgeSpans), 4));
+	edgeGeometry.setIndex(edgeIndices);
+	edgeGeometry.instanceCount = edgeStarts.length / 3;
+	edgeGeometry.boundingBox = ghostGeometry.boundingBox.clone();
+	edgeGeometry.boundingSphere = ghostGeometry.boundingSphere.clone();
+
 	return {
+		ghostGeometry,
+		edgeGeometry,
 		outwardGeometry,
 		otherFacesGeometry,
 		outwardSampler,
@@ -606,7 +733,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		antialias: true,
 		alpha: false,
 	});
-	renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+	renderer.setPixelRatio(renderPixelRatio(initialSize.width, initialSize.height));
 	renderer.setSize(initialSize.width, initialSize.height, false);
 	renderer.setClearColor(0xffffff, 1);
 
@@ -775,6 +902,126 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 
 	const helixGroup = new THREE.Group();
 	scene.add(helixGroup);
+	// Each texture row stores a sampled centerline from Figma 170:2854.
+	const pencilPaths = new THREE.TextureLoader().load(ghostPencilPathsUrl, requestRender);
+	pencilPaths.flipY = false;
+	pencilPaths.generateMipmaps = false;
+	pencilPaths.minFilter = THREE.LinearFilter;
+	const ghostMaterial = new THREE.ShaderMaterial({
+		side: THREE.DoubleSide,
+		uniforms: {
+			paths: { value: pencilPaths },
+			ink: { value: 0.9 },
+			opacity: { value: 1 },
+			drawingFrame: { value: 0 },
+			viewport: { value: new THREE.Vector2(initialSize.width, initialSize.height) },
+			lineWidth: { value: EDGE_WIDTH },
+			time: { value: 0 },
+			travel: { value: GHOST_TURNS * 2 * Math.PI },
+			wrapPadding: { value: 3 * COIL_CONFIG.faceHeight / (COIL_CONFIG.radius - COIL_CONFIG.radialThickness / 2) },
+			direction: { value: COIL_CONFIG.reverse ? -1 : 1 },
+			pitch: { value: COIL_CONFIG.height / (2 * Math.PI * COIL_CONFIG.turns) },
+		},
+		vertexShader: `
+			attribute vec4 barMotion;
+			attribute float strokeGap;
+			attribute vec3 strokeStart, strokeAxis;
+			uniform sampler2D paths;
+			uniform vec2 viewport;
+			uniform float time, drawingFrame, travel, wrapPadding, direction, pitch, lineWidth;
+
+			vec4 projectPoint(vec3 base, float along) {
+				float c = cos(direction * along), s = sin(direction * along);
+				vec3 p = vec3(c * base.x - s * base.z, base.y - pitch * along,
+				              s * base.x + c * base.z);
+				return projectionMatrix * modelViewMatrix * vec4(p, 1.0);
+			}
+
+			vec4 projectStroke(float u, float along, float path) {
+				vec2 uv = vec2((0.5 + 47.0 * u) / 48.0, (0.5 + path) / 10.0);
+				float bend = (texture2D(paths, uv).r - 0.5) * 0.16;
+				return projectPoint(strokeStart + strokeAxis * bend * barMotion.z * length(strokeStart.xz), along);
+			}
+
+			void main() {
+				float lengthRad = barMotion.z;
+				// A common wrap period preserves each row's spacing over time.
+				float cycle = travel + wrapPadding;
+				float start = mod(barMotion.x * cycle + time * barMotion.y, cycle) - wrapPadding;
+				float along = clamp(start + position.x * lengthRad, strokeGap, travel);
+				float u = (along - start) / lengthRad;
+				float seed = fract((drawingFrame + barMotion.x) * 0.618034 + barMotion.y);
+				float pick = floor(5.0 * fract(seed * (seed + 17.17)));
+				float path = mod(drawingFrame + barMotion.w, 2.0) + 2.0 * pick;
+				vec4 center = projectStroke(u, along, path);
+				float du = u > 0.99 ? -0.01 : 0.01;
+				vec4 neighbor = projectStroke(u + du, along + du * lengthRad, path);
+				vec2 delta = (neighbor.xy * center.w - center.xy * neighbor.w) * viewport * sign(du);
+				vec2 normal = vec2(-delta.y, delta.x) / max(length(delta), 0.000001);
+				center.xy += normal * position.y * lineWidth * center.w / viewport;
+				gl_Position = center;
+			}`,
+		fragmentShader: `uniform float ink, opacity; void main() { gl_FragColor = vec4(vec3(ink), opacity); }`,
+		transparent: true,
+		depthWrite: false,
+	});
+	const ghost = new THREE.Mesh(data.ghostGeometry, ghostMaterial);
+	helixGroup.add(ghost);
+	// The four corner lines share the marks' uniforms (so they scroll and boil with them). Each is pencil strokes laid
+	// end to end, drawn from only the near-straight paths in the texture (rows 0, 1 and 8), each straightened so it
+	// starts and ends on the corner and the pieces join up into one continuous line.
+	const ghostEdgeMaterial = new THREE.ShaderMaterial({
+		side: THREE.DoubleSide,
+		uniforms: {
+			...ghostMaterial.uniforms,
+			faceHeight: { value: COIL_CONFIG.faceHeight },
+			edgeCycle: { value: GHOST_TURNS * 2 * Math.PI + GHOST_EDGE_PAD },
+		},
+		vertexShader: `
+			attribute vec3 strokeStart, strokeAxis;
+			attribute vec4 edgeSpan;
+			uniform sampler2D paths;
+			uniform vec2 viewport;
+			uniform float time, drawingFrame, travel, direction, pitch, lineWidth, faceHeight, edgeCycle;
+
+			float pathAt(float u, float row) {
+				return texture2D(paths, vec2((0.5 + 47.0 * u) / 48.0, (0.5 + row) / 10.0)).r;
+			}
+
+			vec4 projectEdge(float along, float u, float row) {
+				// The path's chord is taken out so both ends sit on the corner, where the neighbouring strokes meet it.
+				float bend = pathAt(u, row) - mix(pathAt(0.0, row), pathAt(1.0, row), u);
+				vec3 base = strokeStart + strokeAxis * bend * 0.16 * edgeSpan.y * length(strokeStart.xz);
+				float c = cos(direction * along), s = sin(direction * along);
+				vec3 p = vec3(c * base.x - s * base.z, base.y - pitch * along, s * base.x + c * base.z);
+				return projectionMatrix * modelViewMatrix * vec4(p, 1.0);
+			}
+
+			void main() {
+				float gap = 0.1 * faceHeight / length(strokeStart.xz);
+				// The strokes ride down the coil as it scrolls, wrapping through an off-screen run-up before the end cap.
+				float start = mod(edgeSpan.x * edgeCycle + time * 0.85, edgeCycle) - (edgeCycle - travel);
+				float along = clamp(start + position.x * edgeSpan.y, gap, travel);
+				float u = (along - start) / edgeSpan.y;
+				// Each drawing frame steps to the next straight path, so the line boils like the marks.
+				float k = mod(edgeSpan.z + mod(drawingFrame + edgeSpan.w, 2.0), 3.0);
+				float row = k < 0.5 ? 0.0 : k < 1.5 ? 1.0 : 8.0;
+				vec4 center = projectEdge(along, u, row);
+				float du = u > 0.99 ? -0.01 : 0.01;
+				vec4 neighbor = projectEdge(along + du * edgeSpan.y, u + du, row);
+				vec2 delta = (neighbor.xy * center.w - center.xy * neighbor.w) * viewport * sign(du);
+				vec2 normal = vec2(-delta.y, delta.x) / max(length(delta), 0.000001);
+				center.xy += normal * position.y * lineWidth * center.w / viewport;
+				gl_Position = center;
+			}`,
+		fragmentShader: ghostMaterial.fragmentShader,
+		transparent: true,
+		depthWrite: false,
+	});
+	const ghostEdges = new THREE.Mesh(data.edgeGeometry, ghostEdgeMaterial);
+	helixGroup.add(ghostEdges);
+	let ghostVisible = false;
+	let ghostClock = 0;
 
 	// All visible project masks cut through the spiral and preserve its wireframe.
 	const projectMaskUniforms = createProjectMaskUniforms();
@@ -1154,7 +1401,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		requestRender,
 	);
 	helixGroup.add(aboutHeader.mesh);
-	const moreProjectsLink = document.querySelector<HTMLAnchorElement>('#more-projects');
+	const moreProjectsLink = document.querySelector<HTMLElement>('#more-projects');
 	const ph4Footer = moreProjectsLink
 		? new Ph4FooterOverlay(
 			data.outwardSampler,
@@ -1166,6 +1413,278 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		)
 		: null;
 	if (ph4Footer) helixGroup.add(ph4Footer.mesh);
+
+	// Sample animated hand rendered as a monochrome black/gray LED matrix (light-to-dark gray shading,
+	// crisp black 1-dot outer silhouette & finger creases), sliding up on a fixed dot grid and scrubbing strictly with scroll.
+	const HAND_FRAMES = 32;
+	const HAND_SHEET_COLS = 8;
+	const HAND_SHEET_ROWS = 4;
+	const HAND_PRE_SNAP_END_FRAME = 20; // frames 0..20 play through About; 21..31 unfold the full snap past the spiral
+	// Dot pitch 1.75x PH2's LED grid on screen (~7 device px apart at 1440x900, DPR 2). Rows keep the cells
+	// square on the 10.4 x 11.94 plane (and the sheet's 360:414 frames).
+	const HAND_GRID_COLS = 165;
+	const HAND_GRID_ROWS = 189;
+	const handCutoutTex = new THREE.TextureLoader().load('/images/hand-cutout-sheet.png', () => {
+		requestRender();
+	});
+	// Keep raw sRGB values (NoColorSpace) so ShaderMaterial samples perceptual brightness directly without x^2.2 crushing.
+	handCutoutTex.minFilter = THREE.LinearFilter;
+	handCutoutTex.magFilter = THREE.LinearFilter;
+	handCutoutTex.wrapS = THREE.ClampToEdgeWrapping;
+	handCutoutTex.wrapT = THREE.ClampToEdgeWrapping;
+	const HAND_WIDTH = 10.4;
+	const HAND_HEIGHT = 11.94;
+	const handGeo = new THREE.PlaneGeometry(HAND_WIDTH, HAND_HEIGHT);
+	// Sampling the hand's sheet: two neighbouring frames blended.
+	const HAND_SAMPLE_GLSL = /* glsl */ `
+		uniform sampler2D uCutoutMap;
+		uniform float uFrameA;
+		uniform float uFrameB;
+		uniform float uFrameMix;
+		uniform vec2 uSheetGrid;
+
+		vec2 frameUv(vec2 cellUv, float frame) {
+			float col = mod(frame, uSheetGrid.x);
+			float row = floor(frame / uSheetGrid.x);
+			float u = (col + clamp(cellUv.x, 0.001, 0.999)) / uSheetGrid.x;
+			float v = ((uSheetGrid.y - 1.0 - row) + clamp(cellUv.y, 0.001, 0.999)) / uSheetGrid.y;
+			return vec2(u, v);
+		}
+
+		// Blend of the two current frames. Colour is alpha-weighted so the transparent (black) surround
+		// of one frame never darkens the other's edge while the silhouette moves between them.
+		vec4 sampleHand(vec2 cellUv) {
+			vec4 a = texture2D(uCutoutMap, frameUv(cellUv, uFrameA));
+			vec4 b = texture2D(uCutoutMap, frameUv(cellUv, uFrameB));
+			float wa = a.a * (1.0 - uFrameMix);
+			float wb = b.a * uFrameMix;
+			float alpha = wa + wb;
+			vec3 rgb = (a.rgb * wa + b.rgb * wb) / max(alpha, 1e-4);
+			return vec4(rgb, alpha);
+		}
+	`;
+	// The snap wave is the projects' pixel mask (horizons-mask.ts) drawn on the hand's dot grid: an organic
+	// value-noise blob whose edge is Bayer-dithered into square pixels on the hand's dot grid.
+	// Its noise drifts while it grows, so the blob keeps shifting shape. Shared by the hand and the wave, so a
+	// hand dot turns white exactly when the pixel behind it turns black.
+	const SNAP_BLOB_WOBBLE = 0.8; // lobes reach up to half this fraction of the radius in or out
+	const SNAP_BLOB_FEATHER_CELLS = 13; // width of the dithered edge, in hand cells
+	const SNAP_PIXELS_PER_CELL = 1; // mask pixels per hand cell along each side (an integer keeps them on its grid)
+	const SNAP_PIXEL_GLSL = /* glsl */ `
+		${MOSAIC_DITHER_GLSL}
+		uniform float uWaveRadius; // hand-plane units; negative when no wave
+		uniform float uWaveFeather; // hand-plane units
+		uniform float uWaveScale; // size of the noise's features, hand-plane units
+		uniform float uWaveTime; // seconds into the wave, for the drift
+		uniform vec2 uSnapOrigin;
+
+		// pixelIdx: the mask pixel's index on the subdivided grid; pixelPos: its centre, hand-plane units.
+		float snapPixelOn(vec2 pixelIdx, vec2 pixelPos) {
+			if (uWaveRadius <= 0.0) return 0.0;
+			vec2 rel = pixelPos - uSnapOrigin;
+			vec2 n = rel / uWaveScale;
+			vec2 drift = vec2(1.7, -1.1) * uWaveTime;
+			float n1 = horizonsValueNoise(n * 3.2 + vec2(3.7, 1.9) + drift) - 0.5;
+			float n2 = horizonsValueNoise(n * 7.5 + vec2(8.1, 5.3) - drift * 1.6) - 0.5;
+			float wobble = (n1 * 0.72 + n2 * 0.28) * uWaveRadius * ${SNAP_BLOB_WOBBLE.toFixed(3)};
+			float sdf = length(rel) + wobble - uWaveRadius;
+			float coverage = 1.0 - smoothstep(-uWaveFeather * 0.65, uWaveFeather * 0.55, sdf);
+			if (coverage <= 0.001) return 0.0;
+			if (coverage >= 0.999) return 1.0;
+			return step(horizonsBayer4(pixelIdx), coverage);
+		}
+	`;
+	const handMat = new THREE.ShaderMaterial({
+		transparent: true,
+		side: THREE.DoubleSide,
+		depthTest: true,
+		depthWrite: false,
+		uniforms: {
+			uCutoutMap: { value: handCutoutTex },
+			// Two neighbouring sheet frames and the blend between them, so scrubbing glides instead of stepping.
+			uFrameA: { value: 0 },
+			uFrameB: { value: 0 },
+			uFrameMix: { value: 0 },
+			// The snap wave, in the hand plane's local units (shared with snapWaveMat).
+			uWaveRadius: { value: -1 },
+			uWaveFeather: { value: 1 },
+			uWaveScale: { value: 1 },
+			uWaveTime: { value: 0 },
+			uSnapOrigin: { value: new THREE.Vector2() },
+			uHandSize: { value: new THREE.Vector2(HAND_WIDTH, HAND_HEIGHT) },
+			uSheetGrid: { value: new THREE.Vector2(HAND_SHEET_COLS, HAND_SHEET_ROWS) },
+			uGrid: { value: new THREE.Vector2(HAND_GRID_COLS, HAND_GRID_ROWS) },
+			uMaxRadius: { value: LED_GRID.dotRadius },
+		},
+		vertexShader: /* glsl */ `
+			varying vec2 vUv;
+			void main() {
+				vUv = uv;
+				gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+			}
+		`,
+		fragmentShader: /* glsl */ `
+			uniform vec2 uHandSize;
+			uniform vec2 uGrid;
+			uniform float uMaxRadius;
+			varying vec2 vUv;
+			${LED_DOT_MASK_GLSL}
+
+			${HAND_SAMPLE_GLSL}
+			${SNAP_PIXEL_GLSL}
+
+			void main() {
+				vec2 gridPos = vUv * uGrid;
+				vec2 cellCenter = (floor(gridPos) + 0.5) / uGrid;
+
+				vec4 cutout = sampleHand(cellCenter);
+				float coverage = smoothstep(0.32, 0.62, cutout.a);
+				if (coverage < 0.05) discard;
+
+				// White once the wave's pixel under this dot's centre has turned black.
+				float pixelsPerCell = ${SNAP_PIXELS_PER_CELL.toFixed(1)};
+				vec2 pixelIdx = floor((floor(gridPos) + 0.5) * pixelsPerCell);
+				vec2 pixelPos = ((pixelIdx + 0.5) / pixelsPerCell / uGrid - 0.5) * uHandSize;
+				float invertAmt = snapPixelOn(pixelIdx, pixelPos);
+
+				// Perceptual sRGB luminance (un-linearized): creases ~0.15-0.25, skin midtones ~0.35-0.5, highlights ~0.6-0.8.
+				float lum = dot(cutout.rgb, vec3(0.299, 0.587, 0.114));
+				float bright = smoothstep(0.12, 0.72, lum);
+				// Pre-snap (white bg): the whole hand stays a solid charcoal-to-mid-gray mass, so lit skin never
+				// dissolves into the page and the silhouette reads as one shape.
+				// Post-snap (black bg): silver-to-white hand popping out of black.
+				float darkBgLightness = mix(0.26, 0.98, bright);
+				float lightBgLightness = mix(0.04, 0.6, bright);
+				float lightness = mix(lightBgLightness, darkBgLightness, invertAmt);
+
+				// Subtle 1-dot outer rim so the hand stays crisp against both white and black backgrounds.
+				vec2 oneCell = 1.0 / uGrid;
+				float minNeighborA = min(
+					min(
+						sampleHand(cellCenter + vec2(oneCell.x, 0.0)).a,
+						sampleHand(cellCenter - vec2(oneCell.x, 0.0)).a
+					),
+					min(
+						sampleHand(cellCenter + vec2(0.0, oneCell.y)).a,
+						sampleHand(cellCenter - vec2(0.0, oneCell.y)).a
+					)
+				);
+				float isRim = 1.0 - smoothstep(0.25, 0.48, minNeighborA);
+				float rimTarget = mix(0.08, 0.85, invertAmt);
+				lightness = mix(lightness, rimTarget, isRim * 0.5);
+
+				float dotAlpha = ledDotMask(gridPos, uMaxRadius) * coverage;
+				if (dotAlpha < 0.05) discard;
+
+				gl_FragColor = vec4(vec3(lightness), dotAlpha);
+			}
+		`,
+	});
+	// Pixel-mask blob that sweeps OVER the spiral + ghost (depthTest: false, renderOrder: 50), leaving only the
+	// inverted white hand (renderOrder: 100) on top of the blacked-out screen. It lies in the hand's own plane (same
+	// transform, much larger) and its pixels are the hand's dot cells (or an even split of them), on the hand's grid.
+	const SNAP_WAVE_PLANE_SIZE = 400;
+	const HAND_DOT_PITCH = new THREE.Vector2(HAND_WIDTH / HAND_GRID_COLS, HAND_HEIGHT / HAND_GRID_ROWS);
+	// Where the middle finger leaves the thumb in frame 24 (~60% across, ~20% down), in the hand's local units.
+	const SNAP_ORIGIN_LOCAL = new THREE.Vector2(HAND_WIDTH * 0.1, HAND_HEIGHT * 0.3);
+	const snapWaveGeo = new THREE.PlaneGeometry(SNAP_WAVE_PLANE_SIZE, SNAP_WAVE_PLANE_SIZE);
+	const snapWaveMat = new THREE.ShaderMaterial({
+		transparent: true,
+		side: THREE.DoubleSide,
+		depthTest: false,
+		depthWrite: false,
+		uniforms: {
+			// The hand's own uniform objects, so both always see the same blob.
+			uWaveRadius: handMat.uniforms.uWaveRadius,
+			uWaveFeather: handMat.uniforms.uWaveFeather,
+			uWaveScale: handMat.uniforms.uWaveScale,
+			uWaveTime: handMat.uniforms.uWaveTime,
+			uSnapOrigin: handMat.uniforms.uSnapOrigin,
+			uPitch: { value: HAND_DOT_PITCH },
+			uGrid: { value: new THREE.Vector2(HAND_GRID_COLS, HAND_GRID_ROWS) },
+		},
+		vertexShader: /* glsl */ `
+			varying vec2 vLocal;
+			void main() {
+				vLocal = position.xy;
+				gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+			}
+		`,
+		fragmentShader: /* glsl */ `
+			uniform vec2 uPitch;
+			uniform vec2 uGrid;
+			varying vec2 vLocal;
+			${SNAP_PIXEL_GLSL}
+			void main() {
+				// Same lattice as the hand (its gridPos is uv * grid, i.e. local / pitch + grid / 2), subdivided.
+				float pixelsPerCell = ${SNAP_PIXELS_PER_CELL.toFixed(1)};
+				vec2 pixelIdx = floor((vLocal / uPitch + uGrid * 0.5) * pixelsPerCell);
+				vec2 pixelPos = ((pixelIdx + 0.5) / pixelsPerCell - uGrid * 0.5) * uPitch;
+				if (snapPixelOn(pixelIdx, pixelPos) < 0.5) discard;
+				gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0);
+			}
+		`,
+	});
+	const snapWaveMesh = new THREE.Mesh(snapWaveGeo, snapWaveMat);
+	snapWaveMesh.frustumCulled = false;
+	snapWaveMesh.renderOrder = 50;
+	snapWaveMesh.visible = false;
+	scene.add(snapWaveMesh);
+	handMat.uniforms.uSnapOrigin.value.copy(SNAP_ORIGIN_LOCAL);
+	// Screen corners cast onto the hand plane: how far the wave's front must travel to clear the screen.
+	const snapRay = new THREE.Raycaster();
+	const snapPlane = new THREE.Plane();
+	const snapPlaneNormal = new THREE.Vector3();
+	const snapCornerNdc = new THREE.Vector2();
+	const snapCornerHit = new THREE.Vector3();
+
+	// Placed in scene (on the coil's x=0, z=0 axis) rather than helixGroup so its bottom edge stays anchored to the
+	// bottom of the viewport regardless of coil scroll height, while still depth-testing inside the 3D coil turns.
+	const handMesh = new THREE.Mesh(handGeo, handMat);
+	handMesh.position.set(0, -20, 0);
+	handMesh.visible = false;
+	handMesh.renderOrder = 100;
+	scene.add(handMesh);
+	let lastHandFrame = -1;
+	const HAND_SNAP_TRIGGER_FRAME = 24; // exact frame where the finger snap hits
+	const SNAP_WAVE_MS = 800;
+	// Scrolling back up un-snaps quicker, so the page comes back without a wait.
+	const SNAP_UNWAVE_MS = 300;
+	const SNAP_FOLLOW_MS = 320; // auto-play frames 24 -> 31 after snap
+	let handSnapped = false;
+	let snapOutroStartMs: number | null = null;
+	let snapOutroActive = false;
+	let snapWaveProgress = 0; // 0 = white bg, 1 = full black bg
+	let snapWaveFrom = 0;
+	let snapWaveTarget = 0;
+	let snapWaveStartMs: number | null = null;
+	let snapWaveActive = false;
+	let snapWaveDriftS = 0; // running clock for the blob's noise drift, so its shape shifts steadily both ways
+	const setSnapDarkMode = (snapped: boolean, nowMs: number) => {
+		if (handSnapped === snapped) return;
+		handSnapped = snapped;
+		if (marqueeClock.reducedMotion) {
+			snapWaveProgress = snapped ? 1 : 0;
+			snapWaveTarget = snapWaveProgress;
+			snapWaveStartMs = null;
+			snapWaveActive = false;
+			snapOutroStartMs = null;
+			snapOutroActive = false;
+		} else {
+			snapWaveFrom = snapWaveProgress;
+			snapWaveTarget = snapped ? 1 : 0;
+			snapWaveStartMs = nowMs;
+			snapWaveActive = true;
+			if (snapped) {
+				snapOutroStartMs = nowMs;
+				snapOutroActive = true;
+			} else {
+				snapOutroStartMs = null;
+				snapOutroActive = false;
+			}
+		}
+		needsRender = true;
+	};
 
 	const scrollAngleAtRibbonPosition = (positionPx: number) => {
 		const arc = positionPx * COIL_CONFIG.faceHeight / RIBBON_HEIGHT_PX;
@@ -1378,8 +1897,11 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 	const lastSilCamPos = new THREE.Vector3(Infinity, Infinity, Infinity);
 	const viewVec = new THREE.Vector3();
 
+	const silCamLocal = new THREE.Vector3();
 	const updateSilhouetteEdges = () => {
-		const camPos = camera.position;
+		// The camera in the coil's own frame, which the All Projects turn moves.
+		helixGroup.updateWorldMatrix(true, false);
+		const camPos = helixGroup.worldToLocal(silCamLocal.copy(camera.position));
 		if (camPos.distanceToSquared(lastSilCamPos) < 1e-8 && lastSilHash !== -1) {
 			return;
 		}
@@ -1429,13 +1951,26 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		}
 	};
 
+	const Y_AXIS = new THREE.Vector3(0, 1, 0);
+	// Scroll slightly past the end of the spiral so the hand finishes its full snap right at the end.
+	const spiralEndAngle = Math.max(Math.max(0, COIL_CONFIG.turns - 1) * Math.PI * 2, ribbonEndAngle);
+	const POST_SPIRAL_SCROLL = 1.8;
+	const maxScrollAngle = spiralEndAngle + POST_SPIRAL_SCROLL;
+	// Begin sliding up right as DVD2 enters view so fingertips rise immediately over the bottom edge.
+	const handSlideStartAngle = flipDotsBlackoutStartAngle - 0.6;
+	const handSnapStartAngle = spiralEndAngle - 0.25;
+	const handSlideEndAngle = handSnapStartAngle;
+	const pitchPerRad =
+		COIL_CONFIG.height / (Math.PI * 2 * Math.max(0.5, COIL_CONFIG.turns));
+
 	const onResize = () => {
 		const { width, height } = getViewportSize();
 		camera.aspect = width / height;
 		camera.updateProjectionMatrix();
-		renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+		renderer.setPixelRatio(renderPixelRatio(width, height));
 		renderer.setSize(width, height, false);
 		edgeMaterial.resolution.set(width, height);
+		ghostMaterial.uniforms.viewport.value.set(width, height);
 		setCameraSpherical(
 			CAMERA_CONFIG.distance,
 			CAMERA_CONFIG.elevation,
@@ -1451,13 +1986,10 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 	const resizeObserver = new ResizeObserver(onResize);
 	resizeObserver.observe(canvas);
 
-	const Y_AXIS = new THREE.Vector3(0, 1, 0);
 	const scrollOffset = new THREE.Vector3();
-	// Scroll until the end of the ribbon faces the camera, at least the coil's turns.
-	const maxScrollAngle = Math.max(Math.max(0, COIL_CONFIG.turns - 1) * Math.PI * 2, ribbonEndAngle);
-	const pitchPerRad =
-		COIL_CONFIG.height / (Math.PI * 2 * Math.max(0.5, COIL_CONFIG.turns));
 
+	/** The All Projects view keeps the nav's highlight on it wherever the coil was scrolled. */
+	let allProjectsOpen = false;
 
 	const scrollToAngle = (angle: number) => {
 		targetScrollAngle = THREE.MathUtils.clamp(angle, 0, maxScrollAngle);
@@ -1493,12 +2025,12 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 				...ribbonSpan(PJ1_LEFT_PX, PH4_SECTION_PX.left + PH4_SECTION_PX.width - PJ1_LEFT_PX),
 				items: [
 					...projectPortals.map(({ id, centerAngle }) => ({ id, angle: centerAngle, ...ribbonSpan(...projectSpans[id]) })),
-					// PH4 is the "View more projects" strip, so the More Projects link lights while it faces the camera.
+					// PH4 is the "View all projects" strip, so the All Projects link lights while it faces the camera.
 					{ id: 'more', ...ribbonSpan(PH4_SECTION_PX.left, PH4_SECTION_PX.width) },
 				],
 			},
 			{
-				id: 'about',
+				id: 'personal',
 				// Land on PH5's intro (photo and bio), not the middle of the long strip.
 				angle: angleAfterLastProject(PH5_SECTION_PX.left + PH5_INTRO_FOCUS_PX),
 				...ribbonSpan(PH5_SECTION_PX.left, PH5_SECTION_PX.width),
@@ -1507,10 +2039,12 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		],
 		scrollToAngle,
 		maxScrollAngle,
+		{ onAllProjects: openAllProjects, beforeJump: closeAllProjects },
 	);
-	sectionNav.update(currentScrollAngle);
-	// The corner wordmark is a link home: a plain click scrolls the coil back to the banner like the nav's Home; a
-	// modified click (new tab, etc.) follows the href.
+	const updateSectionNav = () => sectionNav.update(currentScrollAngle);
+	updateSectionNav();
+	// The corner wordmark is a link home: a plain click scrolls the coil back to the banner like the nav's Home (closing
+	// All Projects first); a modified click (new tab, etc.) follows the href.
 	const onWordmarkClick = (e: MouseEvent) => {
 		if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
 		e.preventDefault();
@@ -1519,6 +2053,8 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 	siteWordmarkEl?.addEventListener('click', onWordmarkClick);
 
 	const onWheel = (e: WheelEvent) => {
+		// The All Projects list scrolls natively; the coil isn't there to turn.
+		if (allProjectsOpen) return;
 		e.preventDefault();
 		let delta = e.deltaY;
 		if (e.deltaMode === WheelEvent.DOM_DELTA_LINE) delta *= 16;
@@ -1818,7 +2354,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		if (dist < 5) {
 			const clickArgs = [e.clientX, e.clientY, canvas, camera, occluders] as const;
 			if (e.button === 0 && ph4Footer?.hitTest(...clickArgs)) {
-				ph4Footer.open();
+				openAllProjects();
 				return;
 			}
 			if (
@@ -1845,12 +2381,12 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		pendingHover = null;
 		lastPointerPos = null;
 		ph5.clearHover();
+		wordmarkWave.clearHover();
 		needsRender = true;
 		ph3Papers.clearHover();
 		updateCursorPill(null, 0, 0);
 		updateCardPopover(null, true);
 		ph4Portal.setHover(null);
-		wordmarkWave.clearHover();
 		dvd2?.clearHover();
 		ph4Footer?.setHover(false);
 		htmlRibbon?.handlePointerLeave();
@@ -1890,8 +2426,156 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 	let dvd2Visible = false;
 	let flipDotsVisible = false;
 	let ph5OnScreen = false;
+	// "View all projects" turns the coil the way scrolling forward does until its last turn has climbed out of the top of
+	// the screen; then the All Projects list (Figma 125:2) fades in. Scrolling orbits the camera and lowers it along the
+	// thread; here the coil itself turns and rises by the same pitch, so the spiral holds its shape while its ribbon runs
+	// along it and off the top. Back turns it back down into place on its own, slower curve with a long settle.
+	// The turn is longer from higher up the coil (up to ~4 turns from the top, ~2 from the end), so its length grows with
+	// the distance to keep the spin unhurried: ms = base + per-radian, clamped. Back gets a touch more for its settle.
+	const screwOutMs = (turn: number) => THREE.MathUtils.clamp(1300 + turn * 45, 1750, 2500);
+	const screwInMs = (turn: number) => screwOutMs(turn) + 250;
+	/** How far past the point where the coil clears the screen the turn carries on (its ease-out finishes off screen). */
+	const SCREW_OVERSHOOT = 1.04;
+	const easeInOutCubic = (u: number) => u < 0.5 ? 4 * u ** 3 : 1 - (-2 * u + 2) ** 3 / 2;
+	// CSS cubic-bezier(0.32, 0, 0.18, 1): eases off the mark, then spends its back half slowing into place so the coil
+	// glides to rest rather than braking.
+	const easeSettle = (u: number) => {
+		const [x1, y1, x2, y2] = [0.32, 0, 0.18, 1];
+		const bez = (t: number, a: number, b: number) => 3 * a * t * (1 - t) ** 2 + 3 * b * t ** 2 * (1 - t) + t ** 3;
+		let lo = 0;
+		let hi = 1;
+		for (let i = 0; i < 24; i++) {
+			const mid = (lo + hi) / 2;
+			if (bez(mid, x1, x2) < u) lo = mid;
+			else hi = mid;
+		}
+		return bez((lo + hi) / 2, y1, y2);
+	};
+	const projectsViewEl = document.getElementById('projects-view');
+	const projectsBackEl = document.getElementById('projects-back');
+	/** Scroll angle the turn covers by the end (radians, forward like scrolling down), set on each open. */
+	let screwTurn = 0;
+	// The ribbon's far end is the coil's lowest point (padded for strips hung off the face). The camera looks down, so the
+	// far side of the last turn sits higher on screen than the end itself: the coil has left once every point along that
+	// turn is past the top of the screen.
+	const RIBBON_TURN_ARC = 2 * Math.PI * COIL_CONFIG.radius * 1.2;
+	const RIBBON_EDGE_SAMPLES = 24;
+	const ribbonEndTurn = Array.from({ length: RIBBON_EDGE_SAMPLES }, (_, i) => {
+		const along = (i / (RIBBON_EDGE_SAMPLES - 1)) * RIBBON_TURN_ARC;
+		const point = data.outwardSampler.sampleAtOutwardArc(data.outwardSampler.totalOutwardLength - along).center;
+		point.y -= COIL_CONFIG.faceHeight;
+		return point;
+	});
+	// Whole additional turns end at the same azimuth, displaced by their pitch.
+	for (const point of ribbonEndTurn) point.y -= GHOST_TURNS * COIL_CONFIG.height / COIL_CONFIG.turns;
+	const ribbonEndY = Math.min(...ribbonEndTurn.map((point) => point.y));
+	const ribbonEdgeOnScreen = new THREE.Vector3();
+	// Just short of the edge: the list's fade covers the last sliver on its way out. A point that has risen behind the
+	// camera counts as gone too (projected, it would flip to the bottom of the screen).
+	const coilOffScreen = () => ribbonEndTurn.every((point) => {
+		ribbonEdgeOnScreen.copy(point).applyMatrix4(helixGroup.matrixWorld).applyMatrix4(camera.matrixWorldInverse);
+		if (ribbonEdgeOnScreen.z >= 0) return true;
+		return ribbonEdgeOnScreen.applyMatrix4(camera.projectionMatrix).y > 0.92;
+	});
+	/** Scroll angle the coil is turned by right now (0 at rest). */
+	let screwAngle = 0;
+	/** The turn under way: from one angle to another over a duration on its own easing; null when still. */
+	let screwTween: { from: number; to: number; start: number; ms: number; ease: (u: number) => number } | null = null;
+	const coilAway = () => screwAngle !== 0 || screwTween !== null;
+	function setScrewAngle(angle: number) {
+		screwAngle = angle;
+		// The inverse of a camera scroll step: the camera turns by +angle about the axis and drops by angle * pitch, so the
+		// coil turns by -angle and rises.
+		helixGroup.rotation.y = -angle * scrollDirSign;
+		helixGroup.position.y = angle * pitchPerRad;
+		helixGroup.updateMatrixWorld();
+	}
+	/** The smallest forward turn that takes the coil's last turn off the top of the screen, found by bisection. */
+	function exitAngle() {
+		// Measured from the scroll's own camera.
+		camera.updateMatrixWorld();
+		const resting = screwAngle;
+		const viewHalfHeight = camera.position.distanceTo(controls.target) * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2);
+		let lo = 0;
+		let hi = (controls.target.y + viewHalfHeight * 2 - ribbonEndY) / pitchPerRad;
+		for (let i = 0; i < 20; i++) {
+			const mid = (lo + hi) / 2;
+			setScrewAngle(mid);
+			if (coilOffScreen()) hi = mid;
+			else lo = mid;
+		}
+		setScrewAngle(resting);
+		return hi;
+	}
+	function startScrewTween(to: number, ms: number, ease: (u: number) => number) {
+		if (reducedMotion) {
+			setScrewAngle(to);
+			screwTween = null;
+			return;
+		}
+		screwTween = { from: screwAngle, to, start: performance.now(), ms, ease };
+	}
+	function setProjectsViewOpen(open: boolean) {
+		if (!projectsViewEl) return;
+		if ((projectsViewEl.dataset.open === 'true') === open) return;
+		projectsViewEl.dataset.open = open ? 'true' : 'false';
+		projectsViewEl.inert = !open;
+		if (open) projectsViewEl.scrollTop = 0;
+		if (projectsBackEl) {
+			projectsBackEl.dataset.visible = open ? 'true' : 'false';
+			projectsBackEl.tabIndex = open ? 0 : -1;
+		}
+	}
+	function openAllProjects() {
+		if (allProjectsOpen) return;
+		// Just past where the coil clears the screen, so almost the whole turn is on screen and the list opens as it
+		// leaves (`coilOffScreen`), with only the easing's last moment playing out behind the fade.
+		if (screwAngle === 0) screwTurn = exitAngle() * SCREW_OVERSHOOT;
+		startScrewTween(screwTurn, screwOutMs(screwTurn) * (1 - screwAngle / screwTurn), easeInOutCubic);
+		allProjectsOpen = true;
+		// Reduced motion skips the turn, so there is no frame to open the list from.
+		if (!screwTween) setProjectsViewOpen(true);
+		// Popovers hang off the coil, so they go when it does.
+		updateCardPopover(null, true);
+		ph4Portal.setHover(null);
+		sectionNav.hold('projects', 'more');
+		updateSectionNav();
+		requestRender();
+	}
+	function closeAllProjects() {
+		if (!allProjectsOpen) return;
+		startScrewTween(0, screwInMs(screwTurn) * Math.min(1, screwAngle / screwTurn), easeSettle);
+		allProjectsOpen = false;
+		setProjectsViewOpen(false);
+		sectionNav.release();
+		updateSectionNav();
+		requestRender();
+	}
+	projectsBackEl?.addEventListener('click', closeAllProjects);
+	moreProjectsLink?.addEventListener('click', openAllProjects);
+	const onProjectsKey = (e: KeyboardEvent) => {
+		if (e.key === 'Escape' && allProjectsOpen) closeAllProjects();
+	};
+	window.addEventListener('keydown', onProjectsKey);
+	function updateCoilScrew(now: number) {
+		if (!screwTween) return false;
+		const { from, to, start, ms, ease } = screwTween;
+		const u = ms > 0 ? THREE.MathUtils.clamp((now - start) / ms, 0, 1) : 1;
+		// Land exactly on the target: an easing that ends a hair short would leave the coil "mid-turn", and the next open
+		// would reuse this turn's distance instead of measuring its own.
+		setScrewAngle(u >= 1 ? to : from + (to - from) * ease(u));
+		if (u >= 1) screwTween = null;
+		if (allProjectsOpen && (!screwTween || coilOffScreen())) setProjectsViewOpen(true);
+		return true;
+	}
+
 	function animate(now: number) {
 		rafId = null;
+		// Everything steps by elapsed time, so skipping frames only lowers the frame rate, not the motion.
+		if (lastFrameTime !== null && now - lastFrameTime < (document.hasFocus() ? FRAME_MS : UNFOCUSED_FRAME_MS) - 1) {
+			scheduleFrame();
+			return;
+		}
 		const dt = lastFrameTime === null
 			? 1 / 60
 			: Math.min((now - lastFrameTime) / 1000, 0.05);
@@ -1904,7 +2588,8 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			const step = Math.abs(diff) > 1e-4 ? diff * (1 - Math.pow(0.88, dt * 60)) : diff;
 			currentScrollAngle += step;
 			scrollRadPerSec = step / dt;
-			sectionNav.update(currentScrollAngle);
+			ghostClock += step * GHOST_SCROLL_SPEED;
+			updateSectionNav();
 			const ramp = (start: number, end: number) => THREE.MathUtils.smoothstep(currentScrollAngle, start, end);
 			wordmarkWave.setScrollAngle(currentScrollAngle);
 			headlineDotMatrix.setScrollAngle(currentScrollAngle);
@@ -1930,13 +2615,16 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			controls.update(dt);
 			needsRender = true;
 		}
-
+		if (updateCoilScrew(now)) needsRender = true;
 
 		if (needsRender) {
 			camera.updateMatrixWorld();
-			updateFixedProjectPopover(syncProjectPortals());
+			const projectId = syncProjectPortals();
+			// Once the coil is unscrewing it no longer sits where the scroll says, so no project faces the camera.
+			updateFixedProjectPopover(coilAway() ? null : projectId);
 			projScreenMatrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
 			frustum.setFromProjectionMatrix(projScreenMatrix);
+			ghostVisible = frustum.intersectsObject(ghost);
 			waveVisible = frustum.intersectsObject(wordmarkWave.mesh);
 			headlineVisible = frustum.intersectsObject(headlineDotMatrix.mesh);
 			arrowsVisible = frustum.intersectsObject(ph2Arrows.mesh);
@@ -1945,6 +2633,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			aboutVisible = frustum.intersectsObject(aboutHeader.mesh);
 			footerVisible = ph4Footer !== null && frustum.intersectsObject(ph4Footer.mesh);
 			stripesVisible = stripeDivider.isInFrustum(frustum);
+			// The wall shows from higher up the coil too, so its blobs drift whenever any of it is on screen.
 			// PH4 also shows on the coil turns above and below, so only its azimuth has to face the camera.
 			const dvd2Azimuth = THREE.MathUtils.euclideanModulo(currentScrollAngle - dvd2CenterAngle + Math.PI, 2 * Math.PI) - Math.PI;
 			dvd2Visible = dvd2 !== null && frustum.intersectsObject(dvd2.mesh) &&
@@ -1968,7 +2657,14 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		if (jumpKey && ph4Portal.revealFor(jumpKey) >= 0.98) dvd2?.completeJump();
 		if (dvd2) edgeMaterial.uniforms.uPh4AxisDepth.value = dvd2.axisDepth(camera);
 		if (ph4Portal.update(dt, (key) => dvd2?.tileBounds(key, canvas, camera) ?? null, (key) => dvd2?.tileIsSliding(key) ?? false)) needsRender = true;
-		ph4Popover.update(ph4Portal.openWindow());
+		ph4Popover.update(coilAway() ? null : ph4Portal.openWindow());
+		const animateGhost = ghostVisible && !reducedMotion;
+		const ghostFrame = Math.floor(ghostClock * GHOST_FPS);
+		if (animateGhost && ghostMaterial.uniforms.time.value !== ghostFrame / GHOST_FPS) {
+			ghostMaterial.uniforms.time.value = ghostFrame / GHOST_FPS;
+			ghostMaterial.uniforms.drawingFrame.value = THREE.MathUtils.euclideanModulo(ghostFrame, 65536);
+			needsRender = true;
+		}
 		const animateDvd2Button = dvd2Visible && !reducedMotion;
 		if (animateDvd2Button && dvd2?.update(dt)) needsRender = true;
 		flipDots.setLooping(flipDotsVisible);
@@ -2069,14 +2765,148 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		if (ph4Footer?.update(now, footerVisible)) needsRender = true;
 		if (stripeDivider.update(now, stripesVisible)) needsRender = true;
 		if (pj1Horizons.update(now)) needsRender = true;
+		// Slide the hand up from below the screen as we approach About, and scrub its snap to the end of scroll.
+		const slideRaw = THREE.MathUtils.clamp(
+			(currentScrollAngle - handSlideStartAngle) / Math.max(0.001, handSlideEndAngle - handSlideStartAngle),
+			0,
+			1,
+		);
+		const handShown = slideRaw > 0.001;
+		if (handMesh.visible !== handShown) {
+			handMesh.visible = handShown;
+			needsRender = true;
+		}
+		if (handShown) {
+			// Linear-start ease-out so the fingertips visibly rise above the bottom edge the instant DVD2 is reached.
+			const slideEase = 1 - Math.pow(1 - slideRaw, 1.8);
+			// Compute the exact world-space Y of the bottom of the screen at the coil's center plane (x=0, z=0)
+			// so the forearm stays flush with the bottom edge of the viewport at all scroll positions & window sizes.
+			const camDist = camera.position.distanceTo(controls.target);
+			const halfFrustumH = camDist * Math.tan(THREE.MathUtils.degToRad(camera.fov * 0.5));
+			const screenBottomY = controls.target.y - halfFrustumH;
+			// Account for the ~14% transparent headroom above the fingertips so hiddenY starts right at the bottom edge.
+			const hiddenY = screenBottomY - HAND_HEIGHT * 0.36;
+			const connectedY = screenBottomY + HAND_HEIGHT * 0.44;
+			// Snap vertical slide to whole LED dot-grid rows so the physical dot lattice never drifts.
+			const dotPitchY = HAND_HEIGHT / HAND_GRID_ROWS;
+			const rawSlideOffset = THREE.MathUtils.lerp(hiddenY - connectedY, 0, slideEase);
+			const nextY = connectedY + Math.round(rawSlideOffset / dotPitchY) * dotPitchY;
+			if (Math.abs(handMesh.position.y - nextY) > 1e-4) {
+				handMesh.position.y = nextY;
+				needsRender = true;
+			}
+			// Scroll-driven up to the frame before the snap; once the snap triggers, auto-play frames 24 -> 31
+			// and hold the last one. Scrolling back above the trigger returns to the scrubbed pre-snap frames.
+			let exactHandFrame: number;
+			if (currentScrollAngle <= handSnapStartAngle) {
+				exactHandFrame = slideRaw * HAND_PRE_SNAP_END_FRAME;
+			} else {
+				const snapProgress = THREE.MathUtils.clamp(
+					(currentScrollAngle - handSnapStartAngle) / Math.max(0.001, maxScrollAngle - handSnapStartAngle),
+					0,
+					1,
+				);
+				exactHandFrame =
+					HAND_PRE_SNAP_END_FRAME +
+					snapProgress * (HAND_SNAP_TRIGGER_FRAME - HAND_PRE_SNAP_END_FRAME);
+			}
+			// The snap fires where the old rounded frame reached 24 (halfway from 23 to 24).
+			setSnapDarkMode(exactHandFrame >= HAND_SNAP_TRIGGER_FRAME - 0.5, now);
+
+			// Fractional frame: blended between neighbours in the shader. Pre-snap it never blends into the
+			// snapped pose (frame 24), which would ghost two very different hands on top of each other.
+			let nextHandFrame = THREE.MathUtils.clamp(exactHandFrame, 0, HAND_SNAP_TRIGGER_FRAME - 1);
+			if (handSnapped) {
+				nextHandFrame = HAND_FRAMES - 1;
+				if (snapOutroStartMs !== null) {
+					const elapsed = now - snapOutroStartMs;
+					if (elapsed < SNAP_FOLLOW_MS) {
+						nextHandFrame =
+							HAND_SNAP_TRIGGER_FRAME + (elapsed / SNAP_FOLLOW_MS) * (HAND_FRAMES - 1 - HAND_SNAP_TRIGGER_FRAME);
+						needsRender = true;
+					} else {
+						snapOutroActive = false;
+					}
+				}
+			}
+
+			if (Math.abs(nextHandFrame - lastHandFrame) > 1e-3) {
+				lastHandFrame = nextHandFrame;
+				const frameA = Math.floor(nextHandFrame);
+				handMat.uniforms.uFrameA.value = frameA;
+				handMat.uniforms.uFrameB.value = Math.min(frameA + 1, HAND_FRAMES - 1);
+				handMat.uniforms.uFrameMix.value = nextHandFrame - frameA;
+				needsRender = true;
+			}
+		} else if (handSnapped) {
+			setSnapDarkMode(false, now);
+		}
+
+		// Advance the snap's pixel-mask blob. Progress is its radius, as a fraction of the full one. Either way it
+		// eases out: the blob bursts from the snap, and on the way back starts shrinking at once rather than
+		// lingering at full size. The way back is shorter, and shorter still from a half-grown blob.
+		if (snapWaveActive && snapWaveStartMs !== null) {
+			const durationMs =
+				snapWaveTarget > snapWaveFrom
+					? SNAP_WAVE_MS
+					: Math.max(1, SNAP_UNWAVE_MS * Math.abs(snapWaveFrom - snapWaveTarget));
+			const rawT = THREE.MathUtils.clamp((now - snapWaveStartMs) / durationMs, 0, 1);
+			const easeT = 1 - Math.pow(1 - rawT, 3);
+			snapWaveProgress = THREE.MathUtils.lerp(snapWaveFrom, snapWaveTarget, easeT);
+			snapWaveDriftS += dt;
+			if (rawT >= 1) {
+				snapWaveProgress = snapWaveTarget;
+				snapWaveActive = false;
+				snapWaveStartMs = null;
+			}
+			needsRender = true;
+		}
 
 		if (needsRender) {
 			needsRender = false;
+			if (handMesh.visible) {
+				handMesh.rotation.y = Math.atan2(camera.position.x, camera.position.z);
+			}
+			// The wave lies in the hand's plane, on its dot lattice, spreading from the snapping fingertips.
+			if (snapWaveProgress > 0.001) {
+				handMesh.updateMatrixWorld();
+				snapWaveMesh.position.copy(handMesh.position);
+				snapWaveMesh.quaternion.copy(handMesh.quaternion);
+				snapPlaneNormal.set(0, 0, 1).applyQuaternion(handMesh.quaternion);
+				snapPlane.setFromNormalAndCoplanarPoint(snapPlaneNormal, handMesh.position);
+				let farthestCorner = 0;
+				for (const [cx, cy] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+					snapRay.setFromCamera(snapCornerNdc.set(cx, cy), camera);
+					if (!snapRay.ray.intersectPlane(snapPlane, snapCornerHit)) continue;
+					handMesh.worldToLocal(snapCornerHit);
+					farthestCorner = Math.max(
+						farthestCorner,
+						Math.hypot(snapCornerHit.x - SNAP_ORIGIN_LOCAL.x, snapCornerHit.y - SNAP_ORIGIN_LOCAL.y),
+					);
+				}
+				// Full size is reached once even the blob's most inward-wobbling edge, dithered band included, is past
+				// the farthest corner.
+				const feather = SNAP_BLOB_FEATHER_CELLS * HAND_DOT_PITCH.y;
+				const endRadius = (farthestCorner + feather) / (1 - SNAP_BLOB_WOBBLE * 0.5);
+				handMat.uniforms.uWaveRadius.value = Math.max(1e-3, snapWaveProgress * endRadius);
+				handMat.uniforms.uWaveFeather.value = feather;
+				handMat.uniforms.uWaveScale.value = Math.max(farthestCorner, 1e-3);
+				handMat.uniforms.uWaveTime.value = snapWaveDriftS;
+				snapWaveMesh.visible = true;
+				handMat.depthTest = false;
+				document.body.style.backgroundColor = snapWaveProgress >= 0.999 ? '#000000' : '';
+			} else {
+				handMat.uniforms.uWaveRadius.value = -1;
+				snapWaveMesh.visible = false;
+				handMat.depthTest = true;
+				document.body.style.backgroundColor = '';
+			}
 			updateSilhouetteEdges();
 			renderer.render(scene, camera);
 		}
 		if (
 			controls.autoRotate ||
+			screwTween !== null ||
 			arrowsScrollActive ||
 			Math.abs(targetScrollAngle - currentScrollAngle) > 1e-6 ||
 			popoverGliding ||
@@ -2085,6 +2915,8 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			headlineDotMatrix.isAnimating ||
 			scrollHint.needsAnimation(waveVisible) ||
 			(!marqueeClock.reducedMotion && marqueeActive) ||
+			snapWaveActive ||
+			snapOutroActive ||
 			workHeader.needsAnimation(workVisible) ||
 			ph3Papers.needsAnimation(workVisible) ||
 			projectsHeader.needsAnimation(projectsVisible) ||
@@ -2107,6 +2939,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		if (rafId !== null) cancelAnimationFrame(rafId);
 		document.removeEventListener('visibilitychange', onVisibilityChange);
 		window.removeEventListener('wheel', onWheel);
+		window.removeEventListener('keydown', onProjectsKey);
 		window.removeEventListener('resize', onResize);
 		canvas.removeEventListener('pointerdown', onPointerDown);
 		canvas.removeEventListener('pointermove', onPointerMove);
@@ -2129,6 +2962,11 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		resizeObserver.disconnect();
 		sectionNav.dispose();
 		controls.dispose();
+		ghost.geometry.dispose();
+		ghostMaterial.dispose();
+		ghostEdges.geometry.dispose();
+		ghostEdgeMaterial.dispose();
+		pencilPaths.dispose();
 		outwardMesh.geometry.dispose();
 		otherFacesMesh.geometry.dispose();
 		htmlRibbon?.dispose();
@@ -2143,6 +2981,12 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		projectsHeader.dispose();
 		aboutHeader.dispose();
 		ph4Footer?.dispose();
+		handGeo.dispose();
+		handMat.dispose();
+		handCutoutTex.dispose();
+		snapWaveGeo.dispose();
+		snapWaveMat.dispose();
+		document.body.style.backgroundColor = '';
 		stripeDivider.dispose();
 		dvd2?.dispose();
 		flipDots.dispose();

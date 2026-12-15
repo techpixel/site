@@ -29,6 +29,9 @@ export interface SectionHeaderSpec {
 	invertMask?: ProjectMaskUniforms;
 }
 
+/** The marquee LEDs' radius, as a fraction of the LED pitch. */
+export const SECTION_HEADER_DOT_RADIUS = 0.45;
+
 const MARQUEE = {
 	scratchCols: 256,
 	gapBeforeDotCols: 7,
@@ -37,7 +40,7 @@ const MARQUEE = {
 	rows: Math.floor(SECTION_HEADER_PX.height / LED_GRID.pitchY),
 	initialOffsetCols: 3,
 	colsPerSecond: 18,
-	dotRadius: 0.45,
+	dotRadius: SECTION_HEADER_DOT_RADIUS,
 	textStartRow: 2,
 	separatorRow: 10,
 } as const;

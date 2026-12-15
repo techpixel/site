@@ -1301,15 +1301,25 @@ export class Ph5Overlay {
 				${PROJECT_MOSAIC_MASKS_GLSL}
 				const vec2 GRID = vec2(${f(TITLE_DOT_COLS)}, ${f(TITLE_DOT_ROWS)});
 				const vec2 PITCH = vec2(${f(TITLE_PITCH_X)}, ${f(TITLE_PITCH_Y)});
+				// How much of a lit cell its round dot covers: what the grid averages to once a screen pixel spans the cell.
+				const float COVERAGE = ${f((Math.PI * TITLE_DOT_RADIUS_PX ** 2) / (TITLE_PITCH_X * TITLE_PITCH_Y))};
 				void main() {
-					if (projectMosaicCoverage(gl_FragCoord.xy) > 0.5) discard;
 					vec2 cell = vec2(vUv.x * ${f(TITLE_BOX.w)}, (1.0 - vUv.y) * ${f(RIBBON_HEIGHT_PX)} - ${f(TITLE_GRID_TOP)}) / PITCH;
+					// Ribbon px per screen px, from the continuous cell coordinate (fract would jump at every cell edge), and
+					// taken before any discard so the derivatives stay defined.
+					vec2 footprint = fwidth(cell) * PITCH;
+					float pxRibbon = max(footprint.x, footprint.y);
+					if (projectMosaicCoverage(gl_FragCoord.xy) > 0.5) discard;
 					if (any(lessThan(cell, vec2(0.0))) || any(greaterThanEqual(cell, GRID))) discard;
 					vec4 led = texture2D(uLeds, (floor(cell) + 0.5) / GRID);
 					if (led.a < 0.01) discard;
 					float dist = length((fract(cell) - 0.5) * PITCH);
-					float aa = max(fwidth(dist) * 0.85, 0.05);
+					float aa = max(pxRibbon * 0.6, 0.05);
 					float dot = 1.0 - smoothstep(${f(TITLE_DOT_RADIUS_PX)} - aa, ${f(TITLE_DOT_RADIUS_PX)} + aa, dist);
+					// Dots under ~4 screen px apart beat against the pixel grid (moire bands), so they fade to their average
+					// coverage, reaching it at 2 px apart, where a dot can no longer be told from the gap beside it.
+					float cellsPerPx = pxRibbon / ${f(Math.min(TITLE_PITCH_X, TITLE_PITCH_Y))};
+					dot = mix(dot, COVERAGE, smoothstep(0.25, 0.5, cellsPerPx));
 					if (dot * led.a < 0.01) discard;
 					gl_FragColor = vec4(led.rgb, dot * led.a);
 				}

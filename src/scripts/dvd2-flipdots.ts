@@ -32,6 +32,11 @@ const POCKET_LIP_PX = 0.1;
 const DISC_RIM_COLOR = srgbVector('#1c1c1c');
 /** A black ring around the outside of each face. */
 const DISC_BORDER_PX = 1;
+// Zoomed out (the outro), the dots get small enough that the openings' edges leak the ribbon's white inside (the face
+// is cut per pixel, the pockets per sample) and the discs beat against the pixel grid: a grey lattice. Below
+// FAR_CELL_PX screen px per dot the discs and openings step aside and the strip draws the dots itself, each fading to
+// its average colour as it shrinks, the way PH5's LEDs do.
+const FAR_CELL_PX = 10;
 // The selector leads the section, 16px after the last PH4 card (8px of it is PH4's own trailing margin); the dots follow after a 16px gap.
 export const DVD2_SWATCH_X = 8;
 const SWATCH_W = 50;
@@ -157,6 +162,9 @@ export class Dvd2FlipDotsOverlay {
 	/** Per disc: how far it has turned (radians, 0-π), and the faces it turns from and to. */
 	private readonly turns = new THREE.InstancedBufferAttribute(new Float32Array(DVD2_GRID.rows * DVD2_GRID.cols), 1).setUsage(THREE.DynamicDrawUsage);
 	private readonly faces = new THREE.InstancedBufferAttribute(new Float32Array(DVD2_GRID.rows * DVD2_GRID.cols * 2), 2).setUsage(THREE.DynamicDrawUsage);
+	/** Per dot, the colour it shows (dimmed as it turns edge-on), for the strip to draw the dots when they're small. */
+	private readonly dotColors = new Uint8Array(DVD2_GRID.rows * DVD2_GRID.cols * 4);
+	private readonly dotTexture = new THREE.DataTexture(this.dotColors, DVD2_GRID.cols, DVD2_GRID.rows, THREE.RGBAFormat);
 	/** The swatches still need repainting after a slide (its last frame may land short of the end). */
 	private stripStale = false;
 	private readonly canvas = document.createElement('canvas');
@@ -219,18 +227,42 @@ export class Dvd2FlipDotsOverlay {
 			`,
 			fragmentShader: /* glsl */ `
 				uniform sampler2D uMap;
+				uniform sampler2D uDots;
 				uniform vec2 uSize;
 				varying vec2 vUv;
 				${PROJECT_MOSAIC_MASKS_GLSL}
 				${DVD2_HOLES_GLSL}
+				const vec2 GRID = vec2(${DVD2_GRID.cols.toFixed(1)}, ${DVD2_GRID.rows.toFixed(1)});
+				const float PITCH = ${DVD2_GRID.pitch.toFixed(4)};
+				const float FACE_R = ${(DVD2_GRID.radius - DISC_BORDER_PX).toFixed(4)};
+				// How much of a cell a dot's face covers: what the grid averages to once a screen pixel spans the cell.
+				const float COVERAGE = ${((Math.PI * (DVD2_GRID.radius - DISC_BORDER_PX) ** 2) / DVD2_GRID.pitch ** 2).toFixed(4)};
 				void main() {
+					vec2 px = vec2(vUv.x, 1.0 - vUv.y) * uSize;
+					// Strip px per screen px (taken before any discard, so the derivatives stay defined).
+					float pxRibbon = max(length(dFdx(px)), length(dFdy(px)));
 					if (projectMosaicCoverage(gl_FragCoord.xy) > 0.5) discard;
-					if (inDvd2Hole(vec2(vUv.x, 1.0 - vUv.y) * uSize)) discard;
-					gl_FragColor = vec4(texture2D(uMap, vUv).rgb, 1.0);
+					vec3 color = texture2D(uMap, vUv).rgb;
+					if (PITCH / pxRibbon >= ${FAR_CELL_PX.toFixed(1)}) {
+						if (inDvd2Hole(px)) discard;
+					} else {
+						vec2 cell = (px - vec2(${DVD2_GRID.x.toFixed(4)}, ${DVD2_GRID.y.toFixed(4)})) / PITCH;
+						vec2 k = floor(cell + 0.5);
+						if (all(greaterThanEqual(k, vec2(0.0))) && all(lessThan(k, GRID))) {
+							vec3 dotColor = texture2D(uDots, (k + 0.5) / GRID).rgb;
+							float dist = length(cell - k) * PITCH;
+							float aa = max(pxRibbon * 0.6, 0.05);
+							float dot = 1.0 - smoothstep(FACE_R - aa, FACE_R + aa, dist);
+							dot = mix(dot, COVERAGE, smoothstep(0.25, 0.5, pxRibbon / PITCH));
+							color = mix(color, dotColor, dot);
+						}
+					}
+					gl_FragColor = vec4(color, 1.0);
 				}
 			`,
 			uniforms: {
 				uMap: { value: this.texture },
+				uDots: { value: this.dotTexture },
 				uSize: { value: new THREE.Vector2(width, RIBBON_HEIGHT_PX) },
 				uDvd2Holes: { value: new THREE.Vector4(DVD2_GRID.x, DVD2_GRID.pitch, DVD2_GRID.y, DVD2_GRID.pitch) },
 				uDvd2HoleCount: { value: new THREE.Vector3(DVD2_GRID.cols, DVD2_GRID.rows, HOLE_RADIUS_PX) },
@@ -272,6 +304,7 @@ export class Dvd2FlipDotsOverlay {
 				varying vec3 vColor;
 				varying vec2 vFacePos;
 				varying float vFace;
+				varying vec3 vView;
 				void main() {
 					vFacePos = position.xy;
 					vFace = abs(normal.z);
@@ -281,27 +314,35 @@ export class Dvd2FlipDotsOverlay {
 					vec3 from = uColors[int(aFaces.x + 0.5)];
 					vec3 to = uColors[int(aFaces.y + 0.5)];
 					vColor = normal.z > 0.5 ? from : normal.z < -0.5 ? to : uRimColor;
-					gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(p, 1.0);
+					vec4 view = modelViewMatrix * instanceMatrix * vec4(p, 1.0);
+					vView = view.xyz;
+					gl_Position = projectionMatrix * view;
 				}
 			`,
 			fragmentShader: /* glsl */ `
+				uniform float uPitch;
 				uniform float uRadius;
 				uniform float uBorder;
 				varying vec3 vColor;
 				varying vec2 vFacePos;
 				varying float vFace;
+				varying vec3 vView;
 				${PROJECT_MOSAIC_MASKS_GLSL}
 				void main() {
-					if (projectMosaicCoverage(gl_FragCoord.xy) > 0.5) discard;
-					// Each face's outer ring is black, eased over under a screen pixel.
+					// Too small to draw cleanly: the strip draws this dot instead (see FAR_CELL_PX).
+					float worldPerScreenPx = max(length(dFdx(vView)), length(dFdy(vView)));
 					float r = length(vFacePos);
 					float aa = fwidth(r) * 0.5;
+					if (uPitch / worldPerScreenPx < ${FAR_CELL_PX.toFixed(1)}) discard;
+					if (projectMosaicCoverage(gl_FragCoord.xy) > 0.5) discard;
+					// Each face's outer ring is black, eased over under a screen pixel.
 					float ring = vFace > 0.5 ? smoothstep(uRadius - uBorder - aa, uRadius - uBorder + aa, r) : 0.0;
 					gl_FragColor = vec4(vColor * (1.0 - ring), 1.0);
 				}
 			`,
 			uniforms: {
 				uColors: { value: DISC_COLORS },
+				uPitch: { value: DVD2_GRID.pitch * worldPerPx },
 				uRadius: { value: DVD2_GRID.radius * worldPerPx },
 				uRimColor: { value: DISC_RIM_COLOR },
 				uBorder: { value: DISC_BORDER_PX * worldPerPx },
@@ -531,8 +572,19 @@ export class Dvd2FlipDotsOverlay {
 		// then lies back down showing its other face. A black face matches the ground. A sweep flip
 		// holds edge-on through the middle of its turn (see SWEEP_LINE_DOTS).
 		const t = THREE.MathUtils.clamp(progress, 0, 1);
-		this.turns.setX(index, (dot.sweep ? sweepTurn(t * SWEEP_FLIP_STEPS) : easeInOut(t)) * Math.PI);
+		const turn = (dot.sweep ? sweepTurn(t * SWEEP_FLIP_STEPS) : easeInOut(t)) * Math.PI;
+		this.turns.setX(index, turn);
 		this.faces.setXY(index, dot.from, dot.face);
+		// What the dot shows face-on, dimmed toward black (the ground) as it turns edge-on.
+		const shown = DISC_COLORS[turn < Math.PI / 2 ? dot.from : dot.face];
+		const lit = Math.abs(Math.cos(turn));
+		const row = Math.floor(index / DVD2_GRID.cols);
+		const col = index % DVD2_GRID.cols;
+		const texel = (row * DVD2_GRID.cols + col) * 4;
+		this.dotColors[texel] = Math.round(shown.x * lit * 255);
+		this.dotColors[texel + 1] = Math.round(shown.y * lit * 255);
+		this.dotColors[texel + 2] = Math.round(shown.z * lit * 255);
+		this.dotColors[texel + 3] = 255;
 	}
 
 	/** Swatch rows as [y, height], easing between the old and new selection. */
@@ -583,6 +635,7 @@ export class Dvd2FlipDotsOverlay {
 		this.flipping = flipping;
 		this.turns.needsUpdate = true;
 		this.faces.needsUpdate = true;
+		this.dotTexture.needsUpdate = true;
 	}
 
 	/** Advances the sweep loop and repaints while any dot is mid-flip or the swatches slide. */
@@ -737,5 +790,6 @@ export class Dvd2FlipDotsOverlay {
 		this.pockets.geometry.dispose();
 		this.pockets.material.dispose();
 		this.texture.dispose();
+		this.dotTexture.dispose();
 	}
 }

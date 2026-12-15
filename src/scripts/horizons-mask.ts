@@ -58,10 +58,9 @@ export function isPortalMaskInView(uniforms: HorizonsMaskUniforms, bufferSize: T
 		x > 0 && x < bufferSize.x && y > bufferSize.y * 0.5 && y < bufferSize.y;
 }
 
-// Screen-parallel organic mosaic/dithered mask (Bayer 4x4 + 2-octave organic value-noise SDF).
-// Morphs smoothly from the actual projected screen bounding box of the curved 878x184 plaid window
-// (uMaskStartCenter, uMaskStartHalfSize) into the full organic mosaic portal (uMaskCenter, uMaskHalfSize).
-const MOSAIC_MASK_GLSL = /* glsl */ `
+// The pixel mask's building blocks: hash, value noise and the 4x4 Bayer threshold. Also used on their own by the
+// snap wave in conical-helix.ts, which dithers on the hand's dot grid instead of screen pixels.
+export const MOSAIC_DITHER_GLSL = /* glsl */ `
 float horizonsHash21(vec2 p) {
 	p = fract(p * vec2(123.34, 456.21));
 	p += dot(p, p + 45.32);
@@ -103,6 +102,13 @@ float horizonsBayer4(vec2 cell) {
 	if (idx == 14) return 13.5 / 16.0;
 	return 5.5 / 16.0;
 }
+`;
+
+// Screen-parallel organic mosaic/dithered mask (Bayer 4x4 + 2-octave organic value-noise SDF).
+// Morphs smoothly from the actual projected screen bounding box of the curved 878x184 plaid window
+// (uMaskStartCenter, uMaskStartHalfSize) into the full organic mosaic portal (uMaskCenter, uMaskHalfSize).
+const MOSAIC_MASK_GLSL = /* glsl */ `
+${MOSAIC_DITHER_GLSL}
 
 float mosaicMask(vec2 fragCoord, vec2 startCenter, vec2 center,
 	vec2 startHalfSize, vec2 halfSize, float pixelSize, float reveal) {

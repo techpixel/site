@@ -1,0 +1,893 @@
+--- a/src/scripts/conical-helix.ts
++++ b/src/scripts/conical-helix.ts
+@@ -19,9 +19,9 @@
+ import { Ph2ArrowsOverlay } from './ph2-arrows';
+ import { SocialStickersOverlay } from './social-stickers';
+ import { Ph3CardsOverlay } from './ph3-cards';
+-import { Ph3PapersOverlay } from './ph3-papers';
++import { EMAIL, Ph3PapersOverlay } from './ph3-papers';
+ import { FIXED_PROJECT_POPOVERS, PROJECT_FACE_ANGLE, type CardPopoverHover, type FixedProjectId } from './card-popover';
+-import { SECTION_HEADER_PX, SectionHeaderOverlay } from './work-header';
++import { SECTION_HEADER_DOT_RADIUS, SECTION_HEADER_PX, SectionHeaderOverlay } from './work-header';
+ import { DVD1_WINDOW_PX, StripeDividerOverlay } from './stripe-divider';
+ import {
+ 	createProjectMaskUniforms,
+@@ -40,6 +40,7 @@
+ import { Ph4Portal } from './ph4-portal';
+ import { DVD2_HOLES_GLSL, DVD2_SECTION_PX, Dvd2FlipDotsOverlay } from './dvd2-flipdots';
+ import { PH5_ALBUM_FOCUS_PX, PH5_INTRO_WIDTH_PX, PH5_SECTION_PX, Ph5Overlay } from './ph5';
++import { PostSpiralLabel } from './post-spiral-label';
+ import { SectionNav } from './section-nav';
+ 
+ // The section nav's "About" lands with this much of PH5 (its photo and bio) past the front of the coil.
+@@ -81,6 +82,53 @@
+  */
+ const GHOST_EDGE_STROKE = [0.25, 0.5] as const;
+ const GHOST_EDGE_PAD = 0.6;
++/** Scrolling on past PH7 plays the outro (see applyOutroPose) over this much more wheel travel (scroll radians). */
++const OUTRO_SCROLL = 3;
++/**
++ * Figma 173:3196, the outro's end (1498 x 895), fitted to the viewport and centered. One column (176:3353, left edge
++ * x 422.75, scaled up 1.25x in Figma): the coil on top (where its ink sits, measured from 173:3218), then the label
++ * (173:3255: Luminator 8X16 at 40px, lit as LEDs like the section headers, at their dot size), the note and its email
++ * link (174:3256, 174:3265, Allo regular; 16px per the user, under Figma's 20).
++ */
++const POST_SPIRAL_FRAME = { width: 1498, height: 895 };
++const POST_SPIRAL_COIL = { left: 429, top: 186.3, right: 761.5, bottom: 533.8 };
++const POST_SPIRAL_LABEL = { left: 422.75, top: 567.1, fontSize: 40, text: 'this is manitej dot com' };
++/** The headers' LED grid scaled so the label's 16 LED rows (Luminator's em) fill Figma's line. */
++const POST_SPIRAL_LABEL_LED = POST_SPIRAL_LABEL.fontSize / (16 * LED_GRID.pitchY);
++const POST_SPIRAL_NOTE = {
++	left: 422.75,
++	top: 637.1,
++	fontSize: 16,
++	lines: ['If you’re someone building something amazing or passionate,', 'I will literally drop everything to join you.'],
++	linkTop: 715.1,
++	linkText: 'Email Me',
++};
++/** The label shows once the coil has (all but) reached its place, fading in and out over these times (s). */
++const POST_SPIRAL_LABEL_ARRIVED = 0.99;
++// The label's entrance, character by character, left to right: each steps in from the left a whole LED at a time, lifting
++// a little early before it settles on its line, and fades in over the first half of its move.
++/** Seconds: one character's move, and the delay from one character to the next. */
++const POST_SPIRAL_CHAR_IN = 0.5;
++const POST_SPIRAL_CHAR_STAGGER = 0.025;
++/** LED columns a character swipes in from, and LED rows it lifts at most. */
++const POST_SPIRAL_CHAR_SWIPE = 16;
++const POST_SPIRAL_CHAR_LIFT = 4;
++const POST_SPIRAL_LABEL_FADE_IN = POST_SPIRAL_CHAR_IN + POST_SPIRAL_CHAR_STAGGER * Array.from(POST_SPIRAL_LABEL.text).length;
++const POST_SPIRAL_LABEL_FADE_OUT = 0.2;
++/**
++ * Hovered, a letter rises this many LED rows and sweeps back this many columns (against its entrance glide), stepping
++ * whole LEDs (user: keep it dot pixel), each on a
++ * spring (stiffness k, damping c): the lift quick with a little overshoot (damping ratio about 0.45), the sweep softer
++ * and lagging (about 0.6). Its neighbours go along by POST_SPIRAL_HOVER_SPREAD (next one over, then the one after).
++ */
++const POST_SPIRAL_HOVER_ROWS = 3;
++const POST_SPIRAL_HOVER_SWEEP = 1;
++const POST_SPIRAL_HOVER_SPREAD = [1, 0.35, 0.1];
++const POST_SPIRAL_HOVER_LIFT_SPRING = { k: 260, c: 14.5 };
++const POST_SPIRAL_HOVER_SWEEP_SPRING = { k: 140, c: 14 };
++/** At the outro's end the coil can be grabbed and spun: radians per px dragged, and how fast a flick dies off (1/s). */
++const OUTRO_SPIN_PER_PX = 0.008;
++const OUTRO_SPIN_FRICTION = 4;
+ /** The coil draws at most this often (ms), and less often while another app has focus, so the tab doesn't hog the GPU. */
+ const FRAME_MS = 1000 / 60;
+ const UNFOCUSED_FRAME_MS = 1000 / 30;
+@@ -978,6 +1026,7 @@
+ 				gl_Position = center;
+ 			}`,
+ 		fragmentShader: `uniform float ink, opacity, trailFade; void main() { gl_FragColor = vec4(vec3(ink), opacity * trailFade); }`,
++		// The outro fades the marks out with the opacity uniform.
+ 		transparent: true,
+ 		depthWrite: false,
+ 	});
+@@ -1678,7 +1727,7 @@
+ 
+ 	const silCamLocal = new THREE.Vector3();
+ 	const updateSilhouetteEdges = () => {
+-		// The camera in the coil's own frame, which the All Projects turn moves.
++		// The camera in the coil's own frame, which the outro's box can turn and move.
+ 		helixGroup.updateWorldMatrix(true, false);
+ 		const camPos = helixGroup.worldToLocal(silCamLocal.copy(camera.position));
+ 		if (camPos.distanceToSquared(lastSilCamPos) < 1e-8 && lastSilHash !== -1) {
+@@ -1733,10 +1782,400 @@
+ 	const Y_AXIS = new THREE.Vector3(0, 1, 0);
+ 	// Scroll until the end of the ribbon faces the camera, at least the coil's turns.
+ 	const maxScrollAngle = Math.max(Math.max(0, COIL_CONFIG.turns - 1) * Math.PI * 2, ribbonEndAngle);
++	// Scrolling stops turning the coil once PH7's end (the end of the PH5 strip) faces the camera; wheel travel past
++	// it plays the outro instead, which turns the coil the rest of the way to the ribbon's end as it draws back.
++	const outroStartAngle = Math.min(maxScrollAngle, angleAfterLastProject(PH5_SECTION_PX.left + PH5_SECTION_PX.width));
++	const outroTurnSpan = maxScrollAngle - outroStartAngle;
+ 	const pitchPerRad =
+ 		COIL_CONFIG.height / (Math.PI * 2 * Math.max(0.5, COIL_CONFIG.turns));
+ 
++	// The outro: once PH7 has scrolled past, the ghost spiral fades and the camera draws back along its line of sight to a target and
++	// distance where the whole coil fits the screen. It is laid over the scroll's camera pose each frame (outroBase keeps
++	// that pose), so scrolling, resizing and the All Projects turn all still work from the scroll's own camera.
++	let outroTarget = 0;
++	let outroCurrent = 0;
++	let outroBase: { position: THREE.Vector3; target: THREE.Vector3; near: number; far: number; fov: number } | null = null;
++	const outroPoints = data.rings.filter((_, i) => i % 4 === 0 || i === data.rings.length - 1).flat();
++	const outroSphere = new THREE.Sphere().setFromPoints(outroPoints);
++	const outroCamera = new THREE.PerspectiveCamera();
++	const outroProjected = new THREE.Vector3();
++	/** NDC bounds of `points` seen from `distance` along `dir` from `target`, or null if any is behind the camera. */
++	const outroBounds = (points: THREE.Vector3[], target: THREE.Vector3, dir: THREE.Vector3, distance: number) => {
++		outroCamera.position.copy(target).addScaledVector(dir, distance);
++		outroCamera.lookAt(target);
++		outroCamera.updateMatrixWorld();
++		let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
++		for (const point of points) {
++			outroProjected.copy(point).applyMatrix4(outroCamera.matrixWorldInverse);
++			if (outroProjected.z >= -outroCamera.near) return null;
++			outroProjected.applyMatrix4(outroCamera.projectionMatrix);
++			minX = Math.min(minX, outroProjected.x);
++			maxX = Math.max(maxX, outroProjected.x);
++			minY = Math.min(minY, outroProjected.y);
++			maxY = Math.max(maxY, outroProjected.y);
++		}
++		return { minX, maxX, minY, maxY };
++	};
++	/**
++	 * A camera fit for `points` (looking along `dir`, the direction from target to camera): aimed and backed off so they
++	 * fill `marginX` of the screen's half-width and `marginY` of its half-height, centered. Remembers its last answer
++	 * while nothing changes.
++	 */
++	const makeOutroFitter = () => {
++		let cached: { key: string; target: THREE.Vector3; distance: number; slackX: number; slackY: number } | null = null;
++		return (points: THREE.Vector3[], dir: THREE.Vector3, marginX: number, marginY: number) => {
++			const key = [...dir.toArray(), camera.fov, camera.aspect, marginX, marginY].map((n) => n.toFixed(5)).join();
++			if (cached?.key === key) return cached;
++			outroCamera.fov = camera.fov;
++			outroCamera.aspect = camera.aspect;
++			outroCamera.near = 0.1;
++			outroCamera.far = 1e4;
++			outroCamera.updateProjectionMatrix();
++			const sphere = new THREE.Sphere().setFromPoints(points);
++			const target = sphere.center.clone();
++			const right = new THREE.Vector3();
++			const up = new THREE.Vector3();
++			const fits = (distance: number) => {
++				const b = outroBounds(points, target, dir, distance);
++				return b !== null && Math.max(-b.minX, b.maxX) <= marginX && Math.max(-b.minY, b.maxY) <= marginY;
++			};
++			const fitDistance = () => {
++				let lo = 0.5;
++				let hi = sphere.radius * 40;
++				for (let i = 0; i < 24; i++) {
++					const mid = (lo + hi) / 2;
++					if (fits(mid)) hi = mid;
++					else lo = mid;
++				}
++				return hi;
++			};
++			let distance = fitDistance();
++			// Re-aim so the projected bounds sit centered, then fit again.
++			for (let iter = 0; iter < 3; iter++) {
++				const b = outroBounds(points, target, dir, distance);
++				if (!b) break;
++				right.setFromMatrixColumn(outroCamera.matrixWorld, 0);
++				up.setFromMatrixColumn(outroCamera.matrixWorld, 1);
++				const halfHeight = distance * Math.tan(THREE.MathUtils.degToRad(outroCamera.fov) / 2);
++				target.addScaledVector(right, (b.minX + b.maxX) / 2 * halfHeight * outroCamera.aspect)
++					.addScaledVector(up, (b.minY + b.maxY) / 2 * halfHeight);
++				distance = fitDistance();
++			}
++			// Room left over on each axis (NDC, per side): the fit fills the box one way and is centered the other.
++			const b = outroBounds(points, target, dir, distance);
++			const slackX = b ? Math.max(0, marginX - (b.maxX - b.minX) / 2) : 0;
++			const slackY = b ? Math.max(0, marginY - (b.maxY - b.minY) / 2) : 0;
++			cached = { key, target, distance, slackX, slackY };
++			return cached;
++		};
++	};
++	const fitCoil = makeOutroFitter();
++	/**
++	 * Figma 173:3196 on this viewport: its frame scaled to fit and centered (`scale`, `left`, `top`); the coil's box as
++	 * shares of the screen's half-width/height, and how far (px) its middle sits from the screen's middle.
++	 */
++	const postSpiralLayout = () => {
++		const { width, height } = getViewportSize();
++		const scale = Math.min(width / POST_SPIRAL_FRAME.width, height / POST_SPIRAL_FRAME.height);
++		const left = (width - POST_SPIRAL_FRAME.width * scale) / 2;
++		const top = (height - POST_SPIRAL_FRAME.height * scale) / 2;
++		const coil = POST_SPIRAL_COIL;
++		return {
++			width,
++			height,
++			scale,
++			left,
++			top,
++			coilMarginX: ((coil.right - coil.left) * scale) / width,
++			coilMarginY: ((coil.bottom - coil.top) * scale) / height,
++			coilShiftX: left + ((coil.left + coil.right) / 2) * scale - width / 2,
++			coilShiftY: top + ((coil.top + coil.bottom) / 2) * scale - height / 2,
++		};
++	};
++	// The label beside the coil at the outro's end, beneath the coil (drawn first in its scene).
++	const postSpiralLabel = new PostSpiralLabel(
++		{
++			text: POST_SPIRAL_LABEL.text,
++			pitchX: LED_GRID.pitchX * POST_SPIRAL_LABEL_LED,
++			pitchY: LED_GRID.pitchY * POST_SPIRAL_LABEL_LED,
++			dotRadius: SECTION_HEADER_DOT_RADIUS,
++			reachCols: POST_SPIRAL_CHAR_SWIPE,
++			reachRows: POST_SPIRAL_CHAR_LIFT,
++		},
++		() => scheduleFrame(),
++	);
++	scene.add(postSpiralLabel.mesh);
++	// The note and its email link under the label: real text above the canvas, so the link can be clicked. Styles are
++	// inline because Astro's scoped CSS doesn't reach elements made here.
++	const postSpiralNote = document.createElement('div');
++	Object.assign(postSpiralNote.style, {
++		position: 'fixed',
++		fontFamily: "'Allo About', sans-serif",
++		fontWeight: '400',
++		lineHeight: 'normal',
++		color: '#000',
++		whiteSpace: 'nowrap',
++		zIndex: '14',
++		opacity: '0',
++		visibility: 'hidden',
++	});
++	const postSpiralNoteText = document.createElement('p');
++	postSpiralNoteText.style.margin = '0';
++	POST_SPIRAL_NOTE.lines.forEach((line, i) => {
++		if (i > 0) postSpiralNoteText.append(document.createElement('br'));
++		postSpiralNoteText.append(line);
++	});
++	const postSpiralEmail = document.createElement('a');
++	postSpiralEmail.href = `mailto:${EMAIL}`;
++	postSpiralEmail.textContent = POST_SPIRAL_NOTE.linkText;
++	Object.assign(postSpiralEmail.style, {
++		position: 'absolute',
++		left: '0',
++		color: 'inherit',
++		textDecorationLine: 'underline',
++		textDecorationThickness: 'from-font',
++		textUnderlinePosition: 'from-font',
++	});
++	postSpiralNote.append(postSpiralNoteText, postSpiralEmail);
++	document.body.appendChild(postSpiralNote);
++	const setPostSpiralNoteOpacity = (opacity: number) => {
++		postSpiralNote.style.opacity = opacity.toFixed(4);
++		postSpiralNote.style.visibility = opacity > 0 ? 'visible' : 'hidden';
++		// Only clickable (and reachable by keyboard) once it's mostly in.
++		postSpiralNote.style.pointerEvents = opacity > 0.5 ? '' : 'none';
++		postSpiralEmail.tabIndex = opacity > 0.5 ? 0 : -1;
++	};
++	const placePostSpiralLabel = () => {
++		const { scale, left, top, width, height } = postSpiralLayout();
++		postSpiralNote.style.left = `${left + POST_SPIRAL_NOTE.left * scale}px`;
++		postSpiralNote.style.top = `${top + POST_SPIRAL_NOTE.top * scale}px`;
++		postSpiralNote.style.fontSize = `${POST_SPIRAL_NOTE.fontSize * scale}px`;
++		postSpiralEmail.style.top = `${(POST_SPIRAL_NOTE.linkTop - POST_SPIRAL_NOTE.top) * scale}px`;
++		postSpiralLabel.place(
++			left + POST_SPIRAL_LABEL.left * scale,
++			top + POST_SPIRAL_LABEL.top * scale,
++			scale,
++			width,
++			height,
++			renderer.getPixelRatio(),
++		);
++	};
++	/** Each character at `seconds` into the entrance: in from the left, easing out, while it lifts early (highest about
++	 * a sixth of the way in) and settles back onto its line, coming to rest with no bounce. */
++	const postSpiralCharPoses = (seconds: number) =>
++		Array.from({ length: postSpiralLabel.groupCount }, (_, i) => {
++			const p = THREE.MathUtils.clamp((seconds - i * POST_SPIRAL_CHAR_STAGGER) / POST_SPIRAL_CHAR_IN, 0, 1);
++			// Snapped to whole LEDs, so each letter steps in dot by dot like the display.
++			return {
++				x: Math.round(-POST_SPIRAL_CHAR_SWIPE * (1 - p) ** 3),
++				y: Math.round(-POST_SPIRAL_CHAR_LIFT * Math.sin(Math.PI * (1 - (1 - p) ** 2))),
++				alpha: THREE.MathUtils.smoothstep(p, 0, 0.5),
++			};
++		});
++	/** How far the label has come in (0-1). It runs on time, not the wheel: in once the coil is in place, out once
++	 * the scroll heads back. */
++	let postSpiralLabelShown = 0;
++	placePostSpiralLabel();
++	const postSpiralLabelWanted = () => (outroTarget >= 1 && outroCurrent >= POST_SPIRAL_LABEL_ARRIVED ? 1 : 0);
++	const stepPostSpiralLabel = (dt: number) => {
++		const wanted = postSpiralLabelWanted();
++		if (postSpiralLabelShown === wanted) return false;
++		const step = dt / (wanted > postSpiralLabelShown ? POST_SPIRAL_LABEL_FADE_IN : POST_SPIRAL_LABEL_FADE_OUT);
++		postSpiralLabelShown = THREE.MathUtils.clamp(
++			postSpiralLabelShown + Math.sign(wanted - postSpiralLabelShown) * step,
++			0,
++			1,
++		);
++		if (wanted > 0) {
++			// Coming in: the characters carry their own fades; the rest fades in over the first half.
++			postSpiralLabel.setOpacity(1);
++		} else {
++			// Going out: the line fades as it stands.
++			postSpiralLabel.setOpacity(THREE.MathUtils.smoothstep(postSpiralLabelShown, 0, 1));
++		}
++		postSpiralLabel.setCharPoses(postSpiralPoses());
++		const opacity = THREE.MathUtils.smoothstep(postSpiralLabelShown, 0, 0.5);
++		setPostSpiralNoteOpacity(opacity);
++		return true;
++	};
++	/**
++	 * Each letter's hover, as two springs heading for 1 while the pointer is on it and 0 otherwise: the lift (quick, a
++	 * little overshoot, so the letter pops up and settles) and the sweep (softer, lagging, so it travels on a slight arc).
++	 */
++	const postSpiralHover = Array.from({ length: postSpiralLabel.groupCount }, () => ({ lift: 0, liftV: 0, sweep: 0, sweepV: 0 }));
++	let postSpiralHovered: number | null = null;
++	const postSpiralHoverMoving = () =>
++		postSpiralHover.some((h, i) => {
++			const target = i === postSpiralHovered ? 1 : 0;
++			return h.lift !== target || h.sweep !== target || h.liftV !== 0 || h.sweepV !== 0;
++		});
++	/** The letters as they stand: mid-entrance or at rest, the hovered one (and a little, its neighbours) lifted. Null when all sit in place. */
++	const postSpiralPoses = () => {
++		const entering = postSpiralLabelWanted() > 0 && postSpiralLabelShown < 1;
++		const base = entering ? postSpiralCharPoses(postSpiralLabelShown * POST_SPIRAL_LABEL_FADE_IN) : null;
++		if (!base && postSpiralHover.every((h) => h.lift === 0 && h.sweep === 0)) return null;
++		return postSpiralHover.map((_, i) => {
++			const pose = base?.[i] ?? { x: 0, y: 0, alpha: 1 };
++			// Each letter's own hover, plus its neighbours' spilling over.
++			let lift = 0;
++			let sweep = 0;
++			POST_SPIRAL_HOVER_SPREAD.forEach((weight, d) => {
++				for (const j of d === 0 ? [i] : [i - d, i + d]) {
++					lift += weight * (postSpiralHover[j]?.lift ?? 0);
++					sweep += weight * (postSpiralHover[j]?.sweep ?? 0);
++				}
++			});
++			// Snapped to whole LEDs, so the hover steps dot by dot like the display (the overshoot shows as a one-dot pop).
++			return {
++				...pose,
++				x: pose.x - Math.round(POST_SPIRAL_HOVER_SWEEP * Math.min(1.25, sweep)),
++				y: pose.y - Math.round(POST_SPIRAL_HOVER_ROWS * Math.min(1.25, lift)),
++			};
++		});
++	};
++	/** One step of a damped spring toward `target` (stiffness `k`, damping `c`); returns [position, velocity]. */
++	const springStep = (x: number, v: number, target: number, k: number, c: number, dt: number): [number, number] => {
++		const nv = v + (k * (target - x) - c * v) * dt;
++		const nx = x + nv * dt;
++		return Math.abs(nx - target) < 1e-3 && Math.abs(nv) < 1e-2 ? [target, 0] : [nx, nv];
++	};
++	const stepPostSpiralHover = (dt: number) => {
++		if (!postSpiralHoverMoving()) return false;
++		// Small fixed steps keep the springs steady through a slow frame.
++		const steps = Math.max(1, Math.ceil(Math.min(dt, 0.1) / (1 / 240)));
++		const h = Math.min(dt, 0.1) / steps;
++		postSpiralHover.forEach((s, i) => {
++			const target = i === postSpiralHovered ? 1 : 0;
++			for (let n = 0; n < steps; n++) {
++				[s.lift, s.liftV] = springStep(s.lift, s.liftV, target, POST_SPIRAL_HOVER_LIFT_SPRING.k, POST_SPIRAL_HOVER_LIFT_SPRING.c, h);
++				[s.sweep, s.sweepV] = springStep(s.sweep, s.sweepV, target, POST_SPIRAL_HOVER_SWEEP_SPRING.k, POST_SPIRAL_HOVER_SWEEP_SPRING.c, h);
++			}
++		});
++		postSpiralLabel.setCharPoses(postSpiralPoses());
++		return true;
++	};
++	/** Points the hover at the letter under viewport point (`x`, `y`), once the label has fully come in. */
++	const hoverPostSpiralLetter = (x: number, y: number) => {
++		const rect = canvas.getBoundingClientRect();
++		const letter = postSpiralLabelWanted() > 0 && postSpiralLabelShown >= 1
++			? postSpiralLabel.charAt(x - rect.left, y - rect.top)
++			: null;
++		if (letter === postSpiralHovered) return;
++		postSpiralHovered = letter;
++		scheduleFrame();
++	};
++
++	/** How far the coil has been spun by hand at the outro's end (radians), the drag doing it, and its flick speed. */
++	let outroSpin = 0;
++	let outroSpinVelocity = 0;
++	let outroSpinDrag: { pointerId: number; x: number; time: number } | null = null;
++	const outroAtEnd = () => postSpiralLabelWanted() > 0;
++	/** Whether viewport point (`x`, `y`) falls on the coil's box at the outro's end. */
++	const overOutroCoil = (x: number, y: number) => {
++		const rect = canvas.getBoundingClientRect();
++		const { scale, left, top } = postSpiralLayout();
++		const px = (x - rect.left - left) / scale;
++		const py = (y - rect.top - top) / scale;
++		return px >= POST_SPIRAL_COIL.left && px <= POST_SPIRAL_COIL.right && py >= POST_SPIRAL_COIL.top && py <= POST_SPIRAL_COIL.bottom;
++	};
++	/** Lets a flick coast to a stop, and unwinds the spin once the outro is scrolled back. */
++	const stepOutroSpin = (dt: number) => {
++		if (outroSpinDrag) return false;
++		if (!outroAtEnd() && outroTarget < 1) {
++			outroSpinVelocity = 0;
++			if (outroSpin === 0) return false;
++			outroSpin = Math.abs(outroSpin) < 1e-4 ? 0 : outroSpin * Math.pow(0.85, dt * 60);
++			return true;
++		}
++		if (outroSpinVelocity === 0) return false;
++		outroSpin += outroSpinVelocity * dt;
++		outroSpinVelocity *= Math.exp(-OUTRO_SPIN_FRICTION * dt);
++		if (Math.abs(outroSpinVelocity) < 1e-3) outroSpinVelocity = 0;
++		return true;
++	};
++
++	/** Puts the camera back on the scroll's pose. */
++	const clearOutroPose = () => {
++		if (!outroBase) return;
++		camera.position.copy(outroBase.position);
++		controls.target.copy(outroBase.target);
++		camera.near = outroBase.near;
++		camera.far = outroBase.far;
++		camera.fov = outroBase.fov;
++		camera.clearViewOffset();
++		camera.updateProjectionMatrix();
++		camera.lookAt(controls.target);
++		outroBase = null;
++	};
++	const outroTurnOffset = new THREE.Vector3();
++	/**
++	 * The outro (Figma 173:3196), laid over the scroll's camera for its current progress (0-1 over OUTRO_SCROLL of
++	 * wheel): the ghost fades, the coil keeps turning on toward the ribbon's end, and the camera draws back until the
++	 * whole coil fits its box in the frame, left of center, with the label fading in beside it. The turn is the same
++	 * move as a scroll step (orbit about the target, drop by the pitch), linear with the wheel so the scroll carries
++	 * straight on into it.
++	 */
++	const applyOutroPose = () => {
++		const { clamp, smoothstep } = THREE.MathUtils;
++		const p1 = clamp(outroCurrent, 0, 1);
++		const fade = 1 - smoothstep(p1, 0, 0.55);
++		ghostMaterial.uniforms.opacity.value = fade;
++		for (const mesh of ghostMeshes) mesh.visible = fade > 0;
++		// The turn and the zoom run together, both straight off the wheel: start, pace and finish the same.
++		const zoom = p1;
++		const turn = p1 * outroTurnSpan;
++		if (zoom <= 0 && turn <= 0) return;
++		outroBase = {
++			position: camera.position.clone(),
++			target: controls.target.clone(),
++			near: camera.near,
++			far: camera.far,
++			fov: camera.fov,
++		};
++		const turnedTarget = outroBase.target.clone();
++		turnedTarget.y -= turn * pitchPerRad;
++		const turnedPosition = outroTurnOffset
++			.subVectors(outroBase.position, outroBase.target)
++			.applyAxisAngle(Y_AXIS, turn * scrollDirSign)
++			.add(turnedTarget)
++			.clone();
++		const dir = turnedPosition.clone().sub(turnedTarget).normalize();
++		const layout = postSpiralLayout();
++		const fit = fitCoil(outroPoints, dir, layout.coilMarginX, layout.coilMarginY);
++		const baseDistance = turnedPosition.distanceTo(turnedTarget);
++		// Distance eases geometrically, so the coil shrinks at an even rate rather than all at the start.
++		const distance = baseDistance * (fit.distance / baseDistance) ** zoom;
++		controls.target.lerpVectors(turnedTarget, fit.target, zoom);
++		const reach = outroSphere.radius + controls.target.distanceTo(outroSphere.center);
++		camera.position.copy(controls.target).addScaledVector(dir, distance);
++		// Spun by hand at the end: the whole framing circles the coil's axis (the y axis), as if the coil turned in
++		// place. The fit stays the one for the unspun view, so the coil keeps its size instead of refitting each angle.
++		if (outroSpin !== 0) {
++			const spin = outroSpin * zoom;
++			controls.target.applyAxisAngle(Y_AXIS, spin);
++			camera.position.applyAxisAngle(Y_AXIS, spin);
++		}
++		camera.lookAt(controls.target);
++		camera.near = Math.min(outroBase.near, Math.max(0.1, distance - reach));
++		camera.far = Math.max(outroBase.far, distance + reach);
++		// The fit centers the coil; sliding the view moves it onto its box, in step with the zoom.
++		// The coil sits in its box's bottom-left corner (flush with the column's left edge, just above the label) rather
++		// than centered, where the box has room to spare.
++		const anchorX = -fit.slackX * (layout.width / 2);
++		const anchorY = fit.slackY * (layout.height / 2);
++		camera.setViewOffset(
++			layout.width,
++			layout.height,
++			-(layout.coilShiftX + anchorX) * zoom,
++			-(layout.coilShiftY + anchorY) * zoom,
++			layout.width,
++			layout.height,
++		);
++		camera.updateProjectionMatrix();
++	};
++
+ 	const onResize = () => {
++		clearOutroPose();
+ 		const { width, height } = getViewportSize();
+ 		camera.aspect = width / height;
+ 		camera.updateProjectionMatrix();
+@@ -1744,12 +2183,14 @@
+ 		renderer.setSize(width, height, false);
+ 		edgeMaterial.resolution.set(width, height);
+ 		ghostMaterial.uniforms.viewport.value.set(width, height);
++		placePostSpiralLabel();
+ 		setCameraSpherical(
+ 			CAMERA_CONFIG.distance,
+ 			CAMERA_CONFIG.elevation,
+ 			CAMERA_CONFIG.perspective,
+ 			CAMERA_CONFIG.offsetY,
+ 		);
++		applyOutroPose();
+ 		camera.updateMatrixWorld();
+ 		syncProjectPortals();
+ 		stripeDivider.setScrollAngle(currentScrollAngle, camera, arrowsScrollActive);
+@@ -1764,8 +2205,17 @@
+ 	/** The All Projects view keeps the nav's highlight on it wherever the coil was scrolled. */
+ 	let allProjectsOpen = false;
+ 
++	/** Plays the outro from wherever the coil is: it turns to the outro's start as the camera draws back. */
++	const playOutro = () => {
++		targetScrollAngle = outroStartAngle;
++		outroTarget = 1;
++		lastWheelTime = performance.now();
++		scrollHint.acknowledgeScroll(lastWheelTime);
++		scheduleFrame();
++	};
+ 	const scrollToAngle = (angle: number) => {
+-		targetScrollAngle = THREE.MathUtils.clamp(angle, 0, maxScrollAngle);
++		targetScrollAngle = THREE.MathUtils.clamp(angle, 0, outroStartAngle);
++		outroTarget = 0;
+ 		lastWheelTime = performance.now();
+ 		scrollHint.acknowledgeScroll(lastWheelTime);
+ 		scheduleFrame();
+@@ -1812,9 +2262,9 @@
+ 		],
+ 		scrollToAngle,
+ 		maxScrollAngle,
+-		{ onAllProjects: openAllProjects, beforeJump: closeAllProjects },
++		{ onAllProjects: openAllProjects, beforeJump: closeAllProjects, onFooter: playOutro },
+ 	);
+-	const updateSectionNav = () => sectionNav.update(currentScrollAngle);
++	const updateSectionNav = () => sectionNav.update(currentScrollAngle, outroTarget > 0 ? outroCurrent : 0, POST_SPIRAL_LABEL_ARRIVED);
+ 	updateSectionNav();
+ 
+ 	const onWheel = (e: WheelEvent) => {
+@@ -1825,18 +2275,21 @@
+ 		if (e.deltaMode === WheelEvent.DOM_DELTA_LINE) delta *= 16;
+ 		else if (e.deltaMode === WheelEvent.DOM_DELTA_PAGE)
+ 			delta *= window.innerHeight;
+-		// Clamp between 0 (top 2 rings) and maxScrollAngle (bottom ring rises into frame)
+-		const nextAngle = THREE.MathUtils.clamp(
+-			targetScrollAngle + delta * 0.00375,
+-			0,
+-			maxScrollAngle,
+-		);
+-		if (nextAngle !== targetScrollAngle) {
++		// Clamp between 0 (top 2 rings) and outroStartAngle (PH7 has passed); wheel travel past that runs the outro
++		// instead, and scrolling back unwinds the outro before the coil turns again.
++		const step = delta * 0.00375;
++		const intoOutro = step > 0
++			? Math.max(0, step - (outroStartAngle - targetScrollAngle))
++			: -Math.min(-step, outroTarget * OUTRO_SCROLL);
++		const nextAngle = THREE.MathUtils.clamp(targetScrollAngle + step - intoOutro, 0, outroStartAngle);
++		const nextOutro = THREE.MathUtils.clamp(outroTarget + intoOutro / OUTRO_SCROLL, 0, 1);
++		if (nextAngle !== targetScrollAngle || nextOutro !== outroTarget) {
+ 			lastWheelTime = performance.now();
+ 			scrollHint.acknowledgeScroll(lastWheelTime);
+ 			sectionNav.cancelJump();
+ 		}
+ 		targetScrollAngle = nextAngle;
++		outroTarget = nextOutro;
+ 		scheduleFrame();
+ 	};
+ 	window.addEventListener('wheel', onWheel, { passive: false });
+@@ -2049,7 +2502,40 @@
+ 		projectPopoverEl.setAttribute('aria-hidden', String(projectId === null));
+ 	};
+ 
++	/** Once the outro starts, the coil is only something to look at: no hovers, clicks or drags until it is scrolled back. */
++	const coilInert = () => outroTarget > 0 || outroCurrent > 0;
++	let inertHoverCleared = false;
++	/** Drops every hover state on the coil, as if the pointer had left it. */
++	const clearCoilHover = () => {
++		ph5.clearHover();
++		wordmarkWave.clearHover();
++		ph3Papers.clearHover();
++		updateCursorPill(null, 0, 0);
++		updateCardPopover(null, true);
++		ph4Portal.setHover(null);
++		dvd2?.clearHover();
++		ph4Footer?.setHover(false);
++		htmlRibbon?.handlePointerLeave();
++		canvas.style.cursor = '';
++		needsRender = true;
++	};
++
+ 	const onPointerDown = (e: PointerEvent) => {
++		if (coilInert()) {
++			pointerDownPos = null;
++			// At the outro's end the coil can be grabbed and spun.
++			if (e.button === 0 && outroAtEnd() && overOutroCoil(e.clientX, e.clientY)) {
++				outroSpinDrag = { pointerId: e.pointerId, x: e.clientX, time: performance.now() };
++				outroSpinVelocity = 0;
++				try {
++					canvas.setPointerCapture(e.pointerId);
++				} catch {
++					// A pointer that can't be captured (already gone) still drags while it stays over the canvas.
++				}
++				canvas.style.cursor = 'grabbing';
++			}
++			return;
++		}
+ 		if (
+ 			stripeDivider.handlePointerDown(e, canvas, camera, occluders)
+ 		) {
+@@ -2074,6 +2560,21 @@
+ 
+ 	let pendingHover: { x: number; y: number } | null = null;
+ 	const onPointerMove = (e: PointerEvent) => {
++		if (outroSpinDrag && e.pointerId === outroSpinDrag.pointerId) {
++			// Dragging right turns the coil's front to the right: the camera circles the other way.
++			const now = performance.now();
++			const delta = -(e.clientX - outroSpinDrag.x) * OUTRO_SPIN_PER_PX;
++			const dt = Math.max(1, now - outroSpinDrag.time) / 1000;
++			outroSpin += delta;
++			outroSpinVelocity = outroSpinVelocity * 0.5 + (delta / dt) * 0.5;
++			outroSpinDrag = { ...outroSpinDrag, x: e.clientX, time: now };
++			scheduleFrame();
++			return;
++		}
++		if (coilInert()) {
++			hoverPostSpiralLetter(e.clientX, e.clientY);
++			canvas.style.cursor = outroAtEnd() && overOutroCoil(e.clientX, e.clientY) ? 'grab' : '';
++		}
+ 		if (stripeDivider.handlePointerDrag(e)) {
+ 			lastPointerPos = { x: e.clientX, y: e.clientY };
+ 			canvas.style.cursor = 'grabbing';
+@@ -2097,7 +2598,19 @@
+ 		}
+ 	};
+ 
++	/** Lets go of the coil, leaving it coasting at the drag's last speed (none if the pointer had stopped). */
++	const releaseOutroSpin = (e: PointerEvent) => {
++		if (!outroSpinDrag || e.pointerId !== outroSpinDrag.pointerId) return false;
++		if (performance.now() - outroSpinDrag.time > 80) outroSpinVelocity = 0;
++		outroSpinDrag = null;
++		if (canvas.hasPointerCapture(e.pointerId)) canvas.releasePointerCapture(e.pointerId);
++		canvas.style.cursor = overOutroCoil(e.clientX, e.clientY) ? 'grab' : '';
++		scheduleFrame();
++		return true;
++	};
++
+ 	const onPointerUp = (e: PointerEvent) => {
++		if (releaseOutroSpin(e)) return;
+ 		if (flipDots.handlePointerRelease(e.pointerId, canvas)) return;
+ 		if (ph5.handlePointerRelease(e.pointerId, canvas)) {
+ 			pendingHover = { x: e.clientX, y: e.clientY };
+@@ -2134,6 +2647,7 @@
+ 	};
+ 
+ 	const onPointerCancel = (e: PointerEvent) => {
++		releaseOutroSpin(e);
+ 		stripeDivider.handlePointerRelease(e.pointerId, canvas);
+ 		flipDots.handlePointerRelease(e.pointerId, canvas);
+ 		ph5.handlePointerRelease(e.pointerId, canvas);
+@@ -2142,6 +2656,10 @@
+ 	};
+ 
+ 	const onPointerLeave = () => {
++		if (postSpiralHovered !== null) {
++			postSpiralHovered = null;
++			scheduleFrame();
++		}
+ 		if (stripeDivider.isHeld || ph5.isBlockHeld) return;
+ 		pendingHover = null;
+ 		lastPointerPos = null;
+@@ -2257,7 +2775,8 @@
+ 	}
+ 	/** The smallest forward turn that takes the coil's last turn off the top of the screen, found by bisection. */
+ 	function exitAngle() {
+-		// Measured from the scroll's own camera.
++		// Measured from the scroll's own camera; the outro (if any) zooms back in as the coil turns.
++		clearOutroPose();
+ 		camera.updateMatrixWorld();
+ 		const resting = screwAngle;
+ 		const viewHalfHeight = camera.position.distanceTo(controls.target) * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2);
+@@ -2296,6 +2815,7 @@
+ 		// Just past where the coil clears the screen, so almost the whole turn is on screen and the list opens as it
+ 		// leaves (`coilOffScreen`), with only the easing's last moment playing out behind the fade.
+ 		if (screwAngle === 0) screwTurn = exitAngle() * SCREW_OVERSHOOT;
++		outroTarget = 0;
+ 		startScrewTween(screwTurn, screwOutMs(screwTurn) * (1 - screwAngle / screwTurn), easeInOutCubic);
+ 		allProjectsOpen = true;
+ 		// Reduced motion skips the turn, so there is no frame to open the list from.
+@@ -2345,6 +2865,7 @@
+ 			? 1 / 60
+ 			: Math.min((now - lastFrameTime) / 1000, 0.05);
+ 		lastFrameTime = now;
++		clearOutroPose();
+ 		const diff = targetScrollAngle - currentScrollAngle;
+ 		let scrolledThisFrame = false;
+ 		let scrollRadPerSec = 0;
+@@ -2381,6 +2902,18 @@
+ 			needsRender = true;
+ 		}
+ 		if (updateCoilScrew(now)) needsRender = true;
++		const outroDiff = outroTarget - outroCurrent;
++		if (outroDiff !== 0) {
++			outroCurrent = Math.abs(outroDiff) > 1e-4 ? outroCurrent + outroDiff * (1 - Math.pow(0.88, dt * 60)) : outroTarget;
++			needsRender = true;
++			updateSectionNav();
++		}
++		if (stepOutroSpin(dt)) needsRender = true;
++		if (outroSpinDrag) needsRender = true;
++		applyOutroPose();
++		if (stepPostSpiralLabel(dt)) needsRender = true;
++		if (!outroAtEnd() && postSpiralHovered !== null) postSpiralHovered = null;
++		if (stepPostSpiralHover(dt)) needsRender = true;
+ 
+ 		if (needsRender) {
+ 			camera.updateMatrixWorld();
+@@ -2452,6 +2985,17 @@
+ 			arrowsScrollActive = scrollActive;
+ 			needsRender = true;
+ 		}
++		if (coilInert()) {
++			if (!inertHoverCleared) {
++				clearCoilHover();
++				inertHoverCleared = true;
++			}
++			pendingHover = null;
++		} else if (inertHoverCleared) {
++			// Back from the outro: pick the hover up again wherever the pointer rests.
++			inertHoverCleared = false;
++			pendingHover = lastPointerPos;
++		}
+ 		if (pendingHover && !stripeDivider.isHeld && !ph5.isBlockHeld) {
+ 			const hoverArgs = [pendingHover.x, pendingHover.y, canvas, camera, occluders] as const;
+ 			const stickerLabel = socialStickers.handlePointerMove(...hoverArgs);
+@@ -2543,6 +3087,11 @@
+ 			screwTween !== null ||
+ 			arrowsScrollActive ||
+ 			Math.abs(targetScrollAngle - currentScrollAngle) > 1e-6 ||
++			outroTarget !== outroCurrent ||
++			postSpiralLabelShown !== postSpiralLabelWanted() ||
++			postSpiralHoverMoving() ||
++			outroSpinVelocity !== 0 ||
++			(outroSpin !== 0 && outroTarget < 1) ||
+ 			popoverGliding ||
+ 			ph5.isAnimating ||
+ 			wordmarkWave.needsAnimation(waveVisible) ||
+@@ -2593,6 +3142,8 @@
+ 		controls.dispose();
+ 		ghost.geometry.dispose();
+ 		ghostMaterial.dispose();
++		postSpiralLabel.dispose();
++		postSpiralNote.remove();
+ 		ghostEdges.geometry.dispose();
+ 		ghostEdgeMaterial.dispose();
+ 		for (const material of ghostTrailMaterials) material.dispose();
+--- a/src/scripts/section-nav.ts
++++ b/src/scripts/section-nav.ts
+@@ -2,11 +2,15 @@
+ // phase faces the camera; clicking one scrolls the coil to it, holding the highlight on it until the coil arrives.
+ // The six-tick marks after each section stand for the dividers between phases (PH2, DVD1, DVD2, the ribbon's end); while one faces
+ // the camera its ticks turn black one by one, left to right, as it scrolls past.
++// Figma 166:2269 adds the footer below the last mark: a solid block for the coil's outro. The last mark's ticks fill as
++// the outro plays, the block turns black once it has arrived, and clicking it plays the outro.
+ 
+ /** A jump has arrived once the scroll angle is this close to its target (radians). */
+ const ARRIVED = 0.02;
+ /** Ticks in each divider mark; they light one by one across the divider's span. */
+ const DIVIDER_TICKS = 6;
++/** The nav button standing for the outro. */
++const FOOTER_ID = 'footer';
+ 
+ export interface SectionNavItem {
+ 	id: string;
+@@ -46,6 +50,8 @@
+ 			onAllProjects?: () => void;
+ 			/** Runs before any click scrolls the coil, e.g. to bring the coil back from the All Projects view. */
+ 			beforeJump?: () => void;
++			/** A click on the footer block: play the outro. */
++			onFooter?: () => void;
+ 		} = {},
+ 	) {
+ 		if (!el) return;
+@@ -64,6 +70,12 @@
+ 			this.hooks.onAllProjects?.();
+ 			return;
+ 		}
++		if (id === FOOTER_ID) {
++			this.jump = null;
++			this.hooks.beforeJump?.();
++			this.hooks.onFooter?.();
++			return;
++		}
+ 		for (const section of this.sections) {
+ 			const target = section.id === id ? section : section.items.find((item) => item.id === id);
+ 			if (target?.angle === undefined) continue;
+@@ -88,8 +100,11 @@
+ 		this.held = null;
+ 	}
+ 
+-	/** Moves the highlight to the given scroll angle. */
+-	update(angle: number) {
++	/**
++	 * Moves the highlight to the given scroll angle and outro progress (0 on the coil; `outroArrived` once the outro has
++	 * played, when the footer lights).
++	 */
++	update(angle: number, outro = 0, outroArrived = 1) {
+ 		const { sections } = this;
+ 		if (!this.el) return;
+ 
+@@ -99,6 +114,14 @@
+ 		let lines = 0;
+ 		if (this.held) {
+ 			({ section: sectionId, item: itemId } = this.held);
++		} else if (outro > 0 && !this.jump) {
++			// The outro: the last mark fills as it plays, then the footer lights.
++			sectionId = outro >= outroArrived ? FOOTER_ID : '';
++			itemId = '';
++			if (outro < outroArrived) {
++				divider = sections.length - 1;
++				lines = Math.min(DIVIDER_TICKS, Math.floor((outro / outroArrived) * DIVIDER_TICKS) + 1);
++			}
+ 		} else if (this.jump && Math.abs(angle - this.jump.angle) > ARRIVED) {
+ 			({ section: sectionId, item: itemId } = this.jump);
+ 		} else {
+--- a/src/pages/index.astro
++++ b/src/pages/index.astro
+@@ -124,6 +124,15 @@
+ 				font-display: swap;
+ 			}
+ 
++			/* The same cut at wght 400, for the outro's note (Figma 174:3256). */
++			@font-face {
++				font-family: 'Allo About';
++				src: url('/fonts/allo-about-regular.ttf') format('truetype');
++				font-weight: 400;
++				font-style: normal;
++				font-display: swap;
++			}
++
+ 			/* Figma's nav cut: Allo Variable at opsz 32, wght 500, ROND 24 (lighter and squarer than the text-size Medium). */
+ 			@font-face {
+ 				font-family: 'Allo Nav';
+@@ -318,6 +327,32 @@
+ 				stroke: #000000;
+ 			}
+ 
++			/* Figma 174:3320: the footer (the coil's outro, past the last divider) as a hollow block, its outline as heavy as
++			   the divider ticks; hovered it darkens, and while the footer shows it fills in black. */
++			.section-nav-footer {
++				display: block;
++				box-sizing: border-box;
++				width: 32px;
++				height: 12px;
++				margin: 0;
++				padding: 0;
++				border: 1.5px solid #929292;
++				background: none;
++				cursor: pointer;
++				transition:
++					border-color 200ms ease-out,
++					background-color 200ms ease-out;
++			}
++
++			.section-nav-footer:hover {
++				border-color: #000000;
++			}
++
++			.section-nav-footer[aria-current] {
++				border-color: #000000;
++				background: #000000;
++			}
++
+ 			/* Figma 166:2293: a hairline between the sections and the webring. */
+ 			.section-nav-rule {
+ 				width: 78px;
+@@ -927,6 +962,7 @@
+ 				.section-nav-section,
+ 				.section-nav-item,
+ 				.section-nav-divider path,
++				.section-nav-footer,
+ 				.section-nav-webring a,
+ 				.cursor-pill-badge,
+ 				.card-popover-surface,
+@@ -973,6 +1009,9 @@
+ 						</svg>
+ 					</li>
+ 				))}
++				<li>
++					<button type="button" class="section-nav-footer" data-nav-id="footer" aria-label="Footer"></button>
++				</li>
+ 				<li class="section-nav-rule" aria-hidden="true"></li>
+ 				<li>
+ 					<nav class="section-nav-webring" aria-label="Purdue Hackers webring">

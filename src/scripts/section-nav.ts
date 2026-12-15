@@ -1,19 +1,19 @@
 // Figma 130:278 ("Personal Website 2027"): the left section nav. A heading or item turns black only while its own
 // phase faces the camera; clicking one scrolls the coil to it, holding the highlight on it until the coil arrives.
-// The five-tick marks after each section stand for the dividers between phases (PH2, DVD1, DVD2, DVD4); while one faces
+// The six-tick marks after each section stand for the dividers between phases (PH2, DVD1, DVD2, the ribbon's end); while one faces
 // the camera its ticks turn black one by one, left to right, as it scrolls past.
 
 /** A jump has arrived once the scroll angle is this close to its target (radians). */
 const ARRIVED = 0.02;
 /** Ticks in each divider mark; they light one by one across the divider's span. */
-const DIVIDER_TICKS = 5;
+const DIVIDER_TICKS = 6;
 
 export interface SectionNavItem {
 	id: string;
 	/** The scroll angles over which this item's phase faces the camera. */
 	start: number;
 	end: number;
-	/** Scroll angle a click on this item scrolls to; links (More Projects) leave it out and just open. */
+	/** Scroll angle a click on this item scrolls to; All Projects leaves it out and opens its own view instead. */
 	angle?: number;
 }
 
@@ -32,6 +32,8 @@ export class SectionNav {
 	private activeItem = '';
 	/** While a click's jump is under way, the highlight stays on its target instead of each section scrolled past. */
 	private jump: { angle: number; section: string; item: string } | null = null;
+	/** While a view other than the coil is open (All Projects), the highlight stays on it whatever the scroll angle. */
+	private held: { section: string; item: string } | null = null;
 
 	constructor(
 		private readonly el: HTMLElement | null,
@@ -39,6 +41,12 @@ export class SectionNav {
 		private readonly scrollTo: (angle: number) => void,
 		/** Where the last mark's divider (after the last section) ends: the end of the scroll. */
 		private readonly endAngle: number,
+		private readonly hooks: {
+			/** A click on All Projects, the one item with no angle. */
+			onAllProjects?: () => void;
+			/** Runs before any click scrolls the coil, e.g. to bring the coil back from the All Projects view. */
+			beforeJump?: () => void;
+		} = {},
 	) {
 		if (!el) return;
 
@@ -57,9 +65,14 @@ export class SectionNav {
 
 	/** Does what a click on the section or item with this id does, e.g. for the corner wordmark going Home. */
 	go(id: string) {
+		if (id === 'more') {
+			this.hooks.onAllProjects?.();
+			return;
+		}
 		for (const section of this.sections) {
 			const target = section.id === id ? section : section.items.find((item) => item.id === id);
 			if (target?.angle === undefined) continue;
+			this.hooks.beforeJump?.();
 			this.jump = { angle: target.angle, section: section.id, item: target === section ? '' : target.id };
 			this.scrollTo(target.angle);
 			return;
@@ -71,6 +84,15 @@ export class SectionNav {
 		this.jump = null;
 	}
 
+	/** Pins the highlight on a section and item until `release`, then `update` follows the scroll again. */
+	hold(section: string, item: string) {
+		this.held = { section, item };
+	}
+
+	release() {
+		this.held = null;
+	}
+
 	/** Moves the highlight to the given scroll angle. */
 	update(angle: number) {
 		const { sections } = this;
@@ -80,11 +102,13 @@ export class SectionNav {
 		let itemId: string;
 		let divider = -1;
 		let lines = 0;
-		if (this.jump && Math.abs(angle - this.jump.angle) > ARRIVED) {
+		if (this.held) {
+			({ section: sectionId, item: itemId } = this.held);
+		} else if (this.jump && Math.abs(angle - this.jump.angle) > ARRIVED) {
 			({ section: sectionId, item: itemId } = this.jump);
 		} else {
 			this.jump = null;
-			// Only the phase at the front of the coil counts: while a divider (DVD1, DVD2, DVD4) faces the camera, nothing is lit.
+			// Only the phase at the front of the coil counts: while a divider (DVD1, DVD2, the ribbon's end) faces the camera, nothing is lit.
 			const facing = ({ start, end }: SectionNavItem) => angle >= start && angle <= end;
 			const section = sections.find(facing);
 			sectionId = section?.id ?? '';

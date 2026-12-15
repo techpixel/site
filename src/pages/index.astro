@@ -20,10 +20,21 @@ const navSections = [
 			{ id: 'midnight', label: 'Midnight' },
 			{ id: 'bloom', label: 'Bloom' },
 			{ id: 'warp', label: 'Warp' },
-			{ id: 'more', label: 'More Projects ↗', href: 'https://github.com/techpixel?tab=repositories' },
+			{ id: 'more', label: 'More Projects ↗' },
 		],
 	},
-	{ id: 'about', label: 'About', items: [] },
+	{ id: 'personal', label: 'Personal', items: [] },
+];
+// The Purdue Hackers webring at the foot of the nav (Figma 166:2294): previous member, the ring's home, next member.
+const WEBRING = 'https://ring.purduehackers.com';
+// Figma 125:2: the All Projects view the coil turns away to reveal. Midnight's blurb is Horizons' copy in Figma for now;
+// Bloom and Warp aren't in the frame yet, so they reuse their PJ popover art and have no icon or real copy.
+const HORIZONS_BLURB = 'Horizons was a series of 6 hackathons around the world in San Francisco, Sydney, Berlin, Singapore, Toronto, and Cairo! We had 50 organizers and 350 attendees across all events. 650 teens worked for over 23,000 hours on over 1,700 approved technical projects as a part of Horizons.';
+const allProjects = [
+	{ id: 'horizons', title: 'Hack Club Horizons', blurb: HORIZONS_BLURB, image: '/images/projects/horizons.webp', icon: 'horizons' },
+	{ id: 'midnight', title: 'Hack Club Midnight', blurb: HORIZONS_BLURB, image: '/images/projects/midnight.webp', icon: 'midnight' },
+	{ id: 'bloom', title: 'Bloom', blurb: 'Bloom project.', image: '/images/bloom/preview.webp', icon: null },
+	{ id: 'warp', title: 'Warp', blurb: 'Warp project.', image: '/images/warp/preview.webp', icon: null },
 ];
 // Corner wordmark letters (one absolute M/C/Z path each). Hovering the wordmark sweeps a lift across the letters
 // left to right (conical-helix): each pushes further along the wave, letters sitting below the curve's midline
@@ -287,7 +298,7 @@ const wordmarkLift = (i: number) => {
 				color: #000000;
 			}
 
-			/* The five ticks between sections stand for the divider between those phases: PH2, DVD1, DVD2, then DVD4. */
+			/* The five ticks between sections stand for the divider between those phases: PH2, DVD1, DVD2, then the ribbon's end. */
 			.section-nav-divider {
 				height: 12px;
 			}
@@ -307,8 +318,40 @@ const wordmarkLift = (i: number) => {
 			.section-nav-divider[data-lines='2'] path:nth-child(-n + 2),
 			.section-nav-divider[data-lines='3'] path:nth-child(-n + 3),
 			.section-nav-divider[data-lines='4'] path:nth-child(-n + 4),
-			.section-nav-divider[data-lines='5'] path {
+			.section-nav-divider[data-lines='5'] path:nth-child(-n + 5),
+			.section-nav-divider[data-lines='6'] path {
 				stroke: #000000;
+			}
+
+			/* Figma 166:2293: a hairline between the sections and the webring. */
+			.section-nav-rule {
+				width: 78px;
+				border-top: 1px solid #929292;
+			}
+
+			.section-nav-webring {
+				display: flex;
+				align-items: center;
+				gap: 16px;
+			}
+
+			.section-nav-webring a {
+				display: block;
+				font-size: 16px;
+				line-height: normal;
+				color: #929292;
+				text-decoration: none;
+				text-box: trim-both cap alphabetic;
+				transition: color 200ms ease-out;
+			}
+
+			.section-nav-webring-logo svg {
+				display: block;
+			}
+
+			.section-nav-webring a:hover,
+			.section-nav-webring a:focus-visible {
+				color: #000000;
 			}
 
 			@media (max-width: 720px) {
@@ -371,6 +414,178 @@ const wordmarkLift = (i: number) => {
 			/* conical-helix sweeps this across the letters, left to right, each time the wordmark is hovered. */
 			.site-wordmark-letter.is-swept path {
 				transform: translateY(var(--lift));
+			}
+
+			/* Figma 125:2: the All Projects list, revealed once the coil has turned out of the top of the screen. */
+			.projects-view {
+				position: fixed;
+				inset: 0;
+				z-index: 12;
+				overflow-y: auto;
+				overscroll-behavior: contain;
+				background: #ffffff;
+				opacity: 0;
+				visibility: hidden;
+				/* Back fades it out while the coil turns back in behind it. */
+				transition:
+					opacity 320ms ease-out,
+					visibility 0s linear 320ms;
+			}
+
+			/* Fades in once the coil has fully turned out of the picture. */
+			.projects-view[data-open='true'] {
+				opacity: 1;
+				visibility: visible;
+				transition: opacity 420ms ease-out;
+			}
+
+			.projects-list {
+				display: flex;
+				flex-direction: column;
+				gap: 28.8px;
+				width: min(954px, calc(100% - 2 * 143px));
+				margin: 0 auto;
+				padding: 92px 0;
+				list-style: none;
+			}
+
+			.project-row {
+				display: flex;
+				gap: 8px;
+				align-items: flex-start;
+				border-radius: 12px;
+				background: #ffffff;
+				font-family: 'Allo Nav', 'Allo', -apple-system, BlinkMacSystemFont, sans-serif;
+				font-weight: 500;
+				-webkit-font-smoothing: antialiased;
+			}
+
+			.project-row-copy {
+				display: flex;
+				flex: 0 1 420px;
+				box-sizing: border-box;
+				flex-direction: column;
+				gap: 8px;
+				min-width: 0;
+				padding: 8px;
+			}
+
+			.project-row-heading {
+				display: flex;
+				gap: 8px;
+				align-items: center;
+			}
+
+			.project-row-icon {
+				position: relative;
+				flex-shrink: 0;
+				display: block;
+				box-sizing: border-box;
+				width: 30px;
+				height: 30px;
+			}
+
+			.project-row-icon--midnight {
+				overflow: clip;
+				border: 1px solid #000000;
+				border-radius: 7.2px;
+				background: #f24b4b;
+			}
+
+			.project-row-icon--midnight img {
+				position: absolute;
+				top: 4.91px;
+				left: 1.92px;
+				display: block;
+				max-width: none;
+			}
+
+			.project-row-title {
+				flex: 1 0 0;
+				min-width: 0;
+				margin: 0;
+				font: inherit;
+				font-size: 24px;
+				line-height: normal;
+				color: #000000;
+			}
+
+			.project-row-blurb {
+				margin: 0;
+				font-size: 16px;
+				line-height: 20.114px;
+				color: #474747;
+			}
+
+			.project-row-media {
+				flex: 0 1 526px;
+				box-sizing: border-box;
+				aspect-ratio: 526 / 317;
+				overflow: hidden;
+				border: 1px solid #000000;
+				border-radius: 4.47px;
+			}
+
+			.project-row-media img {
+				display: block;
+				width: 100%;
+				height: 100%;
+				object-fit: cover;
+			}
+
+			@media (max-width: 900px) {
+				.projects-list {
+					width: calc(100% - 32px);
+					padding: 96px 0 48px;
+				}
+
+				.project-row {
+					flex-direction: column;
+				}
+
+				.project-row-copy,
+				.project-row-media {
+					flex-basis: auto;
+					width: 100%;
+				}
+			}
+
+			/* Under the corner wordmark, 20px below it as in Figma 136:578. */
+			.projects-back {
+				position: fixed;
+				top: 84px;
+				left: 25px;
+				z-index: 15;
+				margin: 0;
+				padding: 0;
+				border: 0;
+				background: none;
+				font-family: 'Allo Nav', 'Allo', -apple-system, BlinkMacSystemFont, sans-serif;
+				font-size: 16px;
+				font-weight: 500;
+				line-height: normal;
+				color: #7c7c7c;
+				-webkit-font-smoothing: antialiased;
+				text-box: trim-both cap alphabetic;
+				cursor: pointer;
+				opacity: 0;
+				visibility: hidden;
+				transition:
+					color 200ms ease-out,
+					opacity 220ms ease-out,
+					visibility 0s linear 220ms;
+			}
+
+			.projects-back[data-visible='true'] {
+				opacity: 1;
+				visibility: visible;
+				transition:
+					color 200ms ease-out,
+					opacity 260ms ease-out;
+			}
+
+			.projects-back:hover {
+				color: #000000;
 			}
 
 			.cursor-pill {
@@ -723,12 +938,15 @@ const wordmarkLift = (i: number) => {
 			}
 
 			@media (prefers-reduced-motion: reduce) {
+				.projects-view,
+				.projects-back,
 				.site-wordmark,
 				.site-wordmark-letter path,
 				.section-nav,
 				.section-nav-section,
 				.section-nav-item,
 				.section-nav-divider path,
+				.section-nav-webring a,
 				.cursor-pill-badge,
 				.card-popover-surface,
 				.card-popover[data-position='viewport'] .card-popover-panel,
@@ -747,13 +965,7 @@ const wordmarkLift = (i: number) => {
 			<BandContent />
 		</div>
 		<canvas id="helix-canvas" aria-label="Downward conical helix rectangular prism"></canvas>
-		<a
-			id="more-projects"
-			class="more-projects-link"
-			href="https://github.com/techpixel?tab=repositories"
-			target="_blank"
-			rel="noopener noreferrer"
-		>More Projects ↗</a>
+		<button id="more-projects" type="button" class="more-projects-link">All Projects</button>
 		<nav id="section-nav" class="section-nav" aria-label="Sections">
 			<ul class="section-nav-list">
 				{navSections.map(({ id, label, items }) => (
@@ -763,28 +975,67 @@ const wordmarkLift = (i: number) => {
 							<ul class="section-nav-sub">
 								{items.map((item) => (
 									<li>
-										{item.href ? (
-											<a class="section-nav-item" data-nav-id={item.id} href={item.href} target="_blank" rel="noopener noreferrer">{item.label}</a>
-										) : (
-											<button type="button" class="section-nav-item" data-nav-id={item.id}>{item.label}</button>
-										)}
+										<button type="button" class="section-nav-item" data-nav-id={item.id}>{item.label}</button>
 									</li>
 								))}
 							</ul>
 						)}
 					</li>
 					<li class="section-nav-divider" data-nav-divider aria-hidden="true">
-						<svg width="26" height="12" viewBox="0 0 26 12" fill="none">
+						<svg width="31.5" height="12" viewBox="0 0 31.5 12" fill="none">
 							<path d="M2 0V12" />
 							<path d="M7.5 0V12" />
 							<path d="M13 0V12" />
 							<path d="M18.5 0V12" />
 							<path d="M24 0V12" />
+							<path d="M29.5 0V12" />
 						</svg>
 					</li>
 				))}
+				<li class="section-nav-rule" aria-hidden="true"></li>
+				<li>
+					<nav class="section-nav-webring" aria-label="Purdue Hackers webring">
+						<a href={`${WEBRING}/previous`} aria-label="Previous site in the Purdue Hackers webring">←</a>
+						<a href={`${WEBRING}/`} class="section-nav-webring-logo" aria-label="Purdue Hackers webring">
+							<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+								<path
+									d="M5.33217 15.996H0.000895183V10.6642H5.33217V15.996ZM10.6634 5.33244H15.9947V15.996H10.6634V10.6642H5.33217V0.000651042H10.6634V5.33244Z"
+									fill="currentColor"
+									fill-rule="evenodd"
+								/>
+							</svg>
+						</a>
+						<a href={`${WEBRING}/next`} aria-label="Next site in the Purdue Hackers webring">→</a>
+					</nav>
+				</li>
 			</ul>
 		</nav>
+		<section id="projects-view" class="projects-view" data-open="false" aria-label="All projects" inert>
+			<ul class="projects-list">
+				{allProjects.map(({ title, blurb, image, icon }) => (
+					<li class="project-row">
+						<div class="project-row-copy">
+							<div class="project-row-heading">
+								{icon === 'horizons' && (
+									<img class="project-row-icon" src="/images/projects/horizons-icon.svg" alt="" width="30" height="30" />
+								)}
+								{icon === 'midnight' && (
+									<span class="project-row-icon project-row-icon--midnight">
+										<img src="/images/projects/midnight-icon.svg" alt="" width="25.0174" height="19.3719" />
+									</span>
+								)}
+								<h2 class="project-row-title">{title}</h2>
+							</div>
+							<p class="project-row-blurb">{blurb}</p>
+						</div>
+						<div class="project-row-media">
+							<img src={image} alt={`${title} screenshots`} width="1320" height="796" loading="lazy" />
+						</div>
+					</li>
+				))}
+			</ul>
+		</section>
+		<button id="projects-back" type="button" class="projects-back" data-visible="false" tabindex="-1">← Back</button>
 		<a id="site-wordmark" class="site-wordmark" href="/" aria-label="Manitej Boorgu, home" aria-hidden="true" tabindex="-1">
 			<svg viewBox="0 0 238.014 40" width="238" height="40" aria-hidden="true">
 				<rect class="site-wordmark-hit" {...wordmarkHit} fill="transparent" />
