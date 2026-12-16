@@ -3052,6 +3052,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		} else if (handSnapped) {
 			setSnapDarkMode(false, now);
 		}
+		sectionNav.setFooter(handSnapped);
 		// The ending line comes in during the drop, as soon as the hand has fallen clear below it (straight away with
 		// reduced motion), and fades as soon as the snap is undone. Once in, it stays: the hand only falls further.
 		const endingWanted =

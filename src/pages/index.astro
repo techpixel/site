@@ -305,6 +305,7 @@ const wordmarkLift = (i: number) => {
 
 			.section-nav-divider svg {
 				display: block;
+				cursor: pointer;
 			}
 
 			.section-nav-divider path {
@@ -320,6 +321,42 @@ const wordmarkLift = (i: number) => {
 			.section-nav-divider[data-lines='4'] path:nth-child(-n + 4),
 			.section-nav-divider[data-lines='5'] path:nth-child(-n + 5),
 			.section-nav-divider[data-lines='6'] path {
+				stroke: #000000;
+			}
+
+			/* Each mark is one target: hovering it lights all its ticks, and a click scrolls to the middle of its divider. */
+			.section-nav-divider svg:hover path {
+				stroke: #000000;
+			}
+
+			/* Figma 174:3320: the footer, a box after the last divider. Hollow until the footer is on screen, then full.
+			   An SVG rect, not a CSS border, so it draws just as heavy as the divider ticks; its sides sit on the first and
+			   last tick's lines (x 2 and 29.5 of the same 31.5px box), so it is exactly as wide as the row of ticks. */
+			.section-nav-footer-mark {
+				display: block;
+				margin: 0;
+				padding: 0;
+				border: 0;
+				background: none;
+				cursor: pointer;
+			}
+
+			.section-nav-footer-mark svg {
+				display: block;
+			}
+
+			.section-nav-footer-mark rect {
+				fill: transparent;
+				stroke: #7c7c7c;
+				stroke-width: 1.5;
+				transition:
+					fill 200ms ease-out,
+					stroke 200ms ease-out;
+			}
+
+			.section-nav-footer-mark:hover rect,
+			.section-nav-footer-mark[aria-current] rect {
+				fill: #000000;
 				stroke: #000000;
 			}
 
@@ -973,6 +1010,7 @@ const wordmarkLift = (i: number) => {
 				.section-nav-section,
 				.section-nav-item,
 				.section-nav-divider path,
+				.section-nav-footer-mark rect,
 				.section-nav-webring a,
 				.cursor-pill-badge,
 				.card-popover-surface,
@@ -1018,6 +1056,11 @@ const wordmarkLift = (i: number) => {
 						</svg>
 					</li>
 				))}
+				<li class="section-nav-footer">
+					<button type="button" class="section-nav-footer-mark" data-nav-id="footer" aria-label="Footer">
+						<svg width="31.5" height="12" viewBox="0 0 31.5 12" aria-hidden="true"><rect x="2" y="1" width="27.5" height="10" /></svg>
+					</button>
+				</li>
 				<li class="section-nav-rule" aria-hidden="true"></li>
 				<li>
 					<nav class="section-nav-webring" aria-label="Purdue Hackers webring">
