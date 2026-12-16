@@ -3,12 +3,12 @@ import { DVD2_SECTION_PX } from './dvd2-flipdots';
 import { PROJECT_MOSAIC_MASKS_GLSL, type ProjectMaskUniforms } from './horizons-mask';
 import { buildRibbonStripGeometry, RIBBON_HEIGHT_PX, type OutwardSurfaceSampler } from './ribbon-content';
 
-// One 4461px black ground strip holding Figma's PH5 (51:8078: a photo and a short bio), PH6 (165:1311: "Random
+// One 4718px black ground strip holding Figma's PH5 (51:8078: a photo and a short bio), PH6 (165:1311: "Random
 // Favorite Things", sticky notes and the favourite album, in ph6.ts) and PH7 (165:1368: photo carousel, in ph7.ts),
 // end to end. Backside 91:9978 is painted by the backside overlay from the constants exported by ph5, ph6 and ph7.
 /** PH5 starts this far past the end of DVD2. */
 const GAP_AFTER_DVD2_PX = 8;
-export const PH5_SECTION_PX = { left: DVD2_SECTION_PX.left + DVD2_SECTION_PX.width + GAP_AFTER_DVD2_PX, width: 4461 } as const;
+export const PH5_SECTION_PX = { left: DVD2_SECTION_PX.left + DVD2_SECTION_PX.width + GAP_AFTER_DVD2_PX, width: 4718 } as const;
 /** Figma's PH5 frame (51:8078): the photo and bio. The favourite things after it are Figma's PH6 (165:1311). */
 export const PH5_INTRO_WIDTH_PX = 853;
 

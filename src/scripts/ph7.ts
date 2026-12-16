@@ -12,15 +12,15 @@ import {
 import { PH6_LEFT_PX, PH6_WIDTH_PX } from './ph6';
 import { RIBBON_HEIGHT_PX, type OutwardSurfaceSampler } from './ribbon-content';
 
-// PH7 (Figma 165:1368, 772px wide): "Random Photos of Friends" over a row of five photo slots, right after PH6 (the
-// favourite things and the album) on the same strip. It's a carousel of three sets of five photos, one set per word.
+// PH7 (Figma 165:1368, 1029px wide, including the trailing stripes drawn by ph6.ts): "Random Photos of Friends" over a row of six photo slots, right after PH6 (the
+// favourite things and the album) on the same strip. It's a carousel of three sets of six photos, one set per word.
 // Every PERIOD_S the row sweeps up in a continuous left-to-right wave: each tile rises out of the top of the frame,
 // over the heading, as the next set's tile rises into its slot from below the frame. The heading fades to black as the
 // wave starts and fades back in with the next word ("Friends" -> "Food" -> "Cities") as the tiles over it clear. It all
 // sits on its own strip, repainted only while it moves.
 export const PH7_LEFT_PX = PH6_LEFT_PX + PH6_WIDTH_PX;
 /** Figma's content frame (166:1469), which clips the tiles: 24px in from the sides, 16px from the top and bottom. */
-const PH7_FRAME = { x: PH7_LEFT_PX + 24, y: 16, w: 712, h: 168 } as const;
+const PH7_FRAME = { x: PH7_LEFT_PX + 24, y: 16, w: 856, h: 168 } as const;
 const PH7_HEADING_TEXT = 'Random Photos of';
 const PH7_WORDS = ['Friends', 'Food', 'Cities'] as const;
 /** The heading, with the word one space after "of". */
@@ -32,14 +32,14 @@ const ph7Heading = (word: string): TextBlock => ({
 	paras: [line(20, `${PH7_HEADING_TEXT} ${word}`)],
 });
 // The slots hang 32px under the heading's top and fill the frame's width, 8px apart.
-const PH7_SLOTS = { x: PH7_FRAME.x, y: PH7_FRAME.y + 32, size: 136, pitch: 144, count: 5, radius: 9.739 } as const;
-/** Each word's five photos (null until it's in: the slot shows that set's placeholder grey instead). */
+const PH7_SLOTS = { x: PH7_FRAME.x, y: PH7_FRAME.y + 32, size: 136, pitch: 144, count: 6, radius: 9.739 } as const;
+/** Each word's six photos (null until it's in: the slot shows that set's placeholder grey instead). */
 const PH7_PHOTOS: readonly (readonly (string | null)[])[] = PH7_WORDS.map(() => Array<string | null>(PH7_SLOTS.count).fill(null));
 const PH7_PLACEHOLDERS = ['#d9d9d9', '#b8b8b8', '#979797'] as const;
 const PH7_PHOTO_URLS = PH7_PHOTOS.flat().filter((url): url is string => url !== null);
 const PH7_CAROUSEL = {
 	periodS: 5,
-	/** One tile's rise (eased in and out), and the tight delay from one tile to the next so all five move together as
+	/** One tile's rise (eased in and out), and the tight delay from one tile to the next so all six move together as
 	 * one continuous left-to-right wave rather than one by one. */
 	moveS: 0.85,
 	staggerS: 0.065,
@@ -78,7 +78,7 @@ function drawPh7Tile(ctx: CanvasRenderingContext2D, x: number, y: number, set: n
 	ctx.restore();
 }
 
-// PH7's backside (Figma 205:153): all three headings stacked in black, 42px apart, and the five slots outlined in 4px
+// PH7's backside (Figma 205:153): all three headings stacked in black, 42px apart, and the six slots outlined in 4px
 // black, on white.
 const PH7_BACK_LINE_PITCH = 42;
 const PH7_BACK_BORDER = 4;

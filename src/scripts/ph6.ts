@@ -83,20 +83,23 @@ const TITLE_BARS_END = PH6_LEFT_PX + 2155;
 /** The block at PH6's far end (section px): LEDs over the rows' full height, in a flat colour (blue with the album
  * cover) crossed by moving stripes of unlit LEDs. */
 const TITLE_BLOCK = { x: PH6_LEFT_PX + 2766, w: 101 } as const;
+// PH7 repeats the same LED block after the photos, 24px from the section edge (Figma 234:1312).
+const PH7_BLOCK_X = PH5_SECTION_PX.width - 24 - TITLE_BLOCK.w;
 // The block's stripes are the main site's sidebar stripes (Sidebar.astro): 45° bands on a 43.5px tile, lit where
 // (x + y - phase) mod TILE falls under LIT, drifting a tile every 2.5s. They can be grabbed and flung with the same heavy
 // physics as there and DVD1's: pulled after the pointer by a spring (PULL, DAMP), never faster than TOP, coasting back
 // to the drift over COAST_MS once let go. A drag of (dx, dy) shifts them by dx + dy.
 const BLOCK_STRIPES = { tile: 43.5, lit: 22.63, driftPxPerMs: 43.5 / 2500, pull: 0.00012, damp: 0.018, coastMs: 900, top: 0.8 } as const;
+function stripeLit(x: number, y: number, phase: number) {
+	return THREE.MathUtils.euclideanModulo(x + y - phase, BLOCK_STRIPES.tile) < BLOCK_STRIPES.lit;
+}
+
 // Its colour holds on each of the tricolour for HOLD_S, then wipes to the next over WIPE_S: a 45° edge, along the
 // stripes, sweeping up from the bottom.
-// Pointing at it sets off HOVER_WIPES wipes back to back, each HOVER_WIPE_S, running through all three.
 const BLOCK_CYCLE = {
 	colors: [[0xf8, 0xbd, 0xaf], [0xeb, 0x89, 0x96], [0x4f, 0x79, 0x95]] as const,
 	holdS: 6,
 	wipeS: 0.3,
-	hoverWipes: 3,
-	hoverWipeS: 0.15,
 } as const;
 const TITLE_BARS = [1874.195, 1851, 1874.195, 1935.345].map((x) => ({ x: x + TITLE_BARS_SHIFT, w: TITLE_BARS_END - x - TITLE_BARS_SHIFT }));
 // Over this many px, from MORPH_LEAD px before its bar, each of a row's characters widens about its middle and its
@@ -557,8 +560,15 @@ export function paintPh6Backside(ctx: CanvasRenderingContext2D, code: HTMLImageE
 		if (!path) byAlpha.set(alpha, (path = new Path2D()));
 		const cx = TITLE_BOX.x + (col + 0.5) * TITLE_PITCH_X;
 		const cy = TITLE_GRID_TOP + (row + 0.5) * TITLE_PITCH_Y;
+		// Both backside panels use the front's stripe pattern frozen at its starting phase.
+		if (cx >= TITLE_BLOCK.x && !stripeLit(cx - TITLE_BLOCK.x, cy, 0)) return;
 		path.moveTo(cx + r, cy);
 		path.arc(cx, cy, r, 0, Math.PI * 2);
+		if (cx >= TITLE_BLOCK.x) {
+			const x = PH7_BLOCK_X + (cx - TITLE_BLOCK.x);
+			path.moveTo(x + r, cy);
+			path.arc(x, cy, r, 0, Math.PI * 2);
+		}
 	});
 	for (const [alpha, path] of byAlpha) {
 		ctx.fillStyle = `rgba(0, 0, 0, ${alpha})`;
@@ -632,9 +642,6 @@ export class Ph6Overlay {
 	private blockPaintedPhase = 0;
 	private blockColor = 0;
 	private blockClock = 0;
-	/** Wipes left in a hover's quick run through the colours, and whether the pointer is over the block. */
-	private blockBurst = 0;
-	private blockPointed = false;
 	/** Seconds the bars' blobs have drifted for. */
 	private titleTime = 0;
 	/** How far the title rows have slid right, in LED columns, within one period: whole columns, and the time toward the next. */
@@ -853,22 +860,13 @@ export class Ph6Overlay {
 		this.hoveredNote = point ? this.noteAt(point.x, point.y) : -1;
 	}
 
-	/** Whether the pointer is over the block's stripes, which can be grabbed. */
+	/** Keep the grab cursor without changing the colour cycle on hover. */
 	blockHovered(clientX: number, clientY: number, canvas: HTMLCanvasElement, camera: THREE.Camera, occluders: THREE.Object3D[]) {
-		const pointed = !this.reducedMotion && this.onBlock(clientX, clientY, canvas, camera, occluders);
-		// Arriving on it sets off a quick run through all the colours, from wherever the cycle is.
-		if (pointed && !this.blockPointed && this.blockBurst === 0) {
-			this.blockBurst = BLOCK_CYCLE.hoverWipes;
-			this.blockClock = 0;
-			this.requestRender();
-		}
-		this.blockPointed = pointed;
-		return pointed;
+		return !this.reducedMotion && this.onBlock(clientX, clientY, canvas, camera, occluders);
 	}
 
 	clearHover() {
 		this.hoveredNote = -1;
-		this.blockPointed = false;
 	}
 
 	/** Which sticky note a point of the section lies on, or -1. */
@@ -978,6 +976,16 @@ export class Ph6Overlay {
 		this.textures.push(texture);
 		const mesh = new THREE.Mesh(geometry, material);
 		this.group.add(mesh);
+
+		// Sample the title texture's last 101px so both blocks share one animation and drag state.
+		const blockLeft = left + (this.forwardIsRight ? PH7_BLOCK_X : width - PH7_BLOCK_X - TITLE_BLOCK.w);
+		const block = buildRibbonStripGeometry(this.sampler, blockLeft, TITLE_BLOCK.w, radialThickness, this.faceHeight);
+		const uv = block.getAttribute('uv');
+		for (let i = 0; i < uv.count; i++) {
+			uv.setX(i, (TITLE_BLOCK.x - TITLE_BOX.x + uv.getX(i) * TITLE_BLOCK.w) / TITLE_BOX.w);
+		}
+		this.geometries.push(block);
+		this.group.add(new THREE.Mesh(block, material));
 		return { mesh, leds, texture };
 	}
 
@@ -1052,19 +1060,14 @@ export class Ph6Overlay {
 	private blockFill(col: number, row: number): readonly number[] | null {
 		const x = TITLE_BOX.x + (col + 0.5) * TITLE_PITCH_X - TITLE_BLOCK.x;
 		const y = TITLE_GRID_TOP + (row + 0.5) * TITLE_PITCH_Y;
-		if (THREE.MathUtils.euclideanModulo(x + y - this.blockPhase, BLOCK_STRIPES.tile) >= BLOCK_STRIPES.lit) return null;
+		if (!stripeLit(x, y, this.blockPhase)) return null;
 		if (this.titleMediaMix > cellHash(col, row, 5)) return ALBUM_BLUE;
 		const { colors } = BLOCK_CYCLE;
-		const { holdS, wipeS } = this.blockTiming;
+		const { holdS, wipeS } = BLOCK_CYCLE;
 		const wipe = (this.blockClock - holdS) / wipeS;
 		const height = TITLE_LINES * TITLE_ROW_PITCH * TITLE_PITCH_Y;
 		const next = wipe > 0 && x + (y - TITLE_GRID_TOP) > (1 - wipe) * (TITLE_BLOCK.w + height);
 		return colors[(this.blockColor + (next ? 1 : 0)) % colors.length];
-	}
-
-	/** The current hold and wipe: the slow cycle's, or none and a quick one while a hover's run lasts. */
-	private get blockTiming() {
-		return this.blockBurst > 0 ? { holdS: 0, wipeS: BLOCK_CYCLE.hoverWipeS } : { holdS: BLOCK_CYCLE.holdS, wipeS: BLOCK_CYCLE.wipeS };
 	}
 
 	/** Rewrites only the block's LEDs, for when only its stripes or colour have moved. */
@@ -1105,14 +1108,13 @@ export class Ph6Overlay {
 			this.blockPhase = THREE.MathUtils.euclideanModulo(this.blockPhase, BLOCK_STRIPES.tile);
 		}
 		this.blockClock += dt;
-		const { holdS, wipeS } = this.blockTiming;
+		const { holdS, wipeS } = BLOCK_CYCLE;
 		if (this.blockClock >= holdS + wipeS) {
 			this.blockClock = 0;
 			this.blockColor = (this.blockColor + 1) % BLOCK_CYCLE.colors.length;
-			if (this.blockBurst > 0) this.blockBurst--;
 		}
 		// Repaint once the stripes have moved a fair part of an LED, or while wiping.
-		const wiping = this.blockClock > this.blockTiming.holdS;
+		const wiping = this.blockClock > holdS;
 		if (!wiping && Math.abs(this.blockPhase - this.blockPaintedPhase) < TITLE_PITCH_X / 3) return false;
 		this.blockPaintedPhase = this.blockPhase;
 		return true;
@@ -1123,8 +1125,7 @@ export class Ph6Overlay {
 		const point = this.pick(clientX, clientY, canvas, camera, occluders);
 		return (
 			point !== null &&
-			point.x >= TITLE_BLOCK.x &&
-			point.x < TITLE_BLOCK.x + TITLE_BLOCK.w &&
+			[TITLE_BLOCK.x, PH7_BLOCK_X].some((x) => point.x >= x && point.x < x + TITLE_BLOCK.w) &&
 			point.y >= TITLE_GRID_TOP &&
 			point.y < TITLE_GRID_TOP + TITLE_LINES * TITLE_ROW_PITCH * TITLE_PITCH_Y
 		);
