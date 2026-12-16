@@ -2,13 +2,13 @@
 // coil anywhere in the corner's trigger area (207:177) where the coil has nothing to hover, or tabbing onto the name,
 // grows the black card out from behind it. The coil comes first: the trigger area takes no pointer of its own, and
 // over a sticker, card, stripe or anything else the coil reacts to, the card stays shut. Once open it stays while the
-// pointer is over the card, folding back shortly after it leaves (or on Escape / focus moving out). onOpen runs each
+// pointer is in the trigger area, folding back shortly after it leaves (or on Escape / focus moving out). onOpen runs each
 // time it goes from closed to open (the letter sweep).
 const CLOSE_DELAY_MS = 160;
 // The card's grow/shrink (index.astro's .site-wordmark-panel transition).
 const SHRINK_MS = 420;
-// Figma 207:177 is 433 x 210 around a 36.5px-tall name; the site's name is 40px, so 3.5px taller.
-const TRIGGER = { width: 433, height: 214 } as const;
+// 36px bounding box around the 238 x 40 wordmark (which sits at top: 24px, left: 24px).
+const TRIGGER = { width: 298, height: 100 } as const;
 // The open card: its 510 x 224 fill plus the 1px white border outside it on the right and bottom.
 const CARD = { width: 511, height: 225 } as const;
 // Originally designed for an XL monitor (1920x1080+); scale down proportionally on smaller screens.
@@ -65,12 +65,14 @@ export function initWordmarkAbout(corner: HTMLElement, link: HTMLElement, onOpen
 		closeTimer = window.setTimeout(() => setOpen(false), CLOSE_DELAY_MS);
 	};
 
-	// Straight onto the name (or the open card, which sits over the coil) always opens it.
-	const onEnter = () => setOpen(true);
-	// Leaving is by geometry, not by element, since the card is still growing over the coil as it opens.
+	// Straight onto the name (or into the trigger area of the open card) opens it.
+	const onEnter = (e: PointerEvent) => {
+		if (within(e.clientX, e.clientY, TRIGGER, scale)) setOpen(true);
+	};
+	// Leaving uses the same trigger area as entering, by geometry, since the card is still growing as it opens.
 	const onMove = (e: PointerEvent) => {
 		if (!isOpen()) return;
-		if (within(e.clientX, e.clientY, CARD, scale)) stayOpen();
+		if (within(e.clientX, e.clientY, TRIGGER, scale)) stayOpen();
 		else closeSoon();
 	};
 	const onPageLeave = () => closeSoon();
