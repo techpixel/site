@@ -2320,7 +2320,12 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		typeof matchMedia === 'function' &&
 		matchMedia('(prefers-reduced-motion: reduce)').matches;
 	let fixedProjectId: FixedProjectId | null = null;
-	let projectFlipAnimations: Animation[] = [];
+	type PrismFlip = {
+		animation: Animation;
+		fromAngle: number;
+		toAngle: number;
+	};
+	let projectFlipAnimations: PrismFlip[] = [];
 	let activePopoverId: CardPopoverHover['id'] | null = null;
 	let popoverVisible = false;
 	let popoverHideTimer: number | null = null;
@@ -2477,10 +2482,22 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		}
 	};
 
+	const currentPrismAngle = ({ animation, fromAngle, toAngle }: PrismFlip): number => {
+		const timing = animation.effect?.getComputedTiming();
+		const progress = timing?.progress;
+		if (typeof progress === 'number') {
+			return fromAngle + (toAngle - fromAngle) * progress;
+		}
+		const localTime = Number(timing?.localTime ?? 0);
+		const endTime = Number(timing?.endTime ?? Infinity);
+		return localTime >= endTime ? toAngle : fromAngle;
+	};
+
 	const updateFixedProjectPopover = (projectId: FixedProjectId | null) => {
 		if (projectId === fixedProjectId || !projectPopoverEl || !projectPopoverPanels) return;
-		const interrupted = projectFlipAnimations.length > 0;
-		for (const animation of projectFlipAnimations) animation.cancel();
+		const previousFlips = projectFlipAnimations;
+		const currentAngles = previousFlips.map(currentPrismAngle);
+		for (const { animation } of previousFlips) animation.cancel();
 		projectFlipAnimations = [];
 		projectPopoverMedia?.removeAttribute('data-flipping');
 		if (projectId) {
@@ -2488,26 +2505,39 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			for (const still of projectStills ?? []) still.hidden = still.dataset.card !== projectId;
 			const next = projectPopoverIds.indexOf(projectId);
 			const previous = fixedProjectId ? projectPopoverIds.indexOf(fixedProjectId) : -1;
-			// Fast scrolling can interrupt a turn or skip a project. Land on its still immediately.
-			if (projectPrisms && previous >= 0 && Math.abs(next - previous) === 1 && !interrupted && !reducedMotion) {
-				const animations = Array.from(projectPrisms, (prism, column) => prism.animate(
-					[
-						{ transform: `rotateY(${-previous * PROJECT_FACE_ANGLE}deg)` },
-						{ transform: `rotateY(${-next * PROJECT_FACE_ANGLE}deg)` },
-					],
-					{
-						duration: 520,
-						delay: (next > previous ? column : projectPrisms.length - 1 - column) * 8,
-						easing: 'cubic-bezier(0.4, 0, 0.2, 1)',
-						fill: 'both',
-					},
-				));
-				projectFlipAnimations = animations;
+			if (projectPrisms && previous >= 0 && !reducedMotion) {
+				const targetAngle = -next * PROJECT_FACE_ANGLE;
+				const wasFlipping = currentAngles.length === projectPrisms.length;
+				const direction = next > previous ? 1 : -1;
+				const flips: PrismFlip[] = Array.from(projectPrisms, (prism, column) => {
+					const order = direction > 0 ? column : projectPrisms.length - 1 - column;
+					const fromAngle = wasFlipping ? currentAngles[column] : -previous * PROJECT_FACE_ANGLE;
+					const delta = Math.abs(targetAngle - fromAngle);
+					const baseDuration = wasFlipping
+						? Math.max(180, Math.min(420, (delta / PROJECT_FACE_ANGLE) * 280))
+						: Math.min(700, 520 + Math.max(0, Math.abs(next - previous) - 1) * 90);
+					const duration = wasFlipping ? baseDuration + order * 12 : baseDuration;
+					const delay = wasFlipping ? 0 : order * 8;
+					const animation = prism.animate(
+						[
+							{ transform: `rotateY(${fromAngle}deg)` },
+							{ transform: `rotateY(${targetAngle}deg)` },
+						],
+						{
+							duration,
+							delay,
+							easing: wasFlipping ? 'cubic-bezier(0.22, 0.61, 0.36, 1)' : 'cubic-bezier(0.4, 0, 0.2, 1)',
+							fill: 'both',
+						},
+					);
+					return { animation, fromAngle, toAngle: targetAngle };
+				});
+				projectFlipAnimations = flips;
 				projectPopoverMedia?.setAttribute('data-flipping', '');
-				void Promise.allSettled(animations.map((animation) => animation.finished)).then(() => {
-					if (projectFlipAnimations !== animations) return;
+				void Promise.allSettled(flips.map(({ animation }) => animation.finished)).then(() => {
+					if (projectFlipAnimations !== flips) return;
 					projectPopoverMedia?.removeAttribute('data-flipping');
-					for (const animation of animations) animation.cancel();
+					for (const { animation } of flips) animation.cancel();
 					projectFlipAnimations = [];
 				});
 			}
