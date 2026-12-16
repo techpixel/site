@@ -32,10 +32,12 @@ import { DVD1_SECTION_PX, DVD1_WINDOW_PX } from './stripe-divider';
 import { SECTION_HEADER_PX } from './work-header';
 
 const TEXTURE_SCALE = 2;
-const INNER_SURFACE_OFFSET_EPS = 0.002;
-const INNER_HEADER_OFFSET_EPS = 0.0024;
+// The white inner face chords cut about 0.002 units into the curve.
+// Leave room for the tilted triangles and depth rounding during scroll.
+const INNER_SURFACE_OFFSET_EPS = 0.005;
+const INNER_HEADER_OFFSET_EPS = INNER_SURFACE_OFFSET_EPS + 0.0004;
 // Keep the project header border in front of the independently tessellated cards.
-const PROJECT_HEADER_OFFSET_EPS = 0.004;
+const PROJECT_HEADER_OFFSET_EPS = INNER_SURFACE_OFFSET_EPS + 0.002;
 const LUMINATOR_FONT_FAMILY = 'Luminator 8X16';
 const LUMINATOR_FONT_URL = '/fonts/luminator-8x16.otf';
 const ALLO_FONT_FAMILY = 'Allo';
