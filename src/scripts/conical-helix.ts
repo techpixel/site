@@ -1917,8 +1917,11 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 	const lastProjectAngle = projectPortals[projectPortals.length - 1].centerAngle;
 	const dvd2CenterAngle = angleAtRibbonPosition(PH4_SECTION_PX.left + PH4_SECTION_PX.width / 2);
 	const flipDotsCenterAngle = angleAtRibbonPosition(DVD2_SECTION_PX.left + DVD2_SECTION_PX.width / 2);
-	// The blackout runs while DVD2's section scrolls past: from its left edge to its right.
-	const flipDotsBlackoutStartAngle = flipDotsCenterAngle - DVD2_SECTION_PX.width / 2 / RIBBON_PX_PER_RAD;
+	const flipDotsSectionSpan = DVD2_SECTION_PX.width / RIBBON_PX_PER_RAD;
+	const flipDotsSectionStartAngle = flipDotsCenterAngle - flipDotsSectionSpan / 2;
+	// Center the extended fade on DVD2 so it begins and ends 15% beyond the section.
+	const flipDotsBlackoutSpan = 1.3 * flipDotsSectionSpan;
+	const flipDotsBlackoutStartAngle = flipDotsCenterAngle - flipDotsBlackoutSpan / 2;
 	const ph5CenterAngle = angleAtRibbonPosition(PH5_SECTION_PX.left + PH5_SECTION_PX.width / 2);
 	const ph5CenterPx = PH5_SECTION_PX.left + PH5_SECTION_PX.width / 2;
 	const dvd3CenterAngle = angleAtRibbonPosition(DVD3_SECTION_PX.left + DVD3_SECTION_PX.width / 2);
@@ -2921,7 +2924,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		const animateDvd2Button = dvd2Visible && !reducedMotion;
 		if (animateDvd2Button && dvd2?.update(dt)) needsRender = true;
 		flipDots.setLooping(flipDotsVisible);
-		flipDots.setBlackout((currentScrollAngle - flipDotsBlackoutStartAngle) * RIBBON_PX_PER_RAD / DVD2_SECTION_PX.width);
+		flipDots.setBlackout((currentScrollAngle - flipDotsBlackoutStartAngle) / flipDotsBlackoutSpan);
 		if (flipDots.update()) needsRender = true;
 		ph6.setOnScreen(ph5OnScreen);
 		ph6.setAlbumFocus(currentScrollAngle >= ph6AlbumFocusAngles[0] && currentScrollAngle <= ph6AlbumFocusAngles[1]);

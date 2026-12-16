@@ -37,6 +37,14 @@ const DISC_BORDER_PX = 1;
 // FAR_CELL_PX screen px per dot the discs and openings step aside and the strip draws the dots itself, each fading to
 // its average colour as it shrinks, the way PH5's LEDs do.
 const FAR_CELL_PX = 10;
+// Both shaders measure pitch at the same depth. A rotating face's projected width
+// collapses mid-turn even when the grid itself is still close to the camera.
+const GRID_SCALE_GLSL = /* glsl */ `
+	uniform float uPitchScale;
+	bool distantGrid() {
+		return uPitchScale * gl_FragCoord.w < ${FAR_CELL_PX.toFixed(1)};
+	}
+`;
 // The selector leads the section, with a 16px gap before the dots.
 export const DVD2_SWATCH_X = 8;
 const SWATCH_W = 50;
@@ -75,10 +83,9 @@ export const DVD2_BACKSIDE_SWATCHES = [
 const FLIP_MS = 260;
 // A dot's flip to or from black, started by the scroll-driven wave front reaching it and always played out in full.
 const BLACK_FLIP_MS = 300;
-// A fast scroll moves the blackout front faster than its flips can follow: past this many dots per flip (a normal
-// scroll moves it about 20), the flips it starts (and any flip it finds mid-turn) speed up to keep pace, up to BLACK_MAX_SPEEDUP.
-const BLACK_LAG_DOTS = 30;
-const BLACK_MAX_SPEEDUP = 4;
+// Aim to finish a turn within 14 columns of travel, leaving at least four frames on fast scrolls.
+const BLACK_LAG_DOTS = 14;
+const BLACK_MIN_MS = 90;
 // Where the blackout front rests once the user takes over: the middle row black for its last two dots.
 const SETTLED_BLACKOUT_FRONT = 4.5;
 const SWEEP_DOTS_PER_SEC = 10;
@@ -167,6 +174,7 @@ export class Dvd2FlipDotsOverlay {
 	private readonly dotTexture = new THREE.DataTexture(this.dotColors, DVD2_GRID.cols, DVD2_GRID.rows, THREE.RGBAFormat);
 	/** The swatches still need repainting after a slide (its last frame may land short of the end). */
 	private stripStale = false;
+	private readonly pitchScale = { value: 0 };
 	private readonly canvas = document.createElement('canvas');
 	private readonly ctx: CanvasRenderingContext2D;
 	private readonly texture: THREE.CanvasTexture;
@@ -228,6 +236,7 @@ export class Dvd2FlipDotsOverlay {
 			fragmentShader: /* glsl */ `
 				uniform sampler2D uMap;
 				uniform sampler2D uDots;
+				${GRID_SCALE_GLSL}
 				uniform vec2 uSize;
 				varying vec2 vUv;
 				${PROJECT_MOSAIC_MASKS_GLSL}
@@ -243,7 +252,7 @@ export class Dvd2FlipDotsOverlay {
 					float pxRibbon = max(length(dFdx(px)), length(dFdy(px)));
 					if (projectMosaicCoverage(gl_FragCoord.xy) > 0.5) discard;
 					vec3 color = texture2D(uMap, vUv).rgb;
-					if (PITCH / pxRibbon >= ${FAR_CELL_PX.toFixed(1)}) {
+					if (!distantGrid()) {
 						if (inDvd2Hole(px)) discard;
 					} else {
 						vec2 cell = (px - vec2(${DVD2_GRID.x.toFixed(4)}, ${DVD2_GRID.y.toFixed(4)})) / PITCH;
@@ -263,6 +272,7 @@ export class Dvd2FlipDotsOverlay {
 			uniforms: {
 				uMap: { value: this.texture },
 				uDots: { value: this.dotTexture },
+				uPitchScale: this.pitchScale,
 				uSize: { value: new THREE.Vector2(width, RIBBON_HEIGHT_PX) },
 				uDvd2Holes: { value: new THREE.Vector4(DVD2_GRID.x, DVD2_GRID.pitch, DVD2_GRID.y, DVD2_GRID.pitch) },
 				uDvd2HoleCount: { value: new THREE.Vector3(DVD2_GRID.cols, DVD2_GRID.rows, HOLE_RADIUS_PX) },
@@ -275,6 +285,10 @@ export class Dvd2FlipDotsOverlay {
 		this.mesh = new THREE.Mesh(geometry, material);
 		({ discs: this.discs, pockets: this.pockets } = this.buildDiscs(sampler, radialThickness, faceHeight, maskUniforms));
 		this.group.add(this.mesh, this.pockets, this.discs);
+		const pitchWorld = DVD2_GRID.pitch * faceHeight / RIBBON_HEIGHT_PX;
+		this.mesh.onBeforeRender = this.discs.onBeforeRender = (renderer, _scene, camera) => {
+			this.pitchScale.value = pitchWorld * renderer.domElement.height * camera.projectionMatrix.elements[5] / 2;
+		};
 		const now = performance.now();
 		this.paintStrip(now);
 		this.paint(now);
@@ -304,7 +318,6 @@ export class Dvd2FlipDotsOverlay {
 				varying vec3 vColor;
 				varying vec2 vFacePos;
 				varying float vFace;
-				varying vec3 vView;
 				void main() {
 					vFacePos = position.xy;
 					vFace = abs(normal.z);
@@ -315,25 +328,22 @@ export class Dvd2FlipDotsOverlay {
 					vec3 to = uColors[int(aFaces.y + 0.5)];
 					vColor = normal.z > 0.5 ? from : normal.z < -0.5 ? to : uRimColor;
 					vec4 view = modelViewMatrix * instanceMatrix * vec4(p, 1.0);
-					vView = view.xyz;
 					gl_Position = projectionMatrix * view;
 				}
 			`,
 			fragmentShader: /* glsl */ `
-				uniform float uPitch;
+				${GRID_SCALE_GLSL}
 				uniform float uRadius;
 				uniform float uBorder;
 				varying vec3 vColor;
 				varying vec2 vFacePos;
 				varying float vFace;
-				varying vec3 vView;
 				${PROJECT_MOSAIC_MASKS_GLSL}
 				void main() {
 					// Too small to draw cleanly: the strip draws this dot instead (see FAR_CELL_PX).
-					float worldPerScreenPx = max(length(dFdx(vView)), length(dFdy(vView)));
 					float r = length(vFacePos);
 					float aa = fwidth(r) * 0.5;
-					if (uPitch / worldPerScreenPx < ${FAR_CELL_PX.toFixed(1)}) discard;
+					if (distantGrid()) discard;
 					if (projectMosaicCoverage(gl_FragCoord.xy) > 0.5) discard;
 					// Each face's outer ring is black, eased over under a screen pixel.
 					float ring = vFace > 0.5 ? smoothstep(uRadius - uBorder - aa, uRadius - uBorder + aa, r) : 0.0;
@@ -342,7 +352,7 @@ export class Dvd2FlipDotsOverlay {
 			`,
 			uniforms: {
 				uColors: { value: DISC_COLORS },
-				uPitch: { value: DVD2_GRID.pitch * worldPerPx },
+				uPitchScale: this.pitchScale,
 				uRadius: { value: DVD2_GRID.radius * worldPerPx },
 				uRimColor: { value: DISC_RIM_COLOR },
 				uBorder: { value: DISC_BORDER_PX * worldPerPx },
@@ -404,10 +414,11 @@ export class Dvd2FlipDotsOverlay {
 		dot.pending = null;
 	}
 
-	/** Plays the rest of a flip in progress `speedup` times faster, from the same point in its turn. */
-	private hurry(dot: Dot, now: number, speedup: number) {
+	/** Shorten a live turn without changing its angle or compounding speedups on reversals. */
+	private hurry(dot: Dot, now: number, duration: number) {
+		if (!Number.isFinite(dot.flipStart) || !this.flipInProgress(dot, now)) return;
 		const progress = Math.max(0, (now - dot.flipStart) / dot.dur);
-		dot.dur /= speedup;
+		dot.dur = Math.min(dot.dur, duration);
 		dot.flipStart = now - progress * dot.dur;
 	}
 
@@ -464,11 +475,7 @@ export class Dvd2FlipDotsOverlay {
 		this.requestRender();
 	}
 
-	/**
-	 * Scroll-driven blackout: a wave front travelling left (from the right edge, its chevron pointing right: the middle row trails) reaches the dots as DVD2's section scrolls past,
-	 * and each dot it reaches flips to black. `progress` (0-1) is a pure function of scroll position, so it holds once scrolled past and plays in reverse when scrolling back.
-	 * The front only decides which dots should flip; flips in progress always finish.
-	 */
+	/** Follow the ribbon directly so even a brief pass can cover the full grid. */
 	setBlackout(progress: number) {
 		if (this.settled) return;
 		this.moveBlackout(progress);
@@ -489,15 +496,28 @@ export class Dvd2FlipDotsOverlay {
 		this.lastBlackoutAt = now;
 		this.blackProgress = next;
 		const front = next * travel;
-		const speedup = THREE.MathUtils.clamp(this.blackFrontSpeed * BLACK_FLIP_MS / 1000 / BLACK_LAG_DOTS, 1, BLACK_MAX_SPEEDUP);
+		const frameFloor = sinceMs > 0 && sinceMs < 200 ? 4 * sinceMs : 0;
+		const duration = Math.min(BLACK_FLIP_MS, Math.max(BLACK_MIN_MS, frameFloor, 1000 * BLACK_LAG_DOTS / this.blackFrontSpeed));
 		this.dots.forEach((dot, i) => {
 			const col = i % DVD2_GRID.cols;
 			const row = Math.floor(i / DVD2_GRID.cols);
 			const black = next > 0 && front >= DVD2_GRID.cols - 1 - col + (MID_ROW - chevronOffset(row));
-			if (black === dot.blacked) return;
-			dot.blacked = black;
-			if (speedup > 1 && Number.isFinite(dot.flipStart) && this.flipInProgress(dot, now)) this.hurry(dot, now, speedup);
-			this.flipTo(dot, this.desiredFace(dot), now, 0, BLACK_FLIP_MS / speedup);
+			if (black !== dot.blacked) {
+				dot.blacked = black;
+				// A scheduled reveal may still be waiting hundreds of ms. Turn directly
+				// from the visible face if the blackout reaches it before it starts.
+				if (Number.isFinite(dot.flipStart) && dot.flipStart > now) {
+					dot.face = dot.from;
+					dot.flipStart = -Infinity;
+					dot.pending = null;
+				}
+				this.flipTo(dot, this.desiredFace(dot), now, 0, duration);
+			}
+			// Keep up if the scroll accelerates after this column was crossed.
+			if (dot.from === BLACK || dot.face === BLACK || dot.pending?.face === BLACK) {
+				this.hurry(dot, now, duration);
+				if (dot.pending) dot.pending.dur = Math.min(dot.pending.dur, duration);
+			}
 		});
 		this.paint(now);
 		this.requestRender();
