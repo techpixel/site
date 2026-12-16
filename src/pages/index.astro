@@ -1,8 +1,25 @@
 ---
 import BandContent from '../components/BandContent.astro';
 import wordmarkSvg from '../assets/manitej-wordmark.svg?raw';
+import endingMailSvg from '../assets/ending/mail.svg?raw';
+import endingXFrameSvg from '../assets/ending/x-frame.svg?raw';
+import endingXLogoSvg from '../assets/ending/x-logo.svg?raw';
+import endingLinkedinSvg from '../assets/ending/linkedin.svg?raw';
 import { FIXED_PROJECT_POPOVERS, HACKCLUB_POPOVER, PROJECT_FACE_ANGLE, type CardPopoverSpec } from '../scripts/card-popover';
 
+// The ending's contact icons (Figma lLPGIMZ7pCCwwsWLF4vL7p 210:303).
+const ENDING_EMAIL = 'mailto:me@manitej.com';
+const ENDING_X = 'https://x.com/manitejb';
+const ENDING_LINKEDIN = 'https://www.linkedin.com/in/manitej-boorgu-739370232';
+// The icons are inlined rather than <img>s: Chrome rasterises an <img> SVG to a bitmap and then rotates that, which
+// leaves the tilted outlines stair-stepped; inline paths are drawn at the tilt, antialiased. Ids nothing in the SVG
+// points to are dropped, so the page doesn't repeat them.
+const inlineEndingSvg = (svg: string, className: string) => {
+	const refs = new Set([...svg.matchAll(/#([^)"\s]+)/g)].map((m) => m[1]));
+	return svg
+		.replace(/\sid="([^"]*)"/g, (attr, id) => (refs.has(id) ? attr : ''))
+		.replace('<svg ', `<svg class="${className}" aria-hidden="true" focusable="false" `);
+};
 const popovers = [
 	{ id: 'card-popover', fixed: false, cards: [['hover', HACKCLUB_POPOVER]] as const },
 	{ id: 'project-popover', fixed: true, cards: Object.entries<CardPopoverSpec>(FIXED_PROJECT_POPOVERS) },
@@ -129,6 +146,16 @@ const wordmarkLift = (i: number) => {
 				font-display: swap;
 			}
 
+			/* The ending note's cut: Allo Variable at opsz 32, wght 400, ROND 14. Figma labels it Medium, but its variation
+			   settings render it at 400. */
+			@font-face {
+				font-family: 'Allo About Regular';
+				src: url('/fonts/allo-about-regular.ttf') format('truetype');
+				font-weight: 400;
+				font-style: normal;
+				font-display: swap;
+			}
+
 			/* Figma's nav cut: Allo Variable at opsz 32, wght 500, ROND 24 (lighter and squarer than the text-size Medium). */
 			@font-face {
 				font-family: 'Allo Nav';
@@ -175,7 +202,7 @@ const wordmarkLift = (i: number) => {
 				pointer-events: none;
 			}
 
-			canvas {
+			#helix-canvas {
 				position: fixed;
 				inset: 0;
 				display: block;
@@ -183,6 +210,86 @@ const wordmarkLift = (i: number) => {
 				height: 100vh;
 				cursor: default;
 				touch-action: none;
+			}
+
+			/* The note and contact icons under the ending's LED line (Figma lLPGIMZ7pCCwwsWLF4vL7p 211:490), laid out at
+			   the frame's size and scaled with the line by conical-helix.ts: a 22px line with the icons beside it, and the
+			   12px note centred under both. */
+			.ending-contact {
+				/* The icons a touch larger than Figma's, which read too small and too fine at 1x. */
+				--ending-icon-scale: 1.15;
+				position: fixed;
+				left: 50%;
+				width: calc(327.8px + 126.03px * var(--ending-icon-scale));
+				height: 61.38px;
+				transform: translateX(-50%) scale(var(--contact-scale, 1));
+				transform-origin: center top;
+				opacity: 0;
+				transition: opacity 420ms ease;
+			}
+
+			.ending-contact[data-visible="true"] { opacity: 1; }
+
+			.ending-contact-title,
+			.ending-contact-sub {
+				position: absolute;
+				left: 0;
+				margin: 0;
+				white-space: nowrap;
+				font-family: 'Allo About Regular', sans-serif;
+				font-weight: 400;
+				line-height: normal;
+				/* macOS Chrome thickens light text on dark by default; Figma draws it unthickened. */
+				-webkit-font-smoothing: antialiased;
+				-moz-osx-font-smoothing: grayscale;
+			}
+
+			/* Figma puts the boxes at 7.69px and 45.38px; these tops are measured against its render instead, so the ink
+			   lands where Figma draws it (Chrome's line boxes for Allo differ slightly from Figma's). */
+			.ending-contact-title { top: 8.5px; font-size: 22px; color: white; }
+			.ending-contact-sub { top: 44.2px; width: 100%; text-align: center; font-size: 12px; color: #b2b2b2; }
+
+			.ending-icon {
+				position: absolute;
+				display: flex;
+				align-items: center;
+				justify-content: center;
+				border-radius: 4px;
+			}
+
+			.ending-icon:focus-visible { outline: 1px solid white; outline-offset: 2px; }
+			/* Each SVG keeps its own width and height (the tile plus its outline's overhang); only its offset is set. */
+			.ending-icon :global(svg) { position: absolute; }
+
+			/* The icons' row (Figma 210:348) starts 327.8px in, 8.8px after the line, and 1px down; it grows from its left
+			   middle, so the gap and its centring on the line hold. */
+			.ending-icons {
+				position: absolute;
+				left: 327.8px;
+				top: 1px;
+				width: 126.03px;
+				height: 40.38px;
+				transform: scale(var(--ending-icon-scale));
+				transform-origin: left center;
+			}
+
+			.ending-icon-mail { left: 0; top: 5.29px; width: 38.12px; height: 35.094px; }
+			.ending-icon-mail .ending-icon-tilt { position: relative; width: 32.194px; height: 28px; rotate: 14.32deg; }
+			.ending-icon-mail :global(svg) { left: -1.97%; top: -2.26%; }
+
+			.ending-icon-x { left: 49.98px; top: 0; width: 28.904px; height: 28.904px; }
+			.ending-icon-x .ending-icon-tilt { position: relative; width: 26.4px; height: 26.4px; background: black; rotate: -5.73deg; }
+			.ending-icon-x :global(.ending-icon-frame) { left: -5%; top: -5%; }
+			/* Figma's 3.81px, 4.48px centres the mark's box, but its strokes cross about 0.9px left of and above that box's
+			   middle; this centres the crossing in the tile instead. */
+			.ending-icon-x :global(.ending-icon-logo) { left: 4.7px; top: 5.4px; }
+
+			.ending-icon-linkedin { left: 97.46px; top: 8.58px; width: 28.571px; height: 28.571px; }
+			.ending-icon-linkedin .ending-icon-tilt { position: relative; width: 26.4px; height: 26.4px; rotate: 4.93deg; }
+			.ending-icon-linkedin :global(svg) { left: -5%; top: -5%; }
+
+			@media (prefers-reduced-motion: reduce) {
+				.ending-contact { transition: none; }
 			}
 
 			.more-projects-link {
@@ -1029,6 +1136,21 @@ const wordmarkLift = (i: number) => {
 			<BandContent />
 		</div>
 		<canvas id="helix-canvas" aria-label="Downward conical helix rectangular prism"></canvas>
+		<div id="ending-contact" class="ending-contact" inert>
+			<p class="ending-contact-title">Want to say hi? Reach out to me at</p>
+			<p class="ending-contact-sub">If you’re someone working on something passionate or amazing, I’d love to hear from you.</p>
+			<div class="ending-icons">
+				<a class="ending-icon ending-icon-mail" href={ENDING_EMAIL} aria-label="Email me" data-label="Email">
+					<span class="ending-icon-tilt" set:html={inlineEndingSvg(endingMailSvg, 'ending-icon-art')} />
+				</a>
+				<a class="ending-icon ending-icon-x" href={ENDING_X} aria-label="X" data-label="X">
+					<span class="ending-icon-tilt" set:html={inlineEndingSvg(endingXFrameSvg, 'ending-icon-frame') + inlineEndingSvg(endingXLogoSvg, 'ending-icon-logo')} />
+				</a>
+				<a class="ending-icon ending-icon-linkedin" href={ENDING_LINKEDIN} aria-label="LinkedIn" data-label="LinkedIn">
+					<span class="ending-icon-tilt" set:html={inlineEndingSvg(endingLinkedinSvg, 'ending-icon-art')} />
+				</a>
+			</div>
+		</div>
 		<button id="more-projects" type="button" class="more-projects-link">All Projects</button>
 		<nav id="section-nav" class="section-nav" aria-label="Sections">
 			<ul class="section-nav-list">

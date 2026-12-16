@@ -1795,33 +1795,27 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 	};
 
 	// As the dropping hand's fingertips pass below it, "this is manitej dot com" sweeps in, centred, in white on the black
-	// page: the saved LED line (dot-pixel-label.ts), each letter gliding in from the left 25 ms after the last. Its LEDs
-	// sit at the hand's dot pitch and size, so the line reads as the same display.
+	// page: the saved LED line (dot-pixel-label.ts), each letter gliding in from the left 25 ms after the last.
 	const ENDING_TEXT = 'this is manitej dot com';
-	/** The hand's dot pitch on screen, in CSS px: one cell of its grid at the hand's middle, projected through the camera
-	 * (it looks down on the hand a little, so across and up differ slightly; this is their mean). */
-	const handCellCorners = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
-	const handDotPitchPx = () => {
-		const { width, height } = getViewportSize();
-		handMesh.updateMatrixWorld();
-		const [o, x, y] = handCellCorners.map((v, i) =>
-			v
-				.set(i === 1 ? HAND_WIDTH / HAND_GRID_COLS : 0, i === 2 ? HAND_HEIGHT / HAND_GRID_ROWS : 0, 0)
-				.applyMatrix4(handMesh.matrixWorld)
-				.project(camera),
-		);
-		const across = Math.hypot(((x.x - o.x) * width) / 2, ((x.y - o.y) * height) / 2);
-		const up = Math.hypot(((y.x - o.x) * width) / 2, ((y.y - o.y) * height) / 2);
-		return (across + up) / 2;
-	};
+	// Figma lLPGIMZ7pCCwwsWLF4vL7p 210:249, scaled from its 1498 x 895 frame: the 839px-wide line, and 82px below its
+	// top the note and contact icons (#ending-contact, 211:490), 143.38px from the line's top to the note's bottom,
+	// centred as one.
+	const endingScale = (width: number, height: number) => Math.min(height / 895, Math.max(1, width - 32) / 839);
+	const endingBlockTop = (height: number, scale: number) => (height - 143.38 * scale) / 2;
+	const endingContact = document.getElementById('ending-contact')!;
 	const placeEndingLabel = () => {
 		const cols = endingLabel.columns;
 		if (cols === 0) return;
 		const { width, height } = getViewportSize();
-		const pitch = handDotPitchPx(); // the label's grid is 1 x 1 at scale 1, so the scale is the pitch
+		const scale = endingScale(width, height);
+		const pitch = 839 * scale / cols;
+		const left = (width - cols * pitch) / 2;
+		const top = endingBlockTop(height, scale);
+		endingContact.style.top = `${top + 82 * scale}px`;
+		endingContact.style.setProperty('--contact-scale', String(scale));
 		endingLabel.place(
-			(width - cols * pitch) / 2,
-			(height - PostSpiralLabel.rows * pitch) / 2,
+			left,
+			top,
 			pitch,
 			width,
 			height,
@@ -1856,12 +1850,13 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		// While two frames blend, the higher of the two counts.
 		const top = lastHandFrame > frameA ? Math.min(at(frameA), at(frameA + 1)) : at(frameA);
 		if (top >= 1) return true;
-		const { height } = getViewportSize();
+		const { width, height } = getViewportSize();
 		handMesh.updateMatrixWorld();
 		handTipScratch.set(0, HAND_HEIGHT * (0.5 - top), 0).applyMatrix4(handMesh.matrixWorld).project(camera);
 		const tipY = ((1 - handTipScratch.y) * height) / 2;
-		const pitch = handDotPitchPx();
-		const labelBottomY = (height + PostSpiralLabel.rows * pitch) / 2;
+		const scale = endingScale(width, height);
+		const pitch = 839 * scale / Math.max(1, endingLabel.columns);
+		const labelBottomY = endingBlockTop(height, scale) + PostSpiralLabel.rows * pitch;
 		return tipY >= labelBottomY + 4 * pitch;
 	};
 	let endingWasWanted = false;
@@ -2346,6 +2341,23 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			cursorPillEl.dataset.visible = 'false';
 		}
 	};
+
+	// The ending's contact icons are HTML over the canvas, so they show PH2's sticker pill ("X ↗") themselves.
+	const endingIcons = endingContact.querySelectorAll<HTMLElement>('.ending-icon');
+	let endingIconHovered = false;
+	const onEndingIconMove = (e: PointerEvent) => {
+		endingIconHovered = true;
+		updateCursorPill(`${(e.currentTarget as HTMLElement).dataset.label} ↗`, e.clientX, e.clientY);
+	};
+	const onEndingIconLeave = () => {
+		endingIconHovered = false;
+		updateCursorPill(null, 0, 0);
+	};
+	for (const icon of endingIcons) {
+		icon.addEventListener('pointerenter', onEndingIconMove);
+		icon.addEventListener('pointermove', onEndingIconMove);
+		icon.addEventListener('pointerleave', onEndingIconLeave);
+	}
 
 	ph3Papers.onCopy = () => {
 		copiedUntil = performance.now() + 1400;
@@ -3061,10 +3073,17 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 				snapOutroStartMs === null ||
 				now - snapOutroStartMs >= SNAP_FOLLOW_MS + SNAP_DROP_MS ||
 				handClearOfEndingLabel());
-		if (endingWanted && !endingWasWanted) placeEndingLabel(); // the camera may have moved since the last placing
+		if (endingWanted && !endingWasWanted) placeEndingLabel();
 		endingWasWanted = endingWanted;
 		endingAnim.setShown(endingWanted);
 		if (endingAnim.step(marqueeClock.reducedMotion ? 10 : dt)) needsRender = true;
+
+		const showContact = endingLabel.columns > 0 && endingAnim.entranceComplete;
+		if (endingContact.inert === showContact) {
+			endingContact.inert = !showContact;
+			endingContact.dataset.visible = String(showContact);
+			if (!showContact && endingIconHovered) onEndingIconLeave();
+		}
 
 		// Advance the snap's pixel-mask blob. Progress is its radius, as a fraction of the full one. Either way it
 		// eases out: the blob bursts from the snap, and on the way back starts shrinking at once rather than
@@ -3186,6 +3205,14 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			siteWordmarkEl.setAttribute('aria-hidden', 'true');
 			siteWordmarkEl.tabIndex = -1;
 		}
+		endingContact.inert = true;
+		for (const icon of endingIcons) {
+			icon.removeEventListener('pointerenter', onEndingIconMove);
+			icon.removeEventListener('pointermove', onEndingIconMove);
+			icon.removeEventListener('pointerleave', onEndingIconLeave);
+		}
+		endingLabel.dispose();
+		delete endingContact.dataset.visible;
 		if (sectionNavEl) sectionNavEl.dataset.visible = 'false';
 		resizeObserver.disconnect();
 		sectionNav.dispose();

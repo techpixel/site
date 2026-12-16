@@ -79,6 +79,10 @@ export class DotPixelLabelAnimator {
 		this.hovered = null;
 	}
 
+	get entranceComplete() {
+		return this.wanted === 1 && this.shown === 1;
+	}
+
 	get isAnimating() {
 		return this.shown !== this.wanted || this.hoverMoving();
 	}
