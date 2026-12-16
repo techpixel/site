@@ -3009,8 +3009,9 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			const cardHover = stickerLabel === null && !projectHovered
 				? ph3Cards.handlePointerMove(...hoverArgs)
 				: null;
-			const dvd2Surface = fixedProjectId === null ? dvd2?.hitTest(...hoverArgs) : null;
-			if (fixedProjectId !== null) dvd2?.clearHover();
+			const dvd2LowerRung = dvd2CenterAngle - currentScrollAngle > Math.PI;
+			const dvd2Surface = fixedProjectId === null && !dvd2LowerRung ? dvd2?.hitTest(...hoverArgs) : null;
+			if (fixedProjectId !== null || dvd2LowerRung) dvd2?.clearHover();
 			ph6.hover(...hoverArgs);
 			const footerHovered = fixedProjectId === null && ph4Footer?.hitTest(...hoverArgs) === true;
 			wordmarkWave.hover(...hoverArgs);
