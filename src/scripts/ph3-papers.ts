@@ -1,8 +1,6 @@
 import * as THREE from 'three';
+import { PH3_CARDS_WIDTH_PX, PH3_PAPERS_WIDTH_PX, PH3_SECTION_PX } from './ph3-cards';
 import {
-	PH3_CARDS_WIDTH_PX,
-	PH3_PAPERS_WIDTH_PX,
-	PH3_SECTION_PX,
 	RIBBON_HEIGHT_PX,
 	type OutwardSurfaceSampler,
 	type OutwardSurfaceSample,

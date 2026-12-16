@@ -7,8 +7,6 @@ import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js
 import {
 	HtmlRibbonRenderer,
 	PH2_SECTION_PX,
-	PH3_CARDS_WIDTH_PX,
-	PH3_SECTION_PX,
 	RIBBON_HEIGHT_PX,
 	type OutwardSurfaceSampler,
 } from './ribbon-content';
@@ -19,11 +17,11 @@ import { LED_DOT_MASK_GLSL, LED_GRID, TricolorMarqueeClock } from './dot-matrix'
 import { ScrollHintOverlay } from './scroll-hint';
 import { Ph2ArrowsOverlay } from './ph2-arrows';
 import { SocialStickersOverlay } from './social-stickers';
-import { Ph3CardsOverlay } from './ph3-cards';
+import { PH3_CARDS_WIDTH_PX, PH3_SECTION_PX, Ph3CardsOverlay } from './ph3-cards';
 import { Ph3PapersOverlay } from './ph3-papers';
 import { FIXED_PROJECT_POPOVERS, PROJECT_FACE_ANGLE, type CardPopoverHover, type FixedProjectId } from './card-popover';
 import { SECTION_HEADER_PX, SectionHeaderOverlay } from './work-header';
-import { DVD1_WINDOW_PX, StripeDividerOverlay } from './stripe-divider';
+import { DVD1_SECTION_PX, DVD1_WINDOW_PX, StripeDividerOverlay } from './stripe-divider';
 import {
 	createProjectMaskUniforms,
 	MOSAIC_DITHER_GLSL,
@@ -956,6 +954,21 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 
 	const data: HelixMeshData = buildConicalHelixData(COIL_CONFIG);
 	const scrollDirSign = COIL_CONFIG.reverse ? 1 : -1;
+	const RIBBON_PX_PER_RAD = COIL_CONFIG.radius * RIBBON_HEIGHT_PX / COIL_CONFIG.faceHeight;
+	const wrappedRibbonAngle = (positionPx: number) => {
+		const arc = positionPx * COIL_CONFIG.faceHeight / RIBBON_HEIGHT_PX;
+		const { center } = data.outwardSampler.sampleAtOutwardArc(arc);
+		const startAngle = THREE.MathUtils.degToRad(CAMERA_CONFIG.startRot);
+		return (Math.atan2(center.x, center.z) - startAngle) * scrollDirSign;
+	};
+	const fullTurn = 2 * Math.PI;
+	const firstProjectStartAngle = THREE.MathUtils.euclideanModulo(wrappedRibbonAngle(PJ1_LEFT_PX), fullTurn);
+	const angleAtRibbonPosition = (positionPx: number) => {
+		const angle = wrappedRibbonAngle(positionPx);
+		// The azimuth wraps each turn. Use ribbon length from the first project to pick the turn.
+		const estimate = firstProjectStartAngle + (positionPx - PJ1_LEFT_PX) / RIBBON_PX_PER_RAD;
+		return angle + Math.round((estimate - angle) / fullTurn) * fullTurn;
+	};
 
 	setCameraSpherical(
 		CAMERA_CONFIG.distance,
@@ -1363,7 +1376,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 	);
 	helixGroup.add(socialStickers.group);
 
-	// Experience cards (Figma 18:837, PH3: Hack Club, Purdue Hackers) after PH2
+	// Experience cards (Figma 18:837, PH3: Hack Club, Purdue Hackers) after the stripe divider
 	const ph3Cards = new Ph3CardsOverlay(
 		renderer,
 		data.outwardSampler,
@@ -1395,11 +1408,12 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 	);
 	helixGroup.add(workHeader.mesh);
 
-	// 19 thin 3D panels on the black outward face (Figma 22:2299, DVD1A) flipping around center Y
+	// Thin 3D panels flipping around center Y between Projects and Work (Figma 22:2299, DVD1A)
 	const stripeDivider = new StripeDividerOverlay(
 		data.outwardSampler,
 		COIL_CONFIG.radialThickness,
 		COIL_CONFIG.faceHeight,
+		angleAtRibbonPosition(DVD1_SECTION_PX.left),
 		requestRender,
 	);
 	outwardMaterial.uniforms.uSlotOpen.value = stripeDivider.slotOpenFlags;
@@ -1889,53 +1903,27 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 	};
 	let endingWasWanted = false;
 
-	const scrollAngleAtRibbonPosition = (positionPx: number) => {
-		const arc = positionPx * COIL_CONFIG.faceHeight / RIBBON_HEIGHT_PX;
-		const { center } = data.outwardSampler.sampleAtOutwardArc(arc);
-		const startAngle = THREE.MathUtils.degToRad(CAMERA_CONFIG.startRot);
-		return (Math.atan2(center.x, center.z) - startAngle) * scrollDirSign;
-	};
-	const firstProjectStartAngle = THREE.MathUtils.euclideanModulo(
-		scrollAngleAtRibbonPosition(PJ1_LEFT_PX),
-		2 * Math.PI,
-	);
-	let previousCenterAngle = firstProjectStartAngle;
 	const projectPortals = ([
 		{ id: 'horizons', portal: pj1Horizons, leftPx: PJ1_LEFT_PX, widthPx: PJ1_WIDTH_PX },
 		{ id: 'midnight', portal: pj2Midnight, leftPx: PJ2_LEFT_PX, widthPx: PJ2_WIDTH_PX },
 		{ id: 'bloom', portal: pj3Bloom, leftPx: PJ3_LEFT_PX, widthPx: PJ3_WIDTH_PX },
 		{ id: 'warp', portal: pj4Warp, leftPx: PJ4_LEFT_PX, widthPx: PJ4_WIDTH_PX },
-	] as const).map(({ id, portal, leftPx, widthPx }) => {
-		const angle = scrollAngleAtRibbonPosition(leftPx + widthPx * 0.5);
-		// Keep the centers in ribbon order even when the azimuth wraps around a full turn.
-		const centerAngle = previousCenterAngle + THREE.MathUtils.euclideanModulo(
-			angle - previousCenterAngle,
-			2 * Math.PI,
-		);
-		previousCenterAngle = centerAngle;
-		return { id, portal, centerAngle };
-	});
+	] as const).map(({ id, portal, leftPx, widthPx }) => ({
+		id,
+		portal,
+		centerAngle: angleAtRibbonPosition(leftPx + widthPx * 0.5),
+	}));
 	const firstProjectAngle = projectPortals[0].centerAngle;
 	const lastProjectAngle = projectPortals[projectPortals.length - 1].centerAngle;
-	const lastProjectPx = PJ4_LEFT_PX + PJ4_WIDTH_PX * 0.5;
-	// Ribbon pixels travelled per radian of scroll: one turn of the coil is 2πr of face length.
-	const RIBBON_PX_PER_RAD = COIL_CONFIG.radius * RIBBON_HEIGHT_PX / COIL_CONFIG.faceHeight;
-	// The scroll angle of a point of the ribbon past the last project. The azimuth only gives it within a turn; the
-	// turn is the one nearest to where the ribbon's length says it is, since a section can lie more than a turn on.
-	const angleAfterLastProject = (positionPx: number) => {
-		const angle = scrollAngleAtRibbonPosition(positionPx);
-		const estimate = lastProjectAngle + (positionPx - lastProjectPx) / RIBBON_PX_PER_RAD;
-		return angle + Math.round((estimate - angle) / (2 * Math.PI)) * 2 * Math.PI;
-	};
-	const dvd2CenterAngle = angleAfterLastProject(PH4_SECTION_PX.left + PH4_SECTION_PX.width / 2);
-	const flipDotsCenterAngle = angleAfterLastProject(DVD2_SECTION_PX.left + DVD2_SECTION_PX.width / 2);
+	const dvd2CenterAngle = angleAtRibbonPosition(PH4_SECTION_PX.left + PH4_SECTION_PX.width / 2);
+	const flipDotsCenterAngle = angleAtRibbonPosition(DVD2_SECTION_PX.left + DVD2_SECTION_PX.width / 2);
 	// The blackout runs while DVD2's section scrolls past: from its left edge to its right.
 	const flipDotsBlackoutStartAngle = flipDotsCenterAngle - DVD2_SECTION_PX.width / 2 / RIBBON_PX_PER_RAD;
-	const ph5CenterAngle = angleAfterLastProject(PH5_SECTION_PX.left + PH5_SECTION_PX.width / 2);
+	const ph5CenterAngle = angleAtRibbonPosition(PH5_SECTION_PX.left + PH5_SECTION_PX.width / 2);
 	const ph5CenterPx = PH5_SECTION_PX.left + PH5_SECTION_PX.width / 2;
-	const dvd3CenterAngle = angleAfterLastProject(DVD3_SECTION_PX.left + DVD3_SECTION_PX.width / 2);
+	const dvd3CenterAngle = angleAtRibbonPosition(DVD3_SECTION_PX.left + DVD3_SECTION_PX.width / 2);
 	// The bars show the album cover while the stretch from their second half to the album panel faces the camera.
-	const ph6AlbumFocusAngles = [PH6_ALBUM_FOCUS_PX.from, PH6_ALBUM_FOCUS_PX.to].map((px) => angleAfterLastProject(PH5_SECTION_PX.left + px));
+	const ph6AlbumFocusAngles = [PH6_ALBUM_FOCUS_PX.from, PH6_ALBUM_FOCUS_PX.to].map((px) => angleAtRibbonPosition(PH5_SECTION_PX.left + px));
 	// Scroll angle at which the very end of the ribbon faces the camera.
 	const ribbonEndAngle = ph5CenterAngle +
 		(data.outwardSampler.totalOutwardLength * RIBBON_HEIGHT_PX / COIL_CONFIG.faceHeight - ph5CenterPx) / RIBBON_PX_PER_RAD;
@@ -2217,26 +2205,22 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 	};
 	// A span of the ribbon, in pixels from its start, as the scroll angles over which it faces the camera.
 	const ribbonSpan = (leftPx: number, widthPx: number) => ({
-		start: angleAfterLastProject(leftPx),
-		end: angleAfterLastProject(leftPx + widthPx),
+		start: angleAtRibbonPosition(leftPx),
+		end: angleAtRibbonPosition(leftPx + widthPx),
 	});
 	const ph3Card = (id: string, leftInPh3: number) => ({
 		id,
-		angle: angleAfterLastProject(PH3_SECTION_PX.left + leftInPh3 + PH3_CARD_WIDTH_PX / 2),
+		angle: angleAtRibbonPosition(PH3_SECTION_PX.left + leftInPh3 + PH3_CARD_WIDTH_PX / 2),
 		...ribbonSpan(PH3_SECTION_PX.left + leftInPh3, PH3_CARD_WIDTH_PX),
 	});
+	const hackClubNav = ph3Card('hackclub', 8);
+	const purdueHackersNav = ph3Card('purduehackers', 684);
 	const projectSpans = { horizons: [PJ1_LEFT_PX, PJ1_WIDTH_PX], midnight: [PJ2_LEFT_PX, PJ2_WIDTH_PX], bloom: [PJ3_LEFT_PX, PJ3_WIDTH_PX], warp: [PJ4_LEFT_PX, PJ4_WIDTH_PX] } as const;
 	const sectionNav = new SectionNav(
 		sectionNavEl,
 		[
-			// Home is the banner (PH1) alone: PH2's social links are the divider between Home and Work.
+			// Home is the banner (PH1) alone: PH2's social links are the divider between Home and Projects.
 			{ id: 'home', angle: 0, ...ribbonSpan(0, PH2_SECTION_PX.left), items: [] },
-			{
-				id: 'work',
-				angle: angleAfterLastProject(PH3_SECTION_PX.left + PH3_CARDS_WIDTH_PX / 2),
-				...ribbonSpan(PH3_SECTION_PX.left, PH3_SECTION_PX.right - PH3_SECTION_PX.left),
-				items: [ph3Card('hackclub', 8), ph3Card('purduehackers', 684)],
-			},
 			{
 				id: 'projects',
 				angle: firstProjectAngle,
@@ -2248,9 +2232,15 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 				],
 			},
 			{
+				id: 'work',
+				angle: angleAtRibbonPosition(PH3_SECTION_PX.left + PH3_CARDS_WIDTH_PX / 2),
+				...ribbonSpan(PH3_SECTION_PX.left, PH3_SECTION_PX.right - PH3_SECTION_PX.left),
+				items: [hackClubNav, purdueHackersNav],
+			},
+			{
 				id: 'personal',
 				// Land on PH5's intro (photo and bio), not the middle of the long strip.
-				angle: angleAfterLastProject(PH5_SECTION_PX.left + PH5_INTRO_FOCUS_PX),
+				angle: angleAtRibbonPosition(PH5_SECTION_PX.left + PH5_INTRO_FOCUS_PX),
 				...ribbonSpan(PH5_SECTION_PX.left, PH5_SECTION_PX.width),
 				items: [],
 			},
@@ -2850,14 +2840,15 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			scrollRadPerSec = step / dt;
 			ghostClock += step * GHOST_SCROLL_SPEED;
 			updateSectionNav();
-			const ramp = (start: number, end: number) => THREE.MathUtils.smoothstep(currentScrollAngle, start, end);
+			// Each Work card fills in as it approaches the camera.
+			const workCardMorph = (center: number) => THREE.MathUtils.smoothstep(currentScrollAngle, center - 0.9, center + 0.06);
 			wordmarkWave.setScrollAngle(currentScrollAngle);
 			headlineDotMatrix.setScrollAngle(currentScrollAngle);
 			ph2Arrows.setJoinProgress(headlineDotMatrix.joinProgress);
 			if (headlineDotMatrix.showsArrows) {
 				headlineDotMatrix.syncMarquee(marqueeClock);
 			}
-			ph3Cards.setMorphs(ramp(1.56, 2.52), ramp(2.14, 3.1));
+			ph3Cards.setMorphs(workCardMorph(hackClubNav.angle), workCardMorph(purdueHackersNav.angle));
 			const dyScroll = -step * pitchPerRad;
 
 			scrollOffset.subVectors(camera.position, controls.target);

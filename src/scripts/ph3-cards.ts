@@ -8,10 +8,15 @@ import {
 	type CardPopoverSpec,
 } from './card-popover';
 import {
-	PH3_SECTION_PX,
 	RIBBON_HEIGHT_PX,
 	type OutwardSurfaceSampler,
 } from './ribbon-content';
+import { DVD1_SECTION_PX } from './stripe-divider';
+
+const PH3_LEFT_PX = DVD1_SECTION_PX.left + DVD1_SECTION_PX.width;
+export const PH3_SECTION_PX = { left: PH3_LEFT_PX, right: PH3_LEFT_PX + 1772 } as const;
+export const PH3_CARDS_WIDTH_PX = 1348;
+export const PH3_PAPERS_WIDTH_PX = PH3_SECTION_PX.right - PH3_SECTION_PX.left - PH3_CARDS_WIDTH_PX;
 
 // The two experience cards at the start of PH3 (Figma 18:837).
 const CARD_TOP_PX = 8;

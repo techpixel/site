@@ -22,15 +22,14 @@ import { drawTextBlock, loadImage as loadPh5Image, PH5_BIO, PH5_INTRO_WIDTH_PX, 
 import { paintPh6Backside, PH6_BACKSIDE_CODE_URL } from './ph6';
 import { paintPh7Backside } from './ph7';
 import { PJ4_LEFT_PX, PJ4_WIDTH_PX } from './pj4-warp';
+import { PH3_PAPERS_WIDTH_PX, PH3_SECTION_PX } from './ph3-cards';
 import {
 	PH1_WIDTH_PX,
 	PH2_SECTION_PX,
-	PH3_PAPERS_WIDTH_PX,
-	PH3_SECTION_PX,
 	RIBBON_HEIGHT_PX,
 	type OutwardSurfaceSampler,
 } from './ribbon-content';
-import { DVD1_WINDOW_PX } from './stripe-divider';
+import { DVD1_SECTION_PX, DVD1_WINDOW_PX } from './stripe-divider';
 import { SECTION_HEADER_PX } from './work-header';
 
 const TEXTURE_SCALE = 2;
@@ -441,10 +440,7 @@ export class BacksideOverlay {
 			PH3_SECTION_PX.left,
 			PH3_SECTION_PX.right - PH3_SECTION_PX.left,
 		);
-		this.dvd1 = makeSection(
-			PH3_SECTION_PX.right,
-			PJ1_LEFT_PX - PH3_SECTION_PX.right,
-		);
+		this.dvd1 = makeSection(DVD1_SECTION_PX.left, DVD1_SECTION_PX.width);
 		this.ph4 = makeSection(PH4_SECTION_PX.left, PH4_SECTION_PX.width);
 		this.dvd2 = makeSection(DVD2_SECTION_PX.left, DVD2_SECTION_PX.width);
 		this.dvd3 = makeSection(DVD3_SECTION_PX.left, DVD3_SECTION_PX.width);

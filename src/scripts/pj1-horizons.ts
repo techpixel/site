@@ -6,17 +6,17 @@ import {
 	type HorizonsMaskUniforms,
 } from './horizons-mask';
 import {
+	PH2_SECTION_PX,
 	RIBBON_HEIGHT_PX,
 	type OutwardSurfaceSampler,
 } from './ribbon-content';
-import { DVD1_WINDOW_PX } from './stripe-divider';
 
-// Immediately after DVD1 (23 panels and a trailing 12px gap).
+// Immediately after the PH2 social links.
 // - Figma 19:1072 ("PJ1"): 878x184 rounded-rect Hack Club Horizons banner on the spiral
 // - Figma 44:4550 ("Effect"): morphs into a flat screen-parallel organic mosaic portal + flat Horizons artwork
 //   over the spiral wireframe as PJ1 rotates into front-center view
 // - Animations from hackclub/horizons (BG.svelte 40s diagonal checker slide + Stripes.svelte staggered sweep)
-export const PJ1_LEFT_PX = DVD1_WINDOW_PX.maxX + 12;
+export const PJ1_LEFT_PX = PH2_SECTION_PX.right;
 export const PJ1_WIDTH_PX = 894;
 const PROJECT_URL = 'https://hack.club/horizons';
 
@@ -454,7 +454,7 @@ export class Pj1HorizonsOverlay {
 		);
 		this.plaidWindowMesh.renderOrder = 0.5;
 
-		// Backdrop plane: AlwaysDepth layers cleanly over spiral fills & DVD1 panels while still
+		// Backdrop plane: AlwaysDepth layers cleanly over spiral fills while still
 		// enabling GL_DEPTH_TEST so depthWrite actually writes zMid+3.2 (hiding the backside spiral)
 		this.portalBgMaterial = new THREE.ShaderMaterial({
 			vertexShader: VERT_SHADER,

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { PROJECT_MOSAIC_MASKS_GLSL, type ProjectMaskUniforms } from './horizons-mask';
-import { PH4_SECTION_PX } from './ph4-bento';
+import { PH3_SECTION_PX } from './ph3-cards';
 import { buildRibbonStripGeometry, RIBBON_HEIGHT_PX, type OutwardSurfaceSampler } from './ribbon-content';
 
 // Figma DVD2 51:7904: a flip-dot display (mask 51:7907) beside three colour swatches (58:8198).
@@ -37,7 +37,7 @@ const DISC_BORDER_PX = 1;
 // FAR_CELL_PX screen px per dot the discs and openings step aside and the strip draws the dots itself, each fading to
 // its average colour as it shrinks, the way PH5's LEDs do.
 const FAR_CELL_PX = 10;
-// The selector leads the section, 16px after the last PH4 card (8px of it is PH4's own trailing margin); the dots follow after a 16px gap.
+// The selector leads the section, with a 16px gap before the dots.
 export const DVD2_SWATCH_X = 8;
 const SWATCH_W = 50;
 const SWATCH_DOT_GAP = 16;
@@ -61,7 +61,7 @@ export const DVD2_HOLES_GLSL = /* glsl */ `
 /** Black margin after the last dot; PH5's own 8px inset makes the visible gap 16px. */
 const END_MARGIN_PX = 8;
 export const DVD2_SECTION_PX = {
-	left: PH4_SECTION_PX.left + PH4_SECTION_PX.width,
+	left: PH3_SECTION_PX.right,
 	width: DVD2_GRID.x + (DVD2_GRID.cols - 1) * DVD2_GRID.pitch + DVD2_GRID.radius + END_MARGIN_PX,
 } as const;
 // The selected swatch is the tall one; the others stay short (Figma 58:8198).

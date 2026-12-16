@@ -1,7 +1,6 @@
 import * as THREE from 'three';
+import { PH4_SECTION_PX } from './ph4-bento';
 import {
-	PH3_PAPERS_WIDTH_PX,
-	PH3_SECTION_PX,
 	RIBBON_HEIGHT_PX,
 	type OutwardSurfaceSampler,
 } from './ribbon-content';
@@ -11,7 +10,7 @@ import {
 // All 23 panels start flush on their dark grey (#1c1c1c) off face and cascade-flip slowly around Y into the
 // interlocking 3-color diagonal stripe pattern as each panel enters front view on scroll, with
 // continuous gentle stripe drift and heavy grab-and-fling physics.
-const DVD1_START_PX = PH3_SECTION_PX.right;
+const DVD1_START_PX = PH4_SECTION_PX.left + PH4_SECTION_PX.width;
 
 const PANEL = {
 	count: 23,
@@ -27,6 +26,8 @@ const PANEL = {
 	// Thin 3D wafer thickness in world units (~3.5px) visible as tiles spin around Y
 	thicknessWorld: 0.024,
 } as const;
+
+export const DVD1_SECTION_PX = { left: DVD1_START_PX, width: PANEL.count * PANEL.pitchPx + PANEL.gapPx } as const;
 
 export const DVD1_WINDOW_PX = {
 	count: PANEL.count,
@@ -46,9 +47,8 @@ export const DVD1_WINDOW_PX = {
 // Panel 0 starts flipping Black -> Stripes when the 3rd panel enters, cascading
 // smoothly across all 23 panels with a slow, critically damped spring (always settles 100% flush).
 const SCROLL_CHOREO = {
-	revealStartRad: 2.32,
+	revealLeadRad: 1,
 	revealStaggerRad: 0.084, // Matches ~97px panel angular pitch along the helix
-	revealDelayPanels: 4, // Panels of scroll the first flip waits past revealStartRad
 	revealSpringOmega: 5.4, // Critically damped spring frequency (rad/s; ~950ms velvety 180-deg flip)
 	revealMaxSpeedup: 3, // Spring frequency multiplier at/above fastScrollRadPerSec
 	fastScrollRadPerSec: 4, // Scroll angular speed that earns the full speedup
@@ -64,12 +64,9 @@ const SCROLL_CHOREO = {
 	firstArrowTriggerPanel: 6,
 	exitLeadPanels: 2,
 } as const;
-// The last panels sit in the front view at rest, so they start flipped to stripes, then flip to black
-// (same index cascade as the reveal) as the spiral scrolls past the Horizons/Midnight view.
-const RESTING_FLIPPED_FROM = 17;
+// A group of panels near the camera starts on stripes, then cascades to black as scrolling begins.
+const RESTING_FLIPPED_COUNT = 6;
 const RESTING_UNFLIP_RAD = 0.95;
-const revealStartRad = SCROLL_CHOREO.revealStartRad +
-	(PH3_PAPERS_WIDTH_PX / PANEL.pitchPx + SCROLL_CHOREO.revealDelayPanels) * SCROLL_CHOREO.revealStaggerRad;
 
 // Heavy grab-and-fling stripe physics ported from main:src/components/Sidebar.astro
 const PHYSICS = {
@@ -450,14 +447,24 @@ export class StripeDividerOverlay {
 	private scrollSpeed = 0; // Smoothed |d(scrollAngle)/dt| in rad/s
 	private arrowsMoving = false;
 	private disposed = false;
+	private readonly revealStartRad: number;
+	private readonly restingFlippedFrom: number;
 
 	constructor(
 		initialSampler: OutwardSurfaceSampler,
 		radialThickness: number,
 		faceHeight: number,
+		dividerStartAngle: number,
 		onUpdate?: () => void,
 	) {
 		this.onUpdate = onUpdate;
+		this.revealStartRad = dividerStartAngle - SCROLL_CHOREO.revealLeadRad;
+		const frontTurn = Math.round(dividerStartAngle / (2 * Math.PI)) * 2 * Math.PI;
+		this.restingFlippedFrom = THREE.MathUtils.clamp(
+			Math.round((frontTurn - dividerStartAngle) / SCROLL_CHOREO.revealStaggerRad),
+			0,
+			PANEL.count - RESTING_FLIPPED_COUNT,
+		);
 		this.reducedMotion =
 			typeof matchMedia === 'function' &&
 			matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -538,7 +545,7 @@ export class StripeDividerOverlay {
 
 			this.group.add(pivotGroup);
 			this.hitTargets.push(frontMesh, backMesh);
-			const initStep = this.reducedMotion || k >= RESTING_FLIPPED_FROM ? 1 : 0;
+			const initStep = this.reducedMotion || this.isRestingPanel(k) ? 1 : 0;
 			this.tiles.push({
 				index: k,
 				arrowPhase: 0,
@@ -586,6 +593,10 @@ export class StripeDividerOverlay {
 
 	private get baseDrift(): number {
 		return this.reducedMotion ? 0 : PHYSICS.driftPxPerMs;
+	}
+
+	private isRestingPanel(index: number): boolean {
+		return index >= this.restingFlippedFrom && index < this.restingFlippedFrom + RESTING_FLIPPED_COUNT;
 	}
 
 	get isHeld(): boolean {
@@ -762,21 +773,22 @@ export class StripeDividerOverlay {
 		let anyMoving = false;
 		for (const tile of this.tiles) {
 			// The far end of the spiral is in frame at rest, so only count entries once scroll has reached DVD1.
-			const inArrowGroup = scrollAngle >= revealStartRad &&
+			const inArrowGroup = scrollAngle >= this.revealStartRad &&
 				tile.index <= latestEntry && tile.index > latestEntry - 3;
 			const pastExit = tile.index < firstVisiblePanel + SCROLL_CHOREO.exitLeadPanels;
 			tile.arrowTarget = Number(scrollActive && inArrowGroup && !pastExit);
-			const revealAt = revealStartRad + tile.index * SCROLL_CHOREO.revealStaggerRad;
+			const revealAt = this.revealStartRad + tile.index * SCROLL_CHOREO.revealStaggerRad;
 			// Panels stay flipped to stripes once past DVD1 instead of returning to black.
-			const unflipAt = RESTING_UNFLIP_RAD + (tile.index - RESTING_FLIPPED_FROM) * SCROLL_CHOREO.revealStaggerRad;
-			const restingFlipped = tile.index >= RESTING_FLIPPED_FROM && scrollAngle < unflipAt;
+			const unflipAt = RESTING_UNFLIP_RAD + (tile.index - this.restingFlippedFrom) * SCROLL_CHOREO.revealStaggerRad;
+			const restingPanel = this.isRestingPanel(tile.index);
+			const restingFlipped = restingPanel && scrollAngle < unflipAt;
 			const face = Number(restingFlipped || scrollAngle >= revealAt || inArrowGroup);
 			if (stepFace(tile.targetStep) !== face) {
 				// Panels turn one way scrolling down and the other way scrolling up.
 				const nextStep = this.scrollDirection < 0 ? Math.floor(tile.currentStep) : Math.ceil(tile.currentStep);
 				tile.targetStep = stepFace(nextStep) === face ? nextStep : nextStep + this.scrollDirection;
 				tile.triggerAt = inArrowGroup && scrollAngle < revealAt ? NaN
-					: tile.index >= RESTING_FLIPPED_FROM && scrollAngle < revealAt ? unflipAt
+					: restingPanel && scrollAngle < revealAt ? unflipAt
 					: revealAt;
 				// On rapid retargets, keep the spring from overshooting the nearer face.
 				const maxVelocity = this.tileOmega(tile) * (tile.targetStep - tile.currentStep);
