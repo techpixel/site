@@ -64,6 +64,65 @@ const COIL_CONFIG: HelixConfig = {
 const EDGE_WIDTH = 2;
 const GHOST_TURNS = 6;
 const GHOST_FPS = 8;
+/** The ghost's lines are drawn as square pixels this many CSS px across, on a fixed screen grid. */
+const GHOST_PIXEL_PX = 5;
+/** How thick the ghost's lines are, in those pixels; under 1, the line is mostly the quarter pixels. */
+const GHOST_LINE_PIXELS = 0.70;
+/** Grey of the ghost's pixels on the white page (1 = white). */
+const GHOST_INK = 0.95;
+/**
+ * Shared by the ghost's marks and corner lines: the vertex shader passes down the stroke's centreline where the
+ * fragment is (`vCenter`, `vNormal`) and its two ends with the way it runs there, all in device pixels. The fragment
+ * shader draws a whole pixel when its centre sits on the line; one the line only clips splits into quarters and draws
+ * just the quarters on the line (Figma PdAVebRef47ubEgGalRoZO 20:5309), so curves step in half pixels.
+ */
+const GHOST_PIXEL_VARYINGS = 'varying vec2 vCenter, vNormal, vStart, vStartDir, vEnd, vEndDir;';
+const GHOST_PIXEL_VERTEX = /* glsl */ `
+	uniform vec2 viewport;
+	uniform float pixelRatio, pixelSize;
+	${GHOST_PIXEL_VARYINGS}
+
+	vec2 toPx(vec4 clip) {
+		return (clip.xy / clip.w * 0.5 + 0.5) * viewport * pixelRatio;
+	}
+
+	vec2 safeNormalize(vec2 v) {
+		return v / max(length(v), 0.000001);
+	}
+
+	// Places this vertex, widened past the line and its ends by a pixel-block so every block the line claims is
+	// fully covered, and hands the fragment shader the line's centre, normal and ends.
+	void placePixelStroke(vec4 clip, vec2 px, vec2 dir, vec2 startPx, vec2 startDir, vec2 endPx, vec2 endDir) {
+		float block = pixelSize * pixelRatio;
+		vCenter = px;
+		vNormal = vec2(-dir.y, dir.x);
+		vStart = startPx;
+		vStartDir = startDir;
+		vEnd = endPx;
+		vEndDir = endDir;
+		vec2 offset = vNormal * position.y * 1.5 * block + dir * block * (step(0.999, position.x) - step(position.x, 0.001));
+		gl_Position = clip;
+		gl_Position.xy += offset / (viewport * pixelRatio) * 2.0 * clip.w;
+	}
+`;
+const GHOST_PIXEL_FRAGMENT = /* glsl */ `
+	uniform float ink, opacity, pixelRatio, pixelSize, lineThickness;
+	${GHOST_PIXEL_VARYINGS}
+
+	void main() {
+		float block = pixelSize * pixelRatio;
+		float halfWidth = 0.5 * lineThickness * block;
+		vec2 c = (floor(gl_FragCoord.xy / block) + 0.5) * block;
+		// Whole pixel when a quarter pixel's reach from its centre stays inside the line; otherwise quarters.
+		if (abs(dot(c - vCenter, vNormal)) > halfWidth - 0.25 * block) {
+			float quarter = 0.5 * block;
+			c = (floor(gl_FragCoord.xy / quarter) + 0.5) * quarter;
+			if (abs(dot(c - vCenter, vNormal)) > halfWidth) discard;
+		}
+		if (dot(c - vStart, vStartDir) < 0.0 || dot(c - vEnd, vEndDir) > 0.0) discard;
+		gl_FragColor = vec4(vec3(ink), opacity);
+	}
+`;
 /** How far the pencil lines travel per radian scrolled; they only move while the coil scrolls. */
 const GHOST_SCROLL_SPEED = 1;
 /**
@@ -911,11 +970,13 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		side: THREE.DoubleSide,
 		uniforms: {
 			paths: { value: pencilPaths },
-			ink: { value: 0.9 },
+			ink: { value: GHOST_INK },
 			opacity: { value: 1 },
 			drawingFrame: { value: 0 },
 			viewport: { value: new THREE.Vector2(initialSize.width, initialSize.height) },
-			lineWidth: { value: EDGE_WIDTH },
+			pixelRatio: { value: renderer.getPixelRatio() },
+			pixelSize: { value: GHOST_PIXEL_PX },
+			lineThickness: { value: GHOST_LINE_PIXELS },
 			time: { value: 0 },
 			travel: { value: GHOST_TURNS * 2 * Math.PI },
 			wrapPadding: { value: 3 * COIL_CONFIG.faceHeight / (COIL_CONFIG.radius - COIL_CONFIG.radialThickness / 2) },
@@ -927,8 +988,8 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			attribute float strokeGap;
 			attribute vec3 strokeStart, strokeAxis;
 			uniform sampler2D paths;
-			uniform vec2 viewport;
-			uniform float time, drawingFrame, travel, wrapPadding, direction, pitch, lineWidth;
+			uniform float time, drawingFrame, travel, wrapPadding, direction, pitch;
+			${GHOST_PIXEL_VERTEX}
 
 			vec4 projectPoint(vec3 base, float along) {
 				float c = cos(direction * along), s = sin(direction * along);
@@ -943,25 +1004,37 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 				return projectPoint(strokeStart + strokeAxis * bend * barMotion.z * length(strokeStart.xz), along);
 			}
 
-			void main() {
+			// The point t (0–1) along the mark, and the way the mark runs there, in device pixels.
+			void markAt(float t, float start, float path, out vec4 clip, out vec2 px, out vec2 dir) {
 				float lengthRad = barMotion.z;
+				float along = clamp(start + t * lengthRad, strokeGap, travel);
+				float u = (along - start) / lengthRad;
+				float du = u > 0.99 ? -0.01 : 0.01;
+				clip = projectStroke(u, along, path);
+				px = toPx(clip);
+				dir = safeNormalize(toPx(projectStroke(u + du, along + du * lengthRad, path)) - px) * sign(du);
+			}
+
+			void main() {
 				// A common wrap period preserves each row's spacing over time.
 				float cycle = travel + wrapPadding;
 				float start = mod(barMotion.x * cycle + time * barMotion.y, cycle) - wrapPadding;
-				float along = clamp(start + position.x * lengthRad, strokeGap, travel);
-				float u = (along - start) / lengthRad;
+				// Wholly outside the drawn run (squashed to nothing by the clamps): skip it.
+				if (clamp(start + barMotion.z, strokeGap, travel) - clamp(start, strokeGap, travel) < 0.00001) {
+					gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+					return;
+				}
 				float seed = fract((drawingFrame + barMotion.x) * 0.618034 + barMotion.y);
 				float pick = floor(5.0 * fract(seed * (seed + 17.17)));
 				float path = mod(drawingFrame + barMotion.w, 2.0) + 2.0 * pick;
-				vec4 center = projectStroke(u, along, path);
-				float du = u > 0.99 ? -0.01 : 0.01;
-				vec4 neighbor = projectStroke(u + du, along + du * lengthRad, path);
-				vec2 delta = (neighbor.xy * center.w - center.xy * neighbor.w) * viewport * sign(du);
-				vec2 normal = vec2(-delta.y, delta.x) / max(length(delta), 0.000001);
-				center.xy += normal * position.y * lineWidth * center.w / viewport;
-				gl_Position = center;
+				vec4 clip, ignored;
+				vec2 px, dir, startPx, startDir, endPx, endDir;
+				markAt(position.x, start, path, clip, px, dir);
+				markAt(0.0, start, path, ignored, startPx, startDir);
+				markAt(1.0, start, path, ignored, endPx, endDir);
+				placePixelStroke(clip, px, dir, startPx, startDir, endPx, endDir);
 			}`,
-		fragmentShader: `uniform float ink, opacity; void main() { gl_FragColor = vec4(vec3(ink), opacity); }`,
+		fragmentShader: GHOST_PIXEL_FRAGMENT,
 		transparent: true,
 		depthWrite: false,
 	});
@@ -981,8 +1054,8 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			attribute vec3 strokeStart, strokeAxis;
 			attribute vec4 edgeSpan;
 			uniform sampler2D paths;
-			uniform vec2 viewport;
-			uniform float time, drawingFrame, travel, direction, pitch, lineWidth, faceHeight, edgeCycle;
+			uniform float time, drawingFrame, travel, direction, pitch, faceHeight, edgeCycle;
+			${GHOST_PIXEL_VERTEX}
 
 			float pathAt(float u, float row) {
 				return texture2D(paths, vec2((0.5 + 47.0 * u) / 48.0, (0.5 + row) / 10.0)).r;
@@ -997,22 +1070,34 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 				return projectionMatrix * modelViewMatrix * vec4(p, 1.0);
 			}
 
+			// The point t (0–1) along the stroke, and the way the stroke runs there, in device pixels.
+			void strokeAt(float t, float start, float gap, float row, out vec4 clip, out vec2 px, out vec2 dir) {
+				float along = clamp(start + t * edgeSpan.y, gap, travel);
+				float u = (along - start) / edgeSpan.y;
+				float du = u > 0.99 ? -0.01 : 0.01;
+				clip = projectEdge(along, u, row);
+				px = toPx(clip);
+				dir = safeNormalize(toPx(projectEdge(along + du * edgeSpan.y, u + du, row)) - px) * sign(du);
+			}
+
 			void main() {
 				float gap = 0.1 * faceHeight / length(strokeStart.xz);
 				// The strokes ride down the coil as it scrolls, wrapping through an off-screen run-up before the end cap.
 				float start = mod(edgeSpan.x * edgeCycle + time * 0.85, edgeCycle) - (edgeCycle - travel);
-				float along = clamp(start + position.x * edgeSpan.y, gap, travel);
-				float u = (along - start) / edgeSpan.y;
+				// Wholly outside the drawn run (squashed to nothing by the clamps): skip it.
+				if (clamp(start + edgeSpan.y, gap, travel) - clamp(start, gap, travel) < 0.00001) {
+					gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+					return;
+				}
 				// Each drawing frame steps to the next straight path, so the line boils like the marks.
 				float k = mod(edgeSpan.z + mod(drawingFrame + edgeSpan.w, 2.0), 3.0);
 				float row = k < 0.5 ? 0.0 : k < 1.5 ? 1.0 : 8.0;
-				vec4 center = projectEdge(along, u, row);
-				float du = u > 0.99 ? -0.01 : 0.01;
-				vec4 neighbor = projectEdge(along + du * edgeSpan.y, u + du, row);
-				vec2 delta = (neighbor.xy * center.w - center.xy * neighbor.w) * viewport * sign(du);
-				vec2 normal = vec2(-delta.y, delta.x) / max(length(delta), 0.000001);
-				center.xy += normal * position.y * lineWidth * center.w / viewport;
-				gl_Position = center;
+				vec4 clip, ignored;
+				vec2 px, dir, startPx, startDir, endPx, endDir;
+				strokeAt(position.x, start, gap, row, clip, px, dir);
+				strokeAt(0.0, start, gap, row, ignored, startPx, startDir);
+				strokeAt(1.0, start, gap, row, ignored, endPx, endDir);
+				placePixelStroke(clip, px, dir, startPx, startDir, endPx, endDir);
 			}`,
 		fragmentShader: ghostMaterial.fragmentShader,
 		transparent: true,
@@ -1971,6 +2056,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		renderer.setSize(width, height, false);
 		edgeMaterial.resolution.set(width, height);
 		ghostMaterial.uniforms.viewport.value.set(width, height);
+		ghostMaterial.uniforms.pixelRatio.value = renderer.getPixelRatio();
 		setCameraSpherical(
 			CAMERA_CONFIG.distance,
 			CAMERA_CONFIG.elevation,
