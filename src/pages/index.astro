@@ -26,7 +26,11 @@ const popovers = [
 ];
 const projectPrismCount = 18;
 const projectPrismDepth = 0.5 / Math.tan(PROJECT_FACE_ANGLE * Math.PI / 360);
-const navSections = [
+// Temporarily disable the in-page All Projects view; when false, the "All Projects ↗" nav item and PH4 footer
+// strip link out to GitHub repositories instead.
+const SHOW_ALL_PROJECTS_PAGE = false;
+const ALL_PROJECTS_URL = 'https://github.com/techpixel?tab=repositories';
+const navSections: Array<{ id: string; label: string; items: Array<{ id: string; label: string; href?: string }> }> = [
 	{ id: 'home', label: 'Home', items: [] },
 	{
 		id: 'projects',
@@ -36,7 +40,7 @@ const navSections = [
 			{ id: 'midnight', label: 'Midnight' },
 			{ id: 'bloom', label: 'Bloom' },
 			{ id: 'warp', label: 'Warp' },
-			{ id: 'more', label: 'All Projects ↗' },
+			{ id: 'more', label: 'All Projects ↗', ...(SHOW_ALL_PROJECTS_PAGE ? {} : { href: ALL_PROJECTS_URL }) },
 		],
 	},
 	{ id: 'work', label: 'Work', items: [{ id: 'hackclub', label: 'Hack Club' }, { id: 'purduehackers', label: 'Purdue Hackers' }] },
@@ -867,6 +871,7 @@ const wordmarkLift = (i: number) => {
 				z-index: 20;
 				pointer-events: none;
 				transform: translate3d(-9999px, -9999px, 0);
+				transform-origin: top left;
 				will-change: transform;
 			}
 
@@ -877,8 +882,8 @@ const wordmarkLift = (i: number) => {
 				box-sizing: border-box;
 				background: #000000;
 				border: 2px solid #ffffff;
-				border-radius: 8px;
-				padding: 4px;
+				border-radius: 10px;
+				padding: 6px 8px;
 				font-family: 'Allo', -apple-system, BlinkMacSystemFont, sans-serif;
 				font-size: 20px;
 				font-weight: 500;
@@ -905,23 +910,25 @@ const wordmarkLift = (i: number) => {
 				z-index: 25;
 				pointer-events: none;
 				transform: translate3d(-9999px, -9999px, 0);
+				transform-origin: top left;
 				will-change: transform;
 			}
 
+			/* Matches .cursor-pill-badge, with a blurb line underneath (Figma 225:891). */
 			.ph4-popover-surface {
-				width: 388px;
-				max-width: calc(100vw - 24px);
+				width: max-content;
+				max-width: min(440px, calc(100vw - 16px));
 				box-sizing: border-box;
-				background: #ffffff;
-				border: 2px solid #000000;
-				border-radius: 12px;
-				padding: 5px;
+				background: #000000;
+				border: 2px solid #ffffff;
+				border-radius: 10px;
+				padding: 6px 8px;
 				opacity: 0;
-				transform: translateY(-6px) scale(0.97);
-				transform-origin: top center;
+				transform: translateY(4px) scale(0.92);
+				transform-origin: top left;
 				transition:
-					opacity 150ms ease-out,
-					transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+					opacity 120ms ease-out,
+					transform 170ms cubic-bezier(0.22, 1, 0.36, 1);
 			}
 
 			.ph4-popover[data-visible='true'] .ph4-popover-surface {
@@ -932,8 +939,7 @@ const wordmarkLift = (i: number) => {
 			.ph4-popover-copy {
 				display: flex;
 				flex-direction: column;
-				gap: 8px;
-				padding: 8px;
+				gap: 2px;
 				font-family: 'Allo', -apple-system, BlinkMacSystemFont, sans-serif;
 				font-weight: 500;
 			}
@@ -941,15 +947,18 @@ const wordmarkLift = (i: number) => {
 			.ph4-popover-title {
 				margin: 0;
 				font-size: 20px;
-				line-height: normal;
-				color: #000000;
+				line-height: 1.2;
+				color: #ffffff;
+				white-space: nowrap;
 			}
 
 			.ph4-popover-desc {
 				margin: 0;
-				font-size: 12px;
-				line-height: normal;
-				color: #474747;
+				font-family: 'Allo About Regular', 'Allo', -apple-system, BlinkMacSystemFont, sans-serif;
+				font-size: 15px;
+				font-weight: 400;
+				line-height: 1.2;
+				color: #999999;
 			}
 
 			.card-popover {
@@ -1250,7 +1259,18 @@ const wordmarkLift = (i: number) => {
 				</a>
 			</div>
 		</div>
-		<button id="more-projects" type="button" class="more-projects-link">All Projects</button>
+		{SHOW_ALL_PROJECTS_PAGE ? (
+			<button id="more-projects" type="button" class="more-projects-link">All Projects</button>
+		) : (
+			<a
+				id="more-projects"
+				class="more-projects-link"
+				href={ALL_PROJECTS_URL}
+				data-label="Projects"
+				target="_blank"
+				rel="noopener noreferrer"
+			>All Projects ↗</a>
+		)}
 		<nav id="section-nav" class="section-nav" aria-label="Sections">
 			<ul class="section-nav-list">
 				{navSections.map(({ id, label, items }) => (
@@ -1260,7 +1280,11 @@ const wordmarkLift = (i: number) => {
 							<ul class="section-nav-sub">
 								{items.map((item) => (
 									<li>
-										<button type="button" class="section-nav-item" data-nav-id={item.id}>{item.label}</button>
+										{item.href ? (
+											<a class="section-nav-item" data-nav-id={item.id} href={item.href} target="_blank" rel="noopener noreferrer">{item.label}</a>
+										) : (
+											<button type="button" class="section-nav-item" data-nav-id={item.id}>{item.label}</button>
+										)}
 									</li>
 								))}
 							</ul>
@@ -1300,33 +1324,37 @@ const wordmarkLift = (i: number) => {
 				</li>
 			</ul>
 		</nav>
-		<section id="projects-view" class="projects-view" data-open="false" aria-labelledby="projects-title" inert>
-			<h1 id="projects-title" class="projects-title">All Projects</h1>
-			<ul class="projects-list">
-				{allProjects.map(({ id, title, blurb, image, icon }) => (
-					<li class="project-row" data-project={id}>
-						<div class="project-row-copy">
-							<div class="project-row-heading">
-								{icon === 'horizons' && (
-									<img class="project-row-icon" src="/images/projects/horizons-icon.svg" alt="" width="30" height="30" />
-								)}
-								{icon === 'midnight' && (
-									<span class="project-row-icon project-row-icon--midnight">
-										<img src="/images/projects/midnight-icon.svg" alt="" width="25.0174" height="19.3719" />
-									</span>
-								)}
-								<h2 class="project-row-title">{title}</h2>
-							</div>
-							<p class="project-row-blurb">{blurb}</p>
-						</div>
-						<div class="project-row-media">
-							<img src={image} alt={`${title} screenshots`} width="1320" height="796" loading="lazy" />
-						</div>
-					</li>
-				))}
-			</ul>
-		</section>
-		<button id="projects-back" type="button" class="projects-back" data-visible="false" tabindex="-1">← Back</button>
+		{SHOW_ALL_PROJECTS_PAGE && (
+			<>
+				<section id="projects-view" class="projects-view" data-open="false" aria-labelledby="projects-title" inert>
+					<h1 id="projects-title" class="projects-title">All Projects</h1>
+					<ul class="projects-list">
+						{allProjects.map(({ id, title, blurb, image, icon }) => (
+							<li class="project-row" data-project={id}>
+								<div class="project-row-copy">
+									<div class="project-row-heading">
+										{icon === 'horizons' && (
+											<img class="project-row-icon" src="/images/projects/horizons-icon.svg" alt="" width="30" height="30" />
+										)}
+										{icon === 'midnight' && (
+											<span class="project-row-icon project-row-icon--midnight">
+												<img src="/images/projects/midnight-icon.svg" alt="" width="25.0174" height="19.3719" />
+											</span>
+										)}
+										<h2 class="project-row-title">{title}</h2>
+									</div>
+									<p class="project-row-blurb">{blurb}</p>
+								</div>
+								<div class="project-row-media">
+									<img src={image} alt={`${title} screenshots`} width="1320" height="796" loading="lazy" />
+								</div>
+							</li>
+						))}
+					</ul>
+				</section>
+				<button id="projects-back" type="button" class="projects-back" data-visible="false" tabindex="-1">← Back</button>
+			</>
+		)}
 		<div id="site-wordmark-corner" class="site-wordmark-corner" data-open="false">
 		<a id="site-wordmark" class="site-wordmark" href="/" aria-label="Manitej Boorgu, home" aria-hidden="true" tabindex="-1">
 			<svg viewBox="0 0 238.014 40" width="238" height="40" aria-hidden="true">

@@ -1531,6 +1531,8 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 	);
 	helixGroup.add(aboutHeader.mesh);
 	const moreProjectsLink = document.querySelector<HTMLElement>('#more-projects');
+	const projectsViewEl = document.getElementById('projects-view');
+	const projectsBackEl = document.getElementById('projects-back');
 	const ph4Footer = moreProjectsLink
 		? new Ph4FooterOverlay(
 			data.outwardSampler,
@@ -1904,12 +1906,13 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 	let endingWasWanted = false;
 
 	const projectPortals = ([
-		{ id: 'horizons', portal: pj1Horizons, leftPx: PJ1_LEFT_PX, widthPx: PJ1_WIDTH_PX },
-		{ id: 'midnight', portal: pj2Midnight, leftPx: PJ2_LEFT_PX, widthPx: PJ2_WIDTH_PX },
-		{ id: 'bloom', portal: pj3Bloom, leftPx: PJ3_LEFT_PX, widthPx: PJ3_WIDTH_PX },
-		{ id: 'warp', portal: pj4Warp, leftPx: PJ4_LEFT_PX, widthPx: PJ4_WIDTH_PX },
-	] as const).map(({ id, portal, leftPx, widthPx }) => ({
+		{ id: 'horizons', label: 'Horizons', portal: pj1Horizons, leftPx: PJ1_LEFT_PX, widthPx: PJ1_WIDTH_PX },
+		{ id: 'midnight', label: 'Midnight', portal: pj2Midnight, leftPx: PJ2_LEFT_PX, widthPx: PJ2_WIDTH_PX },
+		{ id: 'bloom', label: 'Bloom', portal: pj3Bloom, leftPx: PJ3_LEFT_PX, widthPx: PJ3_WIDTH_PX },
+		{ id: 'warp', label: 'WARP', portal: pj4Warp, leftPx: PJ4_LEFT_PX, widthPx: PJ4_WIDTH_PX },
+	] as const).map(({ id, label, portal, leftPx, widthPx }) => ({
 		id,
+		label,
 		portal,
 		centerAngle: angleAtRibbonPosition(leftPx + widthPx * 0.5),
 	}));
@@ -2142,7 +2145,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 	const POST_SPIRAL_SCROLL = 1.8;
 	const maxScrollAngle = spiralEndAngle + POST_SPIRAL_SCROLL;
 	// Begin sliding up right as DVD2 enters view so fingertips rise immediately over the bottom edge.
-	const handSlideStartAngle = flipDotsBlackoutStartAngle - 0.6;
+	const handSlideStartAngle = flipDotsSectionStartAngle - 0.6;
 	const handSnapStartAngle = spiralEndAngle - 0.25;
 	const handSlideEndAngle = handSnapStartAngle;
 	// Scroll angle -> hand frame, linear between these keys. The turn runs almost to the spiral's end: the hand comes
@@ -2250,7 +2253,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		],
 		scrollToAngle,
 		maxScrollAngle,
-		{ onAllProjects: openAllProjects, beforeJump: closeAllProjects },
+		{ onAllProjects: projectsViewEl ? openAllProjects : undefined, beforeJump: closeAllProjects },
 	);
 	const updateSectionNav = () => sectionNav.update(currentScrollAngle);
 	updateSectionNav();
@@ -2335,6 +2338,17 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 	let popoverTargetY = 0;
 	let popoverGliding = false;
 
+	// Originally designed for an XL monitor (1920x1080+); scale down proportionally on smaller screens.
+	const CURSOR_PILL_DESIGN_VIEWPORT = { width: 1920, height: 1080 } as const;
+	const CURSOR_PILL_MIN_SCALE = 0.6;
+	const cursorPillScale = () => {
+		const raw = Math.min(
+			window.innerWidth / CURSOR_PILL_DESIGN_VIEWPORT.width,
+			window.innerHeight / CURSOR_PILL_DESIGN_VIEWPORT.height,
+		);
+		return Math.min(1, Math.max(CURSOR_PILL_MIN_SCALE, raw));
+	};
+
 	const updateCursorPill = (
 		label: string | null,
 		clientX: number,
@@ -2346,12 +2360,13 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 				cursorBadgeEl.textContent = label;
 				activeCursorLabel = label;
 			}
+			const scale = cursorPillScale();
 			const pad = 8;
-			const pillW = cursorBadgeEl.offsetWidth || 106;
-			const pillH = cursorBadgeEl.offsetHeight || 36;
+			const pillW = (cursorBadgeEl.offsetWidth || 106) * scale;
+			const pillH = (cursorBadgeEl.offsetHeight || 36) * scale;
 			const x = Math.min(clientX + 14, Math.max(pad, window.innerWidth - pillW - pad));
 			const y = Math.min(clientY + 16, Math.max(pad, window.innerHeight - pillH - pad));
-			cursorPillEl.style.transform = `translate3d(${x}px, ${y}px, 0)`;
+			cursorPillEl.style.transform = `translate3d(${x}px, ${y}px, 0) scale(${scale})`;
 			cursorPillEl.dataset.visible = 'true';
 		} else if (activeCursorLabel !== null) {
 			activeCursorLabel = null;
@@ -2501,7 +2516,12 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		projectFlipAnimations = [];
 		projectPopoverMedia?.removeAttribute('data-flipping');
 		if (projectId) {
-			if (!fixedProjectId) updateCardPopover(null, true);
+			if (!fixedProjectId) {
+				updateCardPopover(null, true);
+				dvd2?.clearHover();
+				ph4Portal.setHover(null);
+				ph4Footer?.setHover(false);
+			}
 			for (const still of projectStills ?? []) still.hidden = still.dataset.card !== projectId;
 			const next = projectPopoverIds.indexOf(projectId);
 			const previous = fixedProjectId ? projectPopoverIds.indexOf(fixedProjectId) : -1;
@@ -2604,6 +2624,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			if (activeCursorLabel !== null) {
 				updateCursorPill(activeCursorLabel, e.clientX, e.clientY);
 			}
+			ph4Popover.move(e.clientX, e.clientY);
 			scheduleFrame();
 		}
 	};
@@ -2633,8 +2654,9 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		pointerDownPos = null;
 		if (dist < 5) {
 			const clickArgs = [e.clientX, e.clientY, canvas, camera, occluders] as const;
-			if (e.button === 0 && ph4Footer?.hitTest(...clickArgs)) {
-				openAllProjects();
+			if (e.button === 0 && fixedProjectId === null && ph4Footer?.hitTest(...clickArgs)) {
+				if (projectsViewEl) openAllProjects();
+				else ph4Footer.open();
 				return;
 			}
 			if (
@@ -2734,8 +2756,6 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		}
 		return bez((lo + hi) / 2, y1, y2);
 	};
-	const projectsViewEl = document.getElementById('projects-view');
-	const projectsBackEl = document.getElementById('projects-back');
 	/** Scroll angle the turn covers by the end (radians, forward like scrolling down), set on each open. */
 	let screwTurn = 0;
 	// The ribbon's far end is the coil's lowest point (padded for strips hung off the face). The camera looks down, so the
@@ -2810,7 +2830,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		}
 	}
 	function openAllProjects() {
-		if (allProjectsOpen) return;
+		if (!projectsViewEl || allProjectsOpen) return;
 		// Just past where the coil clears the screen, so almost the whole turn is on screen and the list opens as it
 		// leaves (`coilOffScreen`), with only the easing's last moment playing out behind the fade.
 		if (screwAngle === 0) screwTurn = exitAngle() * SCREW_OVERSHOOT;
@@ -2834,8 +2854,10 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		updateSectionNav();
 		requestRender();
 	}
-	projectsBackEl?.addEventListener('click', closeAllProjects);
-	moreProjectsLink?.addEventListener('click', openAllProjects);
+	if (projectsViewEl) {
+		projectsBackEl?.addEventListener('click', closeAllProjects);
+		moreProjectsLink?.addEventListener('click', openAllProjects);
+	}
 	const onProjectsKey = (e: KeyboardEvent) => {
 		if (e.key === 'Escape' && allProjectsOpen) closeAllProjects();
 	};
@@ -2943,7 +2965,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		if (jumpKey && ph4Portal.revealFor(jumpKey) >= 0.98) dvd2?.completeJump();
 		if (dvd2) edgeMaterial.uniforms.uPh4AxisDepth.value = dvd2.axisDepth(camera);
 		if (ph4Portal.update(dt, (key) => dvd2?.tileBounds(key, canvas, camera) ?? null, (key) => dvd2?.tileIsSliding(key) ?? false)) needsRender = true;
-		ph4Popover.update(coilAway() ? null : ph4Portal.openWindow());
+		ph4Popover.update(coilAway() ? null : ph4Portal.openWindow(), lastPointerPos);
 		const animateGhost = ghostVisible && !reducedMotion;
 		const ghostFrame = Math.floor(ghostClock * GHOST_FPS);
 		if (animateGhost && ghostMaterial.uniforms.time.value !== ghostFrame / GHOST_FPS) {
@@ -2979,14 +3001,18 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		if (pendingHover && !stripeDivider.isHeld && !ph6.isBlockHeld) {
 			const hoverArgs = [pendingHover.x, pendingHover.y, canvas, camera, occluders] as const;
 			const stickerLabel = socialStickers.handlePointerMove(...hoverArgs);
-			const projectHovered = stickerLabel === null &&
-				projectPortals.some(({ portal }) => portal.hitTest(...hoverArgs));
+			const hoveredProject = stickerLabel === null
+				? projectPortals.find(({ portal }) => portal.hitTest(...hoverArgs)) ?? null
+				: null;
+			const projectHovered = hoveredProject !== null;
+			const projectLabel = hoveredProject ? `${hoveredProject.label} ↗` : null;
 			const cardHover = stickerLabel === null && !projectHovered
 				? ph3Cards.handlePointerMove(...hoverArgs)
 				: null;
-			const dvd2Surface = dvd2?.hitTest(...hoverArgs);
+			const dvd2Surface = fixedProjectId === null ? dvd2?.hitTest(...hoverArgs) : null;
+			if (fixedProjectId !== null) dvd2?.clearHover();
 			ph6.hover(...hoverArgs);
-			const footerHovered = ph4Footer?.hitTest(...hoverArgs) === true;
+			const footerHovered = fixedProjectId === null && ph4Footer?.hitTest(...hoverArgs) === true;
 			wordmarkWave.hover(...hoverArgs);
 			ph4Footer?.setHover(footerHovered);
 			const overlayHovered = stickerLabel !== null || projectHovered || cardHover !== null ||
@@ -3009,8 +3035,13 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			const paperLabel = stickerLabel === null && !projectHovered && cardHover === null
 				? paperHoverLabel
 				: null;
+			const footerLabel = footerHovered && moreProjectsLink?.dataset.label
+				? `${moreProjectsLink.dataset.label} ↗`
+				: null;
 			updateCursorPill(
-				performance.now() < copiedUntil ? 'Copied ✓' : (stickerLabel ?? paperLabel),
+				performance.now() < copiedUntil
+					? 'Copied ✓'
+					: (stickerLabel ?? projectLabel ?? footerLabel ?? paperLabel),
 				pendingHover.x,
 				pendingHover.y,
 			);
