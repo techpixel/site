@@ -41,7 +41,9 @@ import { PH4_FOOTER_PX, Ph4FooterOverlay } from './ph4-footer';
 import { Ph4Popover } from './ph4-popover';
 import { Ph4Portal } from './ph4-portal';
 import { DVD2_HOLES_GLSL, DVD2_SECTION_PX, Dvd2FlipDotsOverlay } from './dvd2-flipdots';
-import { PH5_ALBUM_FOCUS_PX, PH5_INTRO_WIDTH_PX, PH5_SECTION_PX, Ph5Overlay } from './ph5';
+import { PH5_INTRO_WIDTH_PX, PH5_SECTION_PX, Ph5Overlay } from './ph5';
+import { PH6_ALBUM_FOCUS_PX, Ph6Overlay } from './ph6';
+import { Ph7Overlay } from './ph7';
 import { DVD3_SECTION_PX, Dvd3MosaicOverlay } from './dvd3-mosaic';
 import { SectionNav } from './section-nav';
 import { PostSpiralLabel } from './dot-pixel-label';
@@ -1463,7 +1465,22 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		projectMaskUniforms,
 		requestRender,
 	);
-	helixGroup.add(ph5.mesh, ph5.group);
+	const ph6 = new Ph6Overlay(
+		data.outwardSampler,
+		COIL_CONFIG.radialThickness,
+		COIL_CONFIG.faceHeight,
+		projectMaskUniforms,
+		ph5.mesh,
+		requestRender,
+	);
+	const ph7 = new Ph7Overlay(
+		data.outwardSampler,
+		COIL_CONFIG.radialThickness,
+		COIL_CONFIG.faceHeight,
+		projectMaskUniforms,
+		requestRender,
+	);
+	helixGroup.add(ph5.mesh, ph6.group, ph7.group);
 	// DVD3, the divider after PH7: a fixed mosaic of bricks.
 	const dvd3 = new Dvd3MosaicOverlay(
 		data.outwardSampler,
@@ -1918,7 +1935,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 	const ph5CenterPx = PH5_SECTION_PX.left + PH5_SECTION_PX.width / 2;
 	const dvd3CenterAngle = angleAfterLastProject(DVD3_SECTION_PX.left + DVD3_SECTION_PX.width / 2);
 	// The bars show the album cover while the stretch from their second half to the album panel faces the camera.
-	const ph5AlbumFocusAngles = [PH5_ALBUM_FOCUS_PX.from, PH5_ALBUM_FOCUS_PX.to].map((px) => angleAfterLastProject(PH5_SECTION_PX.left + px));
+	const ph6AlbumFocusAngles = [PH6_ALBUM_FOCUS_PX.from, PH6_ALBUM_FOCUS_PX.to].map((px) => angleAfterLastProject(PH5_SECTION_PX.left + px));
 	// Scroll angle at which the very end of the ribbon faces the camera.
 	const ribbonEndAngle = ph5CenterAngle +
 		(data.outwardSampler.totalOutwardLength * RIBBON_HEIGHT_PX / COIL_CONFIG.faceHeight - ph5CenterPx) / RIBBON_PX_PER_RAD;
@@ -2528,7 +2545,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			scheduleFrame();
 			return;
 		}
-		if (ph5.handlePointerDown(e, canvas, camera, occluders)) {
+		if (ph6.handlePointerDown(e, canvas, camera, occluders)) {
 			canvas.style.cursor = 'grabbing';
 			pointerDownPos = null;
 			return;
@@ -2553,7 +2570,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			scheduleFrame();
 			return;
 		}
-		if (ph5.handlePointerDrag(e)) {
+		if (ph6.handlePointerDrag(e)) {
 			canvas.style.cursor = 'grabbing';
 			return;
 		}
@@ -2574,7 +2591,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			scheduleFrame();
 			return;
 		}
-		if (ph5.handlePointerRelease(e.pointerId, canvas)) {
+		if (ph6.handlePointerRelease(e.pointerId, canvas)) {
 			pendingHover = { x: e.clientX, y: e.clientY };
 			scheduleFrame();
 			return;
@@ -2611,18 +2628,18 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 	const onPointerCancel = (e: PointerEvent) => {
 		stripeDivider.handlePointerRelease(e.pointerId, canvas);
 		flipDots.handlePointerRelease(e.pointerId, canvas);
-		ph5.handlePointerRelease(e.pointerId, canvas);
+		ph6.handlePointerRelease(e.pointerId, canvas);
 		dvd3.handlePointerRelease(e.pointerId, canvas);
 		pointerDownPos = null;
 		canvas.style.cursor = '';
 	};
 
 	const onPointerLeave = () => {
-		if (stripeDivider.isHeld || ph5.isBlockHeld) return;
+		if (stripeDivider.isHeld || ph6.isBlockHeld) return;
 		pendingHover = null;
 		lastPointerPos = null;
 		endingAnim.clearHover();
-		ph5.clearHover();
+		ph6.clearHover();
 		wordmarkWave.clearHover();
 		needsRender = true;
 		ph3Papers.clearHover();
@@ -2915,12 +2932,14 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		flipDots.setLooping(flipDotsVisible);
 		flipDots.setBlackout((currentScrollAngle - flipDotsBlackoutStartAngle) * RIBBON_PX_PER_RAD / DVD2_SECTION_PX.width);
 		if (flipDots.update()) needsRender = true;
-		ph5.setOnScreen(ph5OnScreen);
-		ph5.setAlbumFocus(currentScrollAngle >= ph5AlbumFocusAngles[0] && currentScrollAngle <= ph5AlbumFocusAngles[1]);
-		ph5.setScroll((currentScrollAngle - ph5CenterAngle) * RIBBON_PX_PER_RAD);
-		ph5.setAlbumScroll((currentScrollAngle - (ph5AlbumFocusAngles[0] + ph5AlbumFocusAngles[1]) / 2) * RIBBON_PX_PER_RAD);
-		ph5.setWind(scrollRadPerSec);
-		if (ph5.update(dt)) needsRender = true;
+		ph6.setOnScreen(ph5OnScreen);
+		ph6.setAlbumFocus(currentScrollAngle >= ph6AlbumFocusAngles[0] && currentScrollAngle <= ph6AlbumFocusAngles[1]);
+		ph6.setScroll((currentScrollAngle - ph5CenterAngle) * RIBBON_PX_PER_RAD);
+		ph6.setAlbumScroll((currentScrollAngle - (ph6AlbumFocusAngles[0] + ph6AlbumFocusAngles[1]) / 2) * RIBBON_PX_PER_RAD);
+		ph6.setWind(scrollRadPerSec);
+		if (ph6.update(dt)) needsRender = true;
+		ph7.setOnScreen(ph5OnScreen);
+		if (ph7.update(dt)) needsRender = true;
 		dvd3.setOnScreen(dvd3OnScreen);
 		dvd3.setFocus((currentScrollAngle - dvd3CenterAngle) * RIBBON_PX_PER_RAD);
 		if (dvd3.update(dt)) needsRender = true;
@@ -2933,7 +2952,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			arrowsScrollActive = scrollActive;
 			needsRender = true;
 		}
-		if (pendingHover && !stripeDivider.isHeld && !ph5.isBlockHeld) {
+		if (pendingHover && !stripeDivider.isHeld && !ph6.isBlockHeld) {
 			const hoverArgs = [pendingHover.x, pendingHover.y, canvas, camera, occluders] as const;
 			const stickerLabel = socialStickers.handlePointerMove(...hoverArgs);
 			const projectHovered = stickerLabel === null &&
@@ -2942,7 +2961,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 				? ph3Cards.handlePointerMove(...hoverArgs)
 				: null;
 			const dvd2Surface = dvd2?.hitTest(...hoverArgs);
-			ph5.hover(...hoverArgs);
+			ph6.hover(...hoverArgs);
 			const footerHovered = ph4Footer?.hitTest(...hoverArgs) === true;
 			wordmarkWave.hover(...hoverArgs);
 			ph4Footer?.setHover(footerHovered);
@@ -2950,7 +2969,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 				Boolean(dvd2Surface) || footerHovered || flipDots.hitTest(...hoverArgs) !== null || ph3Papers.hitTest(...hoverArgs) ||
 				dvd3.hitTest(...hoverArgs) !== null;
 			// DVD1's stripes and PH6's striped block can both be grabbed.
-			const blockHovered = ph5.blockHovered(...hoverArgs);
+			const blockHovered = ph6.blockHovered(...hoverArgs);
 			const stripesHovered =
 				!overlayHovered && (stripeDivider.handleHover(...hoverArgs) || blockHovered);
 			const ribbonHovered =
@@ -3178,7 +3197,8 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			arrowsScrollActive ||
 			Math.abs(targetScrollAngle - currentScrollAngle) > 1e-6 ||
 			popoverGliding ||
-			ph5.isAnimating ||
+			ph6.isAnimating ||
+			ph7.isAnimating ||
 			dvd3.isAnimating ||
 			wordmarkWave.needsAnimation(waveVisible) ||
 			headlineDotMatrix.isAnimating ||
@@ -3269,6 +3289,8 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		dvd2?.dispose();
 		flipDots.dispose();
 		ph5.dispose();
+		ph6.dispose();
+		ph7.dispose();
 		dvd3.dispose();
 		ph4Portal.dispose();
 		ph4Popover.hide();

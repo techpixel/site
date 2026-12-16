@@ -18,7 +18,9 @@ import { PH4_SECTION_PX } from './ph4-bento';
 import { PH4_FOOTER_PX } from './ph4-footer';
 import { DVD2_BACKSIDE_SWATCHES, DVD2_GRID, DVD2_SECTION_PX, DVD2_SWATCH_X } from './dvd2-flipdots';
 import { DVD3_GRID, DVD3_SECTION_PX } from './dvd3-mosaic';
-import { drawTextBlock, loadImage as loadPh5Image, paintPh6Backside, paintPh7Backside, PH5_BIO, PH5_INTRO_WIDTH_PX, PH5_PHOTO, PH5_SECTION_PX, PH6_BACKSIDE_CODE_URL } from './ph5';
+import { drawTextBlock, loadImage as loadPh5Image, PH5_BIO, PH5_INTRO_WIDTH_PX, PH5_PHOTO, PH5_SECTION_PX } from './ph5';
+import { paintPh6Backside, PH6_BACKSIDE_CODE_URL } from './ph6';
+import { paintPh7Backside } from './ph7';
 import { PJ4_LEFT_PX, PJ4_WIDTH_PX } from './pj4-warp';
 import {
 	PH1_WIDTH_PX,
@@ -611,7 +613,7 @@ export class BacksideOverlay {
 	}
 
 	// Figma 166:1541 (PH5 backside), mirrored behind PH5: the self-portrait's slot outlined and the bio in black; then
-	// PH6's (166:1544) and PH7's (205:153), drawn by ph5.ts once their fonts and the Spotify code have loaded. The rest is white.
+	// PH6's (166:1544, ph6.ts) and PH7's (205:153, ph7.ts), drawn once their fonts and the Spotify code have loaded. The rest is white.
 	private paintPh5(code: HTMLImageElement | null = null, fontsReady = false) {
 		const { canvas, texture, widthPx, heightPx } = this.ph5;
 		const ctx = canvas.getContext('2d');

@@ -1,0 +1,211 @@
+import * as THREE from 'three';
+import { type ProjectMaskUniforms } from './horizons-mask';
+import {
+	buildRibbonCanvasStrip,
+	drawTextBlock,
+	FONT_FAMILY,
+	line,
+	loadImage,
+	PH5_SECTION_PX,
+	type TextBlock,
+} from './ph5';
+import { PH6_LEFT_PX, PH6_WIDTH_PX } from './ph6';
+import { RIBBON_HEIGHT_PX, type OutwardSurfaceSampler } from './ribbon-content';
+
+// PH7 (Figma 165:1368, 772px wide): "Random Photos of Friends" over a row of five photo slots, right after PH6 (the
+// favourite things and the album) on the same strip. It's a carousel of three sets of five photos, one set per word.
+// Every PERIOD_S the row sweeps up in a continuous left-to-right wave: each tile rises out of the top of the frame,
+// over the heading, as the next set's tile rises into its slot from below the frame. The heading fades to black as the
+// wave starts and fades back in with the next word ("Friends" -> "Food" -> "Cities") as the tiles over it clear. It all
+// sits on its own strip, repainted only while it moves.
+export const PH7_LEFT_PX = PH6_LEFT_PX + PH6_WIDTH_PX;
+/** Figma's content frame (166:1469), which clips the tiles: 24px in from the sides, 16px from the top and bottom. */
+const PH7_FRAME = { x: PH7_LEFT_PX + 24, y: 16, w: 712, h: 168 } as const;
+const PH7_HEADING_TEXT = 'Random Photos of';
+const PH7_WORDS = ['Friends', 'Food', 'Cities'] as const;
+/** The heading, with the word one space after "of". */
+const ph7Heading = (word: string): TextBlock => ({
+	x: PH7_FRAME.x,
+	top: PH7_FRAME.y,
+	width: 400,
+	color: '#fff',
+	paras: [line(20, `${PH7_HEADING_TEXT} ${word}`)],
+});
+// The slots hang 32px under the heading's top and fill the frame's width, 8px apart.
+const PH7_SLOTS = { x: PH7_FRAME.x, y: PH7_FRAME.y + 32, size: 136, pitch: 144, count: 5, radius: 9.739 } as const;
+/** Each word's five photos (null until it's in: the slot shows that set's placeholder grey instead). */
+const PH7_PHOTOS: readonly (readonly (string | null)[])[] = PH7_WORDS.map(() => Array<string | null>(PH7_SLOTS.count).fill(null));
+const PH7_PLACEHOLDERS = ['#d9d9d9', '#b8b8b8', '#979797'] as const;
+const PH7_PHOTO_URLS = PH7_PHOTOS.flat().filter((url): url is string => url !== null);
+const PH7_CAROUSEL = {
+	periodS: 5,
+	/** One tile's rise (eased in and out), and the tight delay from one tile to the next so all five move together as
+	 * one continuous left-to-right wave rather than one by one. */
+	moveS: 0.85,
+	staggerS: 0.065,
+	/** How far a tile rises: the frame's height, so the leaving tile clears the top and the arriving one starts below. */
+	travelPx: PH7_FRAME.h,
+	/** The heading fades to black as the wave begins (finishing before the first tile reaches it), and fades back in
+	 * with the next word as the leaving tiles sweep past it so it emerges right behind them. */
+	fadeOutS: 0.18,
+	fadeInS: 0.28,
+	/** Fraction of a tile's rise at which the next heading starts fading in behind the leaving tile. */
+	fadeInClearFrac: 0.48,
+} as const;
+/** From the start of the wave to the last tile settling. */
+const PH7_MOVE_TOTAL_S = PH7_CAROUSEL.moveS + (PH7_SLOTS.count - 1) * PH7_CAROUSEL.staggerS;
+const PH7_FONT = `500 20px "${FONT_FAMILY}", -apple-system, BlinkMacSystemFont, sans-serif`;
+const PH7_STRIP_SCALE = 2;
+const easeInOutCubic = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
+
+/** One tile: the set's photo for this slot, cropped to a square, or the set's placeholder grey. */
+function drawPh7Tile(ctx: CanvasRenderingContext2D, x: number, y: number, set: number, slot: number, images: Map<string, HTMLImageElement | null>) {
+	const { size, radius } = PH7_SLOTS;
+	const url = PH7_PHOTOS[set][slot];
+	const photo = url ? images.get(url) : undefined;
+	ctx.save();
+	ctx.beginPath();
+	ctx.roundRect(x, y, size, size, radius);
+	if (!photo) {
+		ctx.fillStyle = PH7_PLACEHOLDERS[set];
+		ctx.fill();
+	} else {
+		ctx.clip();
+		const k = size / Math.min(photo.naturalWidth, photo.naturalHeight);
+		const [w, h] = [photo.naturalWidth * k, photo.naturalHeight * k];
+		ctx.drawImage(photo, x + (size - w) / 2, y + (size - h) / 2, w, h);
+	}
+	ctx.restore();
+}
+
+// PH7's backside (Figma 205:153): all three headings stacked in black, 42px apart, and the five slots outlined in 4px
+// black, on white.
+const PH7_BACK_LINE_PITCH = 42;
+const PH7_BACK_BORDER = 4;
+/** Paints PH7's backside, in section px and unmirrored, over a white ground. */
+export function paintPh7Backside(ctx: CanvasRenderingContext2D) {
+	PH7_WORDS.forEach((word, i) => drawTextBlock(ctx, { ...ph7Heading(word), top: PH7_FRAME.y + i * PH7_BACK_LINE_PITCH }, '#000000'));
+	const { x, y, size, pitch, count, radius } = PH7_SLOTS;
+	const inset = PH7_BACK_BORDER / 2;
+	ctx.strokeStyle = '#000000';
+	ctx.lineWidth = PH7_BACK_BORDER;
+	ctx.beginPath();
+	for (let i = 0; i < count; i++) ctx.roundRect(x + i * pitch + inset, y + inset, size - PH7_BACK_BORDER, size - PH7_BACK_BORDER, radius - inset);
+	ctx.stroke();
+}
+
+export class Ph7Overlay {
+	readonly group = new THREE.Group();
+	private readonly strip: { mesh: THREE.Mesh; canvas: HTMLCanvasElement; texture: THREE.CanvasTexture; dispose: () => void };
+	private readonly images = new Map<string, HTMLImageElement | null>();
+	private readonly reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+	private disposed = false;
+	private onScreen = false;
+	private ready = false;
+	private setIndex = 0;
+	private clock = 0;
+
+	constructor(
+		sampler: OutwardSurfaceSampler,
+		radialThickness: number,
+		faceHeight: number,
+		maskUniforms: ProjectMaskUniforms,
+		private readonly requestRender: () => void,
+	) {
+		const forwardIsRight = sampler.sampleAtOutwardArc(PH5_SECTION_PX.left * (faceHeight / RIBBON_HEIGHT_PX)).forwardIsRight;
+		this.strip = buildRibbonCanvasStrip(
+			sampler,
+			PH5_SECTION_PX,
+			forwardIsRight,
+			PH7_FRAME,
+			PH7_STRIP_SCALE,
+			radialThickness,
+			faceHeight,
+			maskUniforms,
+		);
+		this.group.add(this.strip.mesh);
+
+		void Promise.all([
+			document.fonts.load(`500 14px "${FONT_FAMILY}"`).catch(() => []),
+			...PH7_PHOTO_URLS.map((url) => loadImage(url).then((image) => this.images.set(url, image))),
+		]).then(() => {
+			if (this.disposed) return;
+			this.ready = true;
+			this.paint();
+			this.requestRender();
+		});
+	}
+
+	get isAnimating() {
+		return this.onScreen && !this.reducedMotion;
+	}
+
+	setOnScreen(onScreen: boolean) {
+		this.onScreen = onScreen;
+	}
+
+	/** One frame of the carousel: hold, then sweep the tiles up; true when it needs repainting. */
+	update(dt: number): boolean {
+		if (!this.onScreen || this.reducedMotion || !this.ready) return false;
+		this.clock += dt;
+		const hold = PH7_CAROUSEL.periodS - PH7_MOVE_TOTAL_S;
+		if (this.clock < hold) return false;
+		if (this.clock >= PH7_CAROUSEL.periodS) {
+			this.setIndex = (this.setIndex + 1) % PH7_WORDS.length;
+			this.clock = 0;
+		}
+		this.paint();
+		return true;
+	}
+
+	/**
+	 * PH7's frame: the heading, then the tiles over it, clipped to the frame. The heading fades to black as the wave
+	 * starts; each slot's tile from the current set rises out of the top as the next set's rises in from below; once the
+	 * last tile crossing the heading clears it, the heading fades back in with the next word.
+	 */
+	private paint() {
+		const { canvas, texture } = this.strip;
+		const ctx = canvas.getContext('2d')!;
+		ctx.setTransform(1, 0, 0, 1, 0, 0);
+		ctx.clearRect(0, 0, canvas.width, canvas.height);
+		if (!this.ready) return;
+		ctx.setTransform(PH7_STRIP_SCALE, 0, 0, PH7_STRIP_SCALE, -PH7_FRAME.x * PH7_STRIP_SCALE, 0);
+		const cur = this.setIndex;
+		const next = (cur + 1) % PH7_WORDS.length;
+		const { fadeOutS, fadeInS, fadeInClearFrac, moveS, staggerS } = PH7_CAROUSEL;
+		// Time since the wave started (negative while holding).
+		const t = this.clock - (PH7_CAROUSEL.periodS - PH7_MOVE_TOTAL_S);
+		const rise = (slot: number) => easeInOutCubic(THREE.MathUtils.clamp((t - slot * staggerS) / moveS, 0, 1));
+		// The last slot whose tile crosses the heading (at its widest word), and when that leaving tile clears it.
+		ctx.font = PH7_FONT;
+		const headingW = Math.max(...PH7_WORDS.map((word) => ctx.measureText(`${PH7_HEADING_TEXT} ${word}`).width));
+		const lastCover = Math.min(Math.floor(headingW / PH7_SLOTS.pitch), PH7_SLOTS.count - 1);
+		const fadeInAt = lastCover * staggerS + moveS * fadeInClearFrac;
+		const shown = t < fadeInAt
+			? 1 - easeInOutCubic(THREE.MathUtils.clamp(t / fadeOutS, 0, 1))
+			: easeInOutCubic(THREE.MathUtils.clamp((t - fadeInAt) / fadeInS, 0, 1));
+		if (shown > 0) {
+			ctx.globalAlpha = shown;
+			drawTextBlock(ctx, ph7Heading(PH7_WORDS[t < fadeOutS ? cur : next]));
+			ctx.globalAlpha = 1;
+		}
+		ctx.save();
+		ctx.beginPath();
+		ctx.rect(PH7_FRAME.x, PH7_FRAME.y, PH7_FRAME.w, PH7_FRAME.h);
+		ctx.clip();
+		const { x, y, pitch, count } = PH7_SLOTS;
+		for (let slot = 0; slot < count; slot++) {
+			const lift = rise(slot) * PH7_CAROUSEL.travelPx;
+			const tileX = x + slot * pitch;
+			if (lift < PH7_CAROUSEL.travelPx) drawPh7Tile(ctx, tileX, y - lift, cur, slot, this.images);
+			if (lift > 0) drawPh7Tile(ctx, tileX, y + PH7_CAROUSEL.travelPx - lift, next, slot, this.images);
+		}
+		ctx.restore();
+		texture.needsUpdate = true;
+	}
+
+	dispose() {
+		this.disposed = true;
+		this.strip.dispose();
+	}
+}
