@@ -1,0 +1,99 @@
+// The corner wordmark's about card (Figma lLPGIMZ7pCCwwsWLF4vL7p 207:177 -> 207:192). Pointing at the name, or at the
+// coil anywhere in the corner's trigger area (207:177) where the coil has nothing to hover, or tabbing onto the name,
+// grows the black card out from behind it. The coil comes first: the trigger area takes no pointer of its own, and
+// over a sticker, card, stripe or anything else the coil reacts to, the card stays shut. Once open it stays while the
+// pointer is over the card, folding back shortly after it leaves (or on Escape / focus moving out). onOpen runs each
+// time it goes from closed to open (the letter sweep).
+const CLOSE_DELAY_MS = 160;
+// The card's grow/shrink (index.astro's .site-wordmark-panel transition).
+const SHRINK_MS = 420;
+// Figma 207:177 is 433 x 210 around a 36.5px-tall name; the site's name is 40px, so 3.5px taller.
+const TRIGGER = { width: 433, height: 214 } as const;
+// The open card: its 510 x 224 fill plus the 4px white border outside it on the right and bottom.
+const CARD = { width: 514, height: 228 } as const;
+
+const within = (x: number, y: number, box: { width: number; height: number }) =>
+	x >= 0 && y >= 0 && x < box.width && y < box.height;
+
+export interface WordmarkAbout {
+	/** Where the coil's own hover landed this frame, and whether it found something there to react to. */
+	coilHover(x: number, y: number, coilBusy: boolean): void;
+	dispose(): void;
+}
+
+export function initWordmarkAbout(corner: HTMLElement, link: HTMLElement, onOpen?: () => void): WordmarkAbout {
+	const hover = matchMedia('(hover: hover)').matches;
+	let closeTimer = 0;
+	let settleTimer = 0;
+
+	const isOpen = () => corner.dataset.open === 'true';
+	const stayOpen = () => {
+		window.clearTimeout(closeTimer);
+		closeTimer = 0;
+	};
+	const setOpen = (open: boolean) => {
+		stayOpen();
+		// Only once the wordmark itself has faded in (and isn't hidden behind All Projects).
+		const next = open && link.dataset.visible === 'true';
+		if (next && !isOpen()) onOpen?.();
+		corner.dataset.open = String(next);
+		// data-active spans the shrink too, so the footer wave's colour flip waits until the card is fully away.
+		window.clearTimeout(settleTimer);
+		if (next) corner.dataset.active = 'true';
+		else settleTimer = window.setTimeout(() => (corner.dataset.active = 'false'), SHRINK_MS);
+	};
+	const closeSoon = () => {
+		if (!isOpen() || closeTimer) return;
+		// A click leaves focus on the link; only keyboard focus (focus-visible) holds the card open.
+		if (corner.querySelector(':focus-visible')) return;
+		closeTimer = window.setTimeout(() => setOpen(false), CLOSE_DELAY_MS);
+	};
+
+	// Straight onto the name (or the open card, which sits over the coil) always opens it.
+	const onEnter = () => setOpen(true);
+	// Leaving is by geometry, not by element, since the card is still growing over the coil as it opens.
+	const onMove = (e: PointerEvent) => {
+		if (!isOpen()) return;
+		if (within(e.clientX, e.clientY, CARD)) stayOpen();
+		else closeSoon();
+	};
+	const onPageLeave = () => closeSoon();
+	const onFocusIn = () => setOpen(true);
+	const onFocusOut = (e: FocusEvent) => {
+		if (e.relatedTarget instanceof Node && corner.contains(e.relatedTarget)) return;
+		if (!corner.matches(':hover')) closeSoon();
+	};
+	const onKey = (e: KeyboardEvent) => {
+		if (e.key !== 'Escape' || !isOpen()) return;
+		setOpen(false);
+		if (corner.contains(document.activeElement)) (document.activeElement as HTMLElement).blur();
+	};
+
+	if (hover) {
+		corner.addEventListener('pointerenter', onEnter);
+		window.addEventListener('pointermove', onMove, { passive: true });
+		document.documentElement.addEventListener('pointerleave', onPageLeave);
+	}
+	corner.addEventListener('focusin', onFocusIn);
+	corner.addEventListener('focusout', onFocusOut);
+	window.addEventListener('keydown', onKey);
+
+	return {
+		coilHover(x, y, coilBusy) {
+			if (!hover || isOpen() || coilBusy) return;
+			if (within(x, y, TRIGGER)) setOpen(true);
+		},
+		dispose() {
+			stayOpen();
+			window.clearTimeout(settleTimer);
+			corner.dataset.active = 'false';
+			corner.removeEventListener('pointerenter', onEnter);
+			window.removeEventListener('pointermove', onMove);
+			document.documentElement.removeEventListener('pointerleave', onPageLeave);
+			corner.removeEventListener('focusin', onFocusIn);
+			corner.removeEventListener('focusout', onFocusOut);
+			window.removeEventListener('keydown', onKey);
+			corner.dataset.open = 'false';
+		},
+	};
+}

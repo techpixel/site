@@ -53,7 +53,9 @@ const allProjects = [
 	{ id: 'bloom', title: 'Bloom', blurb: 'Bloom project.', image: '/images/bloom/preview.webp', icon: null },
 	{ id: 'warp', title: 'Warp', blurb: 'Warp project.', image: '/images/warp/preview.webp', icon: null },
 ];
-// Corner wordmark letters (one absolute M/C/Z path each). Hovering the wordmark sweeps a lift across the letters
+// The about card the corner wordmark opens into (Figma lLPGIMZ7pCCwwsWLF4vL7p 207:192, without its Speak tabs).
+const WORDMARK_BIO = 'I’m a designer and programmer who makes things for the heck of it.';
+// Corner wordmark letters (one absolute M/C/Z path each). Opening the about card sweeps a lift across the letters
 // left to right (conical-helix): each pushes further along the wave, letters sitting below the curve's midline
 // dropping and letters above it rising, by more the closer they are to a peak.
 const WORDMARK_LIFT_PX = 4;
@@ -78,7 +80,7 @@ const wordmarkHit = (() => {
 	const bottom = Math.max(...wordmarkLetters.map((l) => l.y + l.h)) + WORDMARK_HIT_PAD_Y;
 	return { x: left, y: top, width: right - left, height: bottom - top };
 })();
-// Where each letter's centre sits along the name, 0 (M) to 1 (u): the hover sweep starts letters by this, so the lift
+// Where each letter's centre sits along the name, 0 (M) to 1 (u): the sweep starts letters by this, so the lift
 // travels at one steady speed, word gap included, like a cursor gliding across.
 const wordmarkCentersX = wordmarkLetters.map((l) => l.x + l.w / 2);
 const wordmarkSweepAt = (i: number) =>
@@ -505,17 +507,114 @@ const wordmarkLift = (i: number) => {
 			}
 
 			/* As the footer wave crosses each glyph, preserve its ink on white and reverse it on black. */
-			body[data-footer-wave] :is(.section-nav, .site-wordmark) {
+			/* Not while the about panel is open: its white letters already sit on their own black. */
+			/* The wordmark corner only while its card is fully away (data-active, set by wordmark-about). */
+			body[data-footer-wave] :is(.section-nav, .site-wordmark-corner:not([data-active='true'])) {
 				filter: invert(1);
 				mix-blend-mode: difference;
 			}
 
-			.site-wordmark {
-				display: block;
+			/* Figma lLPGIMZ7pCCwwsWLF4vL7p 207:177 -> 207:192: hovering the corner wordmark grows a black about card out
+			   from behind it. The corner itself takes no pointer, so the coil keeps its trigger area (wordmark-about);
+			   only the link, and the card once open, sit over it. */
+			.site-wordmark-corner {
 				position: fixed;
+				top: 0;
+				left: 0;
+				z-index: 15;
+				pointer-events: none;
+			}
+
+			/* Grows from the wordmark's own box (its 24px margin all round) to the full card. The 4px border sits outside
+			   the fill (Figma's outside stroke): off-screen past the top and left edges, so the black runs flush into the
+			   corner and the white edge shows only on the right and bottom. */
+			/* A layer over the black name: the black card with its own white name grows out of the top-left corner (and
+			   shrinks back into it), uncovering the white name and copy as it goes. The 4px border sits outside the fill
+			   (Figma's outside stroke), off-screen past the top and left edges. It takes no pointer; the name below it
+			   still does, and the guard below takes the rest of the open card off the coil. */
+			.site-wordmark-panel {
+				position: absolute;
+				top: -4px;
+				left: -4px;
+				z-index: 2;
+				box-sizing: content-box;
+				width: 0;
+				height: 0;
+				background-color: #000000;
+				border: 4px solid #ffffff;
+				overflow: hidden;
+				pointer-events: none;
+				visibility: hidden;
+				transition:
+					width 420ms cubic-bezier(0.22, 1, 0.36, 1),
+					height 420ms cubic-bezier(0.22, 1, 0.36, 1),
+					visibility 0s linear 420ms;
+			}
+
+			.site-wordmark-corner[data-open='true'] .site-wordmark-panel {
+				/* Figma's 247 less the 27px tab row it no longer has, plus the site's 4px-taller name. */
+				width: 510px;
+				height: 224px;
+				visibility: visible;
+				transition:
+					width 420ms cubic-bezier(0.22, 1, 0.36, 1),
+					height 420ms cubic-bezier(0.22, 1, 0.36, 1);
+			}
+
+			/* The white name, exactly over the black one. */
+			.site-wordmark-ink {
+				position: absolute;
 				top: 24px;
 				left: 24px;
-				z-index: 15;
+				display: block;
+				width: 238.014px;
+				height: 40px;
+				overflow: visible;
+			}
+
+			.site-wordmark-ink path {
+				fill: #ffffff;
+			}
+
+			/* Under the name: the open card's whole area (border included), so the coil beneath it gets no pointer. */
+			.site-wordmark-guard {
+				position: absolute;
+				top: 0;
+				left: 0;
+				width: 514px;
+				height: 228px;
+				pointer-events: none;
+			}
+
+			.site-wordmark-corner[data-open='true'] .site-wordmark-guard {
+				pointer-events: auto;
+			}
+
+			.site-wordmark-about {
+				position: absolute;
+				top: 88px;
+				left: 24px;
+				width: 462px;
+				font-family: 'Allo About', 'Allo', -apple-system, BlinkMacSystemFont, sans-serif;
+				font-weight: 500;
+				line-height: normal;
+				-webkit-font-smoothing: antialiased;
+			}
+
+			.site-wordmark-bio {
+				margin: 0;
+				font-size: 20px;
+				color: #ffffff;
+				word-break: break-word;
+			}
+
+			/* Above the guard, so it keeps its click and cursor while the card is open; under the card's layer. */
+			.site-wordmark {
+				display: block;
+				position: absolute;
+				top: 24px;
+				left: 24px;
+				z-index: 1;
 				pointer-events: none;
 				opacity: 0;
 				/* As long as the banner's shrink (MORPH.durationMs). */
@@ -538,13 +637,9 @@ const wordmarkLift = (i: number) => {
 				transition: transform 380ms cubic-bezier(0.34, 1.56, 0.64, 1);
 			}
 
-			/* The glyphs' painted shapes start the hover sweep; the still box behind them takes the click and cursor. */
+			/* The still box behind the letters takes the hover, click and cursor; the glyphs themselves take none. */
 			.site-wordmark-hit {
 				pointer-events: none;
-			}
-
-			.site-wordmark[data-visible='true'] .site-wordmark-letter path {
-				pointer-events: visiblePainted;
 			}
 
 			.site-wordmark[data-visible='true'] .site-wordmark-hit {
@@ -561,7 +656,7 @@ const wordmarkLift = (i: number) => {
 				border-radius: 4px;
 			}
 
-			/* conical-helix sweeps this across the letters, left to right, each time the wordmark is hovered. */
+			/* conical-helix sweeps this across the letters, left to right, each time the about card opens. */
 			.site-wordmark-letter.is-swept path {
 				transform: translateY(var(--lift));
 			}
@@ -717,7 +812,7 @@ const wordmarkLift = (i: number) => {
 				}
 			}
 
-			.projects-view[data-open='true'] ~ .site-wordmark {
+			.projects-view[data-open='true'] ~ .site-wordmark-corner {
 				display: none;
 			}
 
@@ -1113,6 +1208,8 @@ const wordmarkLift = (i: number) => {
 				.projects-back,
 				.site-wordmark,
 				.site-wordmark-letter path,
+				.site-wordmark-panel,
+				.site-wordmark-about,
 				.section-nav,
 				.section-nav-section,
 				.section-nav-item,
@@ -1228,6 +1325,7 @@ const wordmarkLift = (i: number) => {
 			</ul>
 		</section>
 		<button id="projects-back" type="button" class="projects-back" data-visible="false" tabindex="-1">← Back</button>
+		<div id="site-wordmark-corner" class="site-wordmark-corner" data-open="false">
 		<a id="site-wordmark" class="site-wordmark" href="/" aria-label="Manitej Boorgu, home" aria-hidden="true" tabindex="-1">
 			<svg viewBox="0 0 238.014 40" width="238" height="40" aria-hidden="true">
 				<rect class="site-wordmark-hit" {...wordmarkHit} fill="transparent" />
@@ -1238,6 +1336,20 @@ const wordmarkLift = (i: number) => {
 				))}
 			</svg>
 		</a>
+		<div class="site-wordmark-guard" aria-hidden="true"></div>
+		<div class="site-wordmark-panel">
+			<svg class="site-wordmark-ink" viewBox="0 0 238.014 40" width="238" height="40" aria-hidden="true">
+				{wordmarkLetters.map((l, i) => (
+					<g class="site-wordmark-letter" style={`--lift: ${wordmarkLift(i)}px`}>
+						<path d={l.d} />
+					</g>
+				))}
+			</svg>
+			<div class="site-wordmark-about">
+				<p class="site-wordmark-bio">{WORDMARK_BIO}</p>
+			</div>
+		</div>
+		</div>
 		<div id="ph4-popover" class="ph4-popover" data-visible="false" aria-hidden="true">
 			<div class="ph4-popover-surface">
 				<div class="ph4-popover-copy">
