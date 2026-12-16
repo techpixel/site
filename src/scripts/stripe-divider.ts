@@ -47,7 +47,7 @@ export const DVD1_WINDOW_PX = {
 // Panel 0 starts flipping Black -> Stripes when the 3rd panel enters, cascading
 // smoothly across all 23 panels with a slow, critically damped spring (always settles 100% flush).
 const SCROLL_CHOREO = {
-	revealLeadRad: 1,
+	revealLeadRad: 0.85,
 	revealStaggerRad: 0.084, // Matches ~97px panel angular pitch along the helix
 	revealSpringOmega: 5.4, // Critically damped spring frequency (rad/s; ~950ms velvety 180-deg flip)
 	revealMaxSpeedup: 3, // Spring frequency multiplier at/above fastScrollRadPerSec
@@ -64,8 +64,7 @@ const SCROLL_CHOREO = {
 	firstArrowTriggerPanel: 6,
 	exitLeadPanels: 2,
 } as const;
-// A group of panels near the camera starts on stripes, then cascades to black as scrolling begins.
-const RESTING_FLIPPED_COUNT = 6;
+// Panels from the front of the turn onward start on stripes, then cascade to black as scrolling begins.
 const RESTING_UNFLIP_RAD = 0.95;
 
 // Heavy grab-and-fling stripe physics ported from main:src/components/Sidebar.astro
@@ -463,7 +462,7 @@ export class StripeDividerOverlay {
 		this.restingFlippedFrom = THREE.MathUtils.clamp(
 			Math.round((frontTurn - dividerStartAngle) / SCROLL_CHOREO.revealStaggerRad),
 			0,
-			PANEL.count - RESTING_FLIPPED_COUNT,
+			PANEL.count - 1,
 		);
 		this.reducedMotion =
 			typeof matchMedia === 'function' &&
@@ -596,7 +595,7 @@ export class StripeDividerOverlay {
 	}
 
 	private isRestingPanel(index: number): boolean {
-		return index >= this.restingFlippedFrom && index < this.restingFlippedFrom + RESTING_FLIPPED_COUNT;
+		return index >= this.restingFlippedFrom;
 	}
 
 	get isHeld(): boolean {
