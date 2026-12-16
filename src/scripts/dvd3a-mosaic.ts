@@ -3,7 +3,7 @@ import { PROJECT_MOSAIC_MASKS_GLSL, type ProjectMaskUniforms } from './horizons-
 import { PH5_SECTION_PX } from './ph5';
 import { buildRibbonStripGeometry, RIBBON_HEIGHT_PX, type OutwardSurfaceSampler } from './ribbon-content';
 
-// Figma DVD3 (151:845): a 1703px divider right after PH7, a grid of square bricks on black, each one of Figma's brick
+// Figma DVD3A (151:845): a 1703px divider right after PH7, a grid of square bricks on black, each one of Figma's brick
 // tiles: pink (151:847), slate (151:852) or peach (the Sample Shutter's front, 156:878), with a 2px black border and an
 // arrow in a darker shade of its colour. The bricks are real 3D blocks on the face, with flat #1c1c1c sides.
 // Like Figma's bricks, which are windows onto moving colour, they show a roving gradient: pink, slate and peach, over
@@ -11,7 +11,7 @@ import { buildRibbonStripGeometry, RIBBON_HEIGHT_PX, type OutwardSurfaceSampler 
 // blocks sit flush except where wave fronts, full-height ridges rolling right, push them out, and where the blocks
 // facing the camera rise into a tall chevron ridge that follows the scroll; toward both ends of the strip it all eases down
 // to flush. Every brick is a push button.
-export const DVD3_SECTION_PX = { left: PH5_SECTION_PX.left + PH5_SECTION_PX.width, width: 1703 } as const;
+export const DVD3A_SECTION_PX = { left: PH5_SECTION_PX.left + PH5_SECTION_PX.width, width: 1703 } as const;
 
 const GRID = { x: 4, y: 4, pitch: 32.13, size: 27, border: 2 } as const;
 const BRICKS = {
@@ -21,7 +21,7 @@ const BRICKS = {
 } as const;
 const KINDS = ['c', 'p', 'b'] as const;
 /** The bricks' grid in section px, also for the backside (Figma 205:168: white squares on black behind each brick). */
-export const DVD3_GRID = { x: GRID.x, y: GRID.y, pitch: GRID.pitch, size: GRID.size, cols: 53, rows: 6 } as const;
+export const DVD3A_GRID = { x: GRID.x, y: GRID.y, pitch: GRID.pitch, size: GRID.size, cols: 53, rows: 6 } as const;
 // The arrow: Allo at 24px, centred on the brick 1px right of its middle, as Figma sets it.
 const ARROW_FONT = '500 24px "Allo About", -apple-system, BlinkMacSystemFont, sans-serif';
 const ARROW_DX = 1;
@@ -69,7 +69,7 @@ const BUMP_FIELD = { count: 4, width: [440, 580], height: [8, 13], speed: 180 } 
 // Each row of bricks takes the fronts a little differently: lagging by up to LAG_PX behind or ahead, and standing out
 // SCALE times as far, both drifting over their own DRIFT_S seconds; drawn at random per row, seeded.
 const ROW_VARIANCE = { lagPx: 70, scale: [0.6, 1.3], driftS: [4, 9] } as const;
-const ROWS = Array.from({ length: DVD3_GRID.rows }, (_, row) => ({
+const ROWS = Array.from({ length: DVD3A_GRID.rows }, (_, row) => ({
 	lagPhase: 2 * Math.PI * brickHash(row, 301),
 	scalePhase: 2 * Math.PI * brickHash(row, 302),
 	driftS: lerp(ROW_VARIANCE.driftS, brickHash(row, 303)),
@@ -134,7 +134,7 @@ const SIDE_COLOR = '#1c1c1c';
 /** A hex colour as a raw sRGB vector (a THREE.Color in a ShaderMaterial comes out dark). */
 const srgbVector = (hex: string) => new THREE.Vector3(...[1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255));
 
-export class Dvd3MosaicOverlay {
+export class Dvd3aMosaicOverlay {
 	/** The black ground the blocks stand on. */
 	readonly mesh: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
 	readonly tiles: THREE.InstancedMesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
@@ -165,7 +165,7 @@ export class Dvd3MosaicOverlay {
 		maskUniforms: ProjectMaskUniforms,
 		private readonly requestRender: () => void,
 	) {
-		const { left, width } = DVD3_SECTION_PX;
+		const { left, width } = DVD3A_SECTION_PX;
 		const worldPerPx = faceHeight / RIBBON_HEIGHT_PX;
 		const ground = new THREE.ShaderMaterial({
 			vertexShader: /* glsl */ `
@@ -196,7 +196,7 @@ export class Dvd3MosaicOverlay {
 		// A block: the brick's square, z from 0 (on the face) to 1 (scaled to its extrusion in the shader).
 		const size = GRID.size * worldPerPx;
 		const geometry = new THREE.BoxGeometry(size, size, 1).translate(0, 0, 0.5);
-		const count = DVD3_GRID.cols * DVD3_GRID.rows;
+		const count = DVD3A_GRID.cols * DVD3A_GRID.rows;
 		// Per block: its middle in section px.
 		const tileAttr = new THREE.InstancedBufferAttribute(new Float32Array(count * 2), 2);
 		geometry.setAttribute('aTile', tileAttr);
@@ -217,7 +217,7 @@ export class Dvd3MosaicOverlay {
 				uniform float uFocusX;
 				${GRADIENT_GLSL}
 				uniform vec4 uBumps[${BUMPS.length}];
-				uniform vec2 uRows[${DVD3_GRID.rows}];
+				uniform vec2 uRows[${DVD3A_GRID.rows}];
 				uniform float uBumpProfile[${BUMP_PROFILE.length}];
 				uniform float uPeakMax;
 				uniform vec3 uPeak;
@@ -232,7 +232,7 @@ export class Dvd3MosaicOverlay {
 					// same all the way down it.
 					// Each row's own lag and scale (uRows).
 					int row = int(floor((aTile.y - ${GRID.y.toFixed(1)}) / ${GRID.pitch.toFixed(2)}));
-					vec2 rowVariance = uRows[clamp(row, 0, ${DVD3_GRID.rows - 1})];
+					vec2 rowVariance = uRows[clamp(row, 0, ${DVD3A_GRID.rows - 1})];
 					float bumps = 0.0;
 					for (int i = 0; i < ${BUMPS.length}; i++) {
 						float along = (aTile.x + rowVariance.x - uBumps[i].x) / uBumps[i].z;
@@ -247,7 +247,7 @@ export class Dvd3MosaicOverlay {
 					float offRidge = abs(aTile.x - uFocusX + uPeak.y * abs(aTile.y - uPeak.z)) / uPeak.x;
 					float peak = pow(max(1.0 - offRidge, 0.0), 2.0);
 					// Flush at both ends of the strip, easing up from them.
-					float edges = smoothstep(0.0, ${EDGE_FADE_PX.toFixed(1)}, aTile.x) * smoothstep(0.0, ${EDGE_FADE_PX.toFixed(1)}, ${DVD3_SECTION_PX.width.toFixed(1)} - aTile.x);
+					float edges = smoothstep(0.0, ${EDGE_FADE_PX.toFixed(1)}, aTile.x) * smoothstep(0.0, ${EDGE_FADE_PX.toFixed(1)}, ${DVD3A_SECTION_PX.width.toFixed(1)} - aTile.x);
 					// Pushed in as far as it's pressed (or, springing back past rest, out a little further).
 					float depth = (bumps + peak * uPeakMax) * edges * (1.0 - min(aPress, 1.0)) * uWorldPerPx;
 					vPress = clamp(aPress, 0.0, 1.0);
@@ -325,8 +325,8 @@ export class Dvd3MosaicOverlay {
 			return sample.center.clone().addScaledVector(sample.U, halfA).addScaledVector(sample.upDir, halfB - yPx * worldPerPx);
 		};
 		const anchor = new THREE.Matrix4();
-		for (let row = 0; row < DVD3_GRID.rows; row++) {
-			for (let col = 0; col < DVD3_GRID.cols; col++) {
+		for (let row = 0; row < DVD3A_GRID.rows; row++) {
+			for (let col = 0; col < DVD3A_GRID.cols; col++) {
 				const cx = GRID.x + col * GRID.pitch + GRID.size / 2;
 				const cy = GRID.y + row * GRID.pitch + GRID.size / 2;
 				const right = point(cx + 1, cy).sub(point(cx - 1, cy)).normalize();
@@ -334,7 +334,7 @@ export class Dvd3MosaicOverlay {
 				up.addScaledVector(right, -up.dot(right)).normalize();
 				const out = new THREE.Vector3().crossVectors(right, up).normalize();
 				anchor.makeBasis(right, up, out).setPosition(point(cx, cy));
-				const i = row * DVD3_GRID.cols + col;
+				const i = row * DVD3A_GRID.cols + col;
 				this.tiles.setMatrixAt(i, anchor);
 				this.anchors[i] = anchor.clone();
 				tileAttr.setXY(i, cx, cy);
@@ -372,14 +372,14 @@ export class Dvd3MosaicOverlay {
 		this.atlasTexture.needsUpdate = true;
 	}
 
-	/** Tell the overlay whether DVD3 is on screen; the gradient only moves while it is. */
+	/** Tell the overlay whether DVD3A is on screen; the gradient only moves while it is. */
 	setOnScreen(onScreen: boolean) {
 		this.onScreen = onScreen;
 	}
 
-	/** Tell the overlay how far (ribbon px) the point facing the camera is past DVD3's middle; the peak sits there. */
+	/** Tell the overlay how far (ribbon px) the point facing the camera is past DVD3A's middle; the peak sits there. */
 	setFocus(px: number) {
-		this.tiles.material.uniforms.uFocusX.value = DVD3_SECTION_PX.width / 2 + (this.forwardIsRight ? px : -px);
+		this.tiles.material.uniforms.uFocusX.value = DVD3A_SECTION_PX.width / 2 + (this.forwardIsRight ? px : -px);
 	}
 
 	get isAnimating() {
@@ -424,7 +424,7 @@ export class Dvd3MosaicOverlay {
 		const { uniforms } = this.tiles.material;
 		const x = this.tilePx[i * 2];
 		const y = this.tilePx[i * 2 + 1];
-		const row = Math.min(DVD3_GRID.rows - 1, Math.max(0, Math.floor((y - GRID.y) / GRID.pitch)));
+		const row = Math.min(DVD3A_GRID.rows - 1, Math.max(0, Math.floor((y - GRID.y) / GRID.pitch)));
 		const rowVariance: THREE.Vector2 = uniforms.uRows.value[row];
 		let bumps = 0;
 		for (const bump of uniforms.uBumps.value as THREE.Vector4[]) {
@@ -437,7 +437,7 @@ export class Dvd3MosaicOverlay {
 		bumps *= rowVariance.y;
 		const peak: THREE.Vector3 = uniforms.uPeak.value;
 		const offRidge = Math.abs(x - uniforms.uFocusX.value + peak.y * Math.abs(y - peak.z)) / peak.x;
-		const edges = THREE.MathUtils.smoothstep(x, 0, EDGE_FADE_PX) * THREE.MathUtils.smoothstep(DVD3_SECTION_PX.width - x, 0, EDGE_FADE_PX);
+		const edges = THREE.MathUtils.smoothstep(x, 0, EDGE_FADE_PX) * THREE.MathUtils.smoothstep(DVD3A_SECTION_PX.width - x, 0, EDGE_FADE_PX);
 		const extrusion = (bumps + Math.max(1 - offRidge, 0) ** 2 * uniforms.uPeakMax.value) * edges;
 		return extrusion * (1 - Math.min(this.press.at[i], 1));
 	}

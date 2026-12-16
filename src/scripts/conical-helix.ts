@@ -42,7 +42,6 @@ import { DVD2_HOLES_GLSL, DVD2_SECTION_PX, Dvd2FlipDotsOverlay } from './dvd2-fl
 import { PH5_INTRO_WIDTH_PX, PH5_SECTION_PX, Ph5Overlay } from './ph5';
 import { PH6_ALBUM_FOCUS_PX, Ph6Overlay } from './ph6';
 import { Ph7Overlay } from './ph7';
-import { DVD3_SECTION_PX, Dvd3MosaicOverlay } from './dvd3-mosaic';
 import { SectionNav } from './section-nav';
 import { PostSpiralLabel } from './dot-pixel-label';
 import { CHAR_LIFT, CHAR_SWIPE, DotPixelLabelAnimator } from './dot-pixel-label-animation';
@@ -1495,15 +1494,6 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		requestRender,
 	);
 	helixGroup.add(ph5.mesh, ph6.group, ph7.group);
-	// DVD3, the divider after PH7: a fixed mosaic of bricks.
-	const dvd3 = new Dvd3MosaicOverlay(
-		data.outwardSampler,
-		COIL_CONFIG.radialThickness,
-		COIL_CONFIG.faceHeight,
-		projectMaskUniforms,
-		requestRender,
-	);
-	helixGroup.add(dvd3.mesh, dvd3.tiles);
 	const projectsHeader = new SectionHeaderOverlay(
 		{
 			label: 'PROJECTS',
@@ -1927,7 +1917,6 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 	const flipDotsBlackoutStartAngle = flipDotsCenterAngle - flipDotsBlackoutSpan / 2;
 	const ph5CenterAngle = angleAtRibbonPosition(PH5_SECTION_PX.left + PH5_SECTION_PX.width / 2);
 	const ph5CenterPx = PH5_SECTION_PX.left + PH5_SECTION_PX.width / 2;
-	const dvd3CenterAngle = angleAtRibbonPosition(DVD3_SECTION_PX.left + DVD3_SECTION_PX.width / 2);
 	// The bars show the album cover while the stretch from their second half to the album panel faces the camera.
 	const ph6AlbumFocusAngles = [PH6_ALBUM_FOCUS_PX.from, PH6_ALBUM_FOCUS_PX.to].map((px) => angleAtRibbonPosition(PH5_SECTION_PX.left + px));
 	// Scroll angle at which the very end of the ribbon faces the camera.
@@ -2593,12 +2582,6 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			pointerDownPos = null;
 			return;
 		}
-		// DVD3's bricks are push buttons.
-		if (dvd3.handlePointerDown(e, canvas, camera, occluders)) {
-			pointerDownPos = null;
-			scheduleFrame();
-			return;
-		}
 		pointerDownPos = { x: e.clientX, y: e.clientY };
 	};
 
@@ -2631,10 +2614,6 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 
 	const onPointerUp = (e: PointerEvent) => {
 		if (flipDots.handlePointerRelease(e.pointerId, canvas)) return;
-		if (dvd3.handlePointerRelease(e.pointerId, canvas)) {
-			scheduleFrame();
-			return;
-		}
 		if (ph6.handlePointerRelease(e.pointerId, canvas)) {
 			pendingHover = { x: e.clientX, y: e.clientY };
 			scheduleFrame();
@@ -2674,7 +2653,6 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		stripeDivider.handlePointerRelease(e.pointerId, canvas);
 		flipDots.handlePointerRelease(e.pointerId, canvas);
 		ph6.handlePointerRelease(e.pointerId, canvas);
-		dvd3.handlePointerRelease(e.pointerId, canvas);
 		pointerDownPos = null;
 		canvas.style.cursor = '';
 	};
@@ -2730,7 +2708,6 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 	let dvd2Visible = false;
 	let flipDotsVisible = false;
 	let ph5OnScreen = false;
-	let dvd3OnScreen = false;
 	// "View all projects" turns the coil the way scrolling forward does until its last turn has climbed out of the top of
 	// the screen; then the All Projects list (Figma 125:2) fades in. Scrolling orbits the camera and lowers it along the
 	// thread; here the coil itself turns and rises by the same pitch, so the spiral holds its shape while its ribbon runs
@@ -2957,8 +2934,6 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			}
 			ph5OnScreen = frustum.intersectsObject(ph5.mesh)
 				&& Math.abs(currentScrollAngle - ph5CenterAngle) < Math.PI / 2 + PH5_SECTION_PX.width / 2 / RIBBON_PX_PER_RAD;
-			dvd3OnScreen = frustum.intersectsObject(dvd3.mesh)
-				&& Math.abs(currentScrollAngle - dvd3CenterAngle) < Math.PI / 2 + DVD3_SECTION_PX.width / 2 / RIBBON_PX_PER_RAD;
 		}
 		// A sliding column the pointer is over finishes its slide once the portal covers it, so the jump stays hidden.
 		const jumpKey = dvd2?.pendingJumpKey;
@@ -2986,9 +2961,6 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		if (ph6.update(dt)) needsRender = true;
 		ph7.setOnScreen(ph5OnScreen);
 		if (ph7.update(dt)) needsRender = true;
-		dvd3.setOnScreen(dvd3OnScreen);
-		dvd3.setFocus((currentScrollAngle - dvd3CenterAngle) * RIBBON_PX_PER_RAD);
-		if (dvd3.update(dt)) needsRender = true;
 		if (wordmarkWave.update(now, waveVisible)) needsRender = true;
 		syncWordmarkClip();
 
@@ -3017,8 +2989,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			wordmarkWave.hover(...hoverArgs);
 			ph4Footer?.setHover(footerHovered);
 			const overlayHovered = stickerLabel !== null || projectHovered || cardHover !== null ||
-				Boolean(dvd2Surface) || footerHovered || flipDots.hitTest(...hoverArgs) !== null || ph3Papers.hitTest(...hoverArgs) ||
-				dvd3.hitTest(...hoverArgs) !== null;
+				Boolean(dvd2Surface) || footerHovered || flipDots.hitTest(...hoverArgs) !== null || ph3Papers.hitTest(...hoverArgs);
 			// DVD1's stripes and PH6's striped block can both be grabbed.
 			const blockHovered = ph6.blockHovered(...hoverArgs);
 			const stripesHovered =
@@ -3255,7 +3226,6 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			popoverGliding ||
 			ph6.isAnimating ||
 			ph7.isAnimating ||
-			dvd3.isAnimating ||
 			wordmarkWave.needsAnimation(waveVisible) ||
 			headlineDotMatrix.isAnimating ||
 			scrollHint.needsAnimation(waveVisible) ||
@@ -3347,7 +3317,6 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		ph5.dispose();
 		ph6.dispose();
 		ph7.dispose();
-		dvd3.dispose();
 		ph4Portal.dispose();
 		ph4Popover.hide();
 		for (const { portal } of projectPortals) portal.dispose();
