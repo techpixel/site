@@ -9,11 +9,20 @@ const CLOSE_DELAY_MS = 160;
 const SHRINK_MS = 420;
 // Figma 207:177 is 433 x 210 around a 36.5px-tall name; the site's name is 40px, so 3.5px taller.
 const TRIGGER = { width: 433, height: 214 } as const;
-// The open card: its 510 x 224 fill plus the 4px white border outside it on the right and bottom.
-const CARD = { width: 514, height: 228 } as const;
+// The open card: its 510 x 224 fill plus the 1px white border outside it on the right and bottom.
+const CARD = { width: 511, height: 225 } as const;
+// Originally designed for an XL monitor (1920x1080+); scale down proportionally on smaller screens.
+const DESIGN_VIEWPORT = { width: 1920, height: 1080 } as const;
+const MIN_SCALE = 0.6;
 
-const within = (x: number, y: number, box: { width: number; height: number }) =>
-	x >= 0 && y >= 0 && x < box.width && y < box.height;
+const computeScale = () => {
+	const raw = Math.min(window.innerWidth / DESIGN_VIEWPORT.width, window.innerHeight / DESIGN_VIEWPORT.height);
+	const clamped = Math.min(1, Math.max(MIN_SCALE, raw));
+	return Math.min(clamped, window.innerWidth / CARD.width);
+};
+
+const within = (x: number, y: number, box: { width: number; height: number }, scale: number) =>
+	x >= 0 && y >= 0 && x < box.width * scale && y < box.height * scale;
 
 export interface WordmarkAbout {
 	/** Where the coil's own hover landed this frame, and whether it found something there to react to. */
@@ -25,6 +34,13 @@ export function initWordmarkAbout(corner: HTMLElement, link: HTMLElement, onOpen
 	const hover = matchMedia('(hover: hover)').matches;
 	let closeTimer = 0;
 	let settleTimer = 0;
+	let scale = 1;
+
+	const syncScale = () => {
+		scale = computeScale();
+		corner.style.setProperty('--wordmark-scale', String(scale));
+	};
+	syncScale();
 
 	const isOpen = () => corner.dataset.open === 'true';
 	const stayOpen = () => {
@@ -54,7 +70,7 @@ export function initWordmarkAbout(corner: HTMLElement, link: HTMLElement, onOpen
 	// Leaving is by geometry, not by element, since the card is still growing over the coil as it opens.
 	const onMove = (e: PointerEvent) => {
 		if (!isOpen()) return;
-		if (within(e.clientX, e.clientY, CARD)) stayOpen();
+		if (within(e.clientX, e.clientY, CARD, scale)) stayOpen();
 		else closeSoon();
 	};
 	const onPageLeave = () => closeSoon();
@@ -77,11 +93,12 @@ export function initWordmarkAbout(corner: HTMLElement, link: HTMLElement, onOpen
 	corner.addEventListener('focusin', onFocusIn);
 	corner.addEventListener('focusout', onFocusOut);
 	window.addEventListener('keydown', onKey);
+	window.addEventListener('resize', syncScale, { passive: true });
 
 	return {
 		coilHover(x, y, coilBusy) {
 			if (!hover || isOpen() || coilBusy) return;
-			if (within(x, y, TRIGGER)) setOpen(true);
+			if (within(x, y, TRIGGER, scale)) setOpen(true);
 		},
 		dispose() {
 			stayOpen();
@@ -93,6 +110,8 @@ export function initWordmarkAbout(corner: HTMLElement, link: HTMLElement, onOpen
 			corner.removeEventListener('focusin', onFocusIn);
 			corner.removeEventListener('focusout', onFocusOut);
 			window.removeEventListener('keydown', onKey);
+			window.removeEventListener('resize', syncScale);
+			corner.style.removeProperty('--wordmark-scale');
 			corner.dataset.open = 'false';
 		},
 	};
