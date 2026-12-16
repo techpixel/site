@@ -20,14 +20,14 @@ const navSections = [
 			{ id: 'midnight', label: 'Midnight' },
 			{ id: 'bloom', label: 'Bloom' },
 			{ id: 'warp', label: 'Warp' },
-			{ id: 'more', label: 'More Projects ↗' },
+			{ id: 'more', label: 'All Projects ↗' },
 		],
 	},
 	{ id: 'personal', label: 'Personal', items: [] },
 ];
 // The Purdue Hackers webring at the foot of the nav (Figma 166:2294): previous member, the ring's home, next member.
 const WEBRING = 'https://ring.purduehackers.com';
-// Figma 125:2: the All Projects view the coil turns away to reveal. Midnight's blurb is Horizons' copy in Figma for now;
+// Figma 166:2299: the All Projects view the coil turns away to reveal. Midnight's blurb is Horizons' copy in Figma for now;
 // Bloom and Warp aren't in the frame yet, so they reuse their PJ popover art and have no icon or real copy.
 const HORIZONS_BLURB = 'Horizons was a series of 6 hackathons around the world in San Francisco, Sydney, Berlin, Singapore, Toronto, and Cairo! We had 50 organizers and 350 attendees across all events. 650 teens worked for over 23,000 hours on over 1,700 approved technical projects as a part of Horizons.';
 const allProjects = [
@@ -422,7 +422,7 @@ const wordmarkLift = (i: number) => {
 				transform: translateY(var(--lift));
 			}
 
-			/* Figma 125:2: the All Projects list, revealed once the coil has turned out of the top of the screen. */
+			/* Figma 166:2299: the All Projects list, revealed once the coil has turned out of the top of the screen. */
 			.projects-view {
 				position: fixed;
 				inset: 0;
@@ -445,40 +445,56 @@ const wordmarkLift = (i: number) => {
 				transition: opacity 420ms ease-out;
 			}
 
+			.projects-title,
+			.projects-list {
+				width: min(1218px, calc(100% - 280px));
+				margin-inline: auto;
+				box-sizing: border-box;
+			}
+
+			.projects-title {
+				margin-block: 72px 20px;
+				padding-inline: 20px;
+				font: 500 48px/58px 'Allo Nav', 'Allo', sans-serif;
+			}
+
 			.projects-list {
 				display: flex;
 				flex-direction: column;
-				gap: 28.8px;
-				width: min(954px, calc(100% - 2 * 143px));
-				margin: 0 auto;
-				padding: 92px 0;
+				gap: 20px;
+				margin-block: 0;
+				padding: 0 0 60px;
 				list-style: none;
 			}
 
 			.project-row {
-				display: flex;
-				gap: 8px;
-				align-items: flex-start;
-				border-radius: 12px;
-				background: #ffffff;
+				display: grid;
+				grid-template-columns: minmax(0, 455.2fr) minmax(0, 702.8fr);
+				align-items: start;
+				padding: 20px;
+				gap: 20px;
+				border-radius: 18px;
+				background: #faf7f4;
 				font-family: 'Allo Nav', 'Allo', -apple-system, BlinkMacSystemFont, sans-serif;
 				font-weight: 500;
 				-webkit-font-smoothing: antialiased;
 			}
 
+			.project-row[data-project='midnight'] {
+				background: #faf5f5;
+			}
+
 			.project-row-copy {
 				display: flex;
-				flex: 0 1 420px;
 				box-sizing: border-box;
 				flex-direction: column;
-				gap: 8px;
+				gap: 10px;
 				min-width: 0;
-				padding: 8px;
 			}
 
 			.project-row-heading {
 				display: flex;
-				gap: 8px;
+				gap: 10px;
 				align-items: center;
 			}
 
@@ -487,21 +503,23 @@ const wordmarkLift = (i: number) => {
 				flex-shrink: 0;
 				display: block;
 				box-sizing: border-box;
-				width: 30px;
-				height: 30px;
+				width: 37.5px;
+				height: 37.5px;
 			}
 
 			.project-row-icon--midnight {
 				overflow: clip;
-				border: 1px solid #000000;
-				border-radius: 7.2px;
+				border-radius: 9px;
+				box-shadow: inset 0 0 0 1.25px #000;
 				background: #f24b4b;
 			}
 
 			.project-row-icon--midnight img {
 				position: absolute;
-				top: 4.91px;
-				left: 1.92px;
+				top: 6px;
+				left: 3px;
+				width: 31.3px;
+				height: auto;
 				display: block;
 				max-width: none;
 			}
@@ -511,25 +529,24 @@ const wordmarkLift = (i: number) => {
 				min-width: 0;
 				margin: 0;
 				font: inherit;
-				font-size: 24px;
+				font-size: 30px;
 				line-height: normal;
 				color: #000000;
 			}
 
 			.project-row-blurb {
 				margin: 0;
-				font-size: 16px;
-				line-height: 20.114px;
+				font-size: 20px;
+				line-height: 25.14px;
 				color: #474747;
 			}
 
 			.project-row-media {
-				flex: 0 1 526px;
 				box-sizing: border-box;
-				aspect-ratio: 526 / 317;
+				width: 100%;
+				aspect-ratio: 702.8 / 420;
 				overflow: hidden;
-				border: 1px solid #000000;
-				border-radius: 4.47px;
+				border-radius: 8px;
 			}
 
 			.project-row-media img {
@@ -539,28 +556,36 @@ const wordmarkLift = (i: number) => {
 				object-fit: cover;
 			}
 
-			@media (max-width: 900px) {
-				.projects-list {
-					width: calc(100% - 32px);
-					padding: 96px 0 48px;
-				}
-
+			@media (max-width: 1000px) {
 				.project-row {
-					flex-direction: column;
-				}
-
-				.project-row-copy,
-				.project-row-media {
-					flex-basis: auto;
-					width: 100%;
+					grid-template-columns: minmax(0, 1fr);
 				}
 			}
 
-			/* Under the corner wordmark, 20px below it as in Figma 136:578. */
+			@media (max-width: 720px) {
+				.projects-title,
+				.projects-list {
+					width: calc(100% - 32px);
+				}
+				.projects-title {
+					font-size: 36px;
+					line-height: 1.2;
+				}
+			}
+
+			.projects-view[data-open='true'] ~ .site-wordmark {
+				display: none;
+			}
+
+			body:has(.projects-view[data-open='true']) .section-nav {
+				bottom: 0;
+				left: 20px;
+			}
+
 			.projects-back {
 				position: fixed;
-				top: 84px;
-				left: 25px;
+				top: 20px;
+				left: 20px;
 				z-index: 15;
 				margin: 0;
 				padding: 0;
@@ -1011,10 +1036,11 @@ const wordmarkLift = (i: number) => {
 				</li>
 			</ul>
 		</nav>
-		<section id="projects-view" class="projects-view" data-open="false" aria-label="All projects" inert>
+		<section id="projects-view" class="projects-view" data-open="false" aria-labelledby="projects-title" inert>
+			<h1 id="projects-title" class="projects-title">All Projects</h1>
 			<ul class="projects-list">
-				{allProjects.map(({ title, blurb, image, icon }) => (
-					<li class="project-row">
+				{allProjects.map(({ id, title, blurb, image, icon }) => (
+					<li class="project-row" data-project={id}>
 						<div class="project-row-copy">
 							<div class="project-row-heading">
 								{icon === 'horizons' && (
