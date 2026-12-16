@@ -859,6 +859,7 @@ const wordmarkLift = (i: number) => {
 				position: relative;
 				grid-area: 1 / 2;
 				aspect-ratio: 526 / 317;
+				overflow: clip;
 				container-type: inline-size;
 			}
 
@@ -881,26 +882,21 @@ const wordmarkLift = (i: number) => {
 				display: grid;
 				grid-template-columns: repeat(var(--prism-count), minmax(0, 1fr));
 				height: 100%;
-				perspective: 900px;
 				--prism-width: calc(100cqw / var(--prism-count));
 				--prism-bleed: 1px;
 				--prism-depth: calc(var(--prism-width) * var(--prism-depth-factor));
 			}
 
+			.project-popover-column {
+				overflow: clip;
+				perspective: 900px;
+			}
+
 			.project-popover-prism {
+				height: 100%;
 				position: relative;
 				transform-style: preserve-3d;
 				translate: 0 0 calc(-1 * var(--prism-depth));
-				transform: rotateY(var(--prism-rotation, 0deg));
-			}
-
-			.project-popover-billboard[data-direction] .project-popover-prism {
-				transition: transform 520ms cubic-bezier(0.4, 0, 0.2, 1);
-				transition-delay: calc(var(--prism-column) * 8ms);
-			}
-
-			.project-popover-billboard[data-direction='backward'] .project-popover-prism {
-				transition-delay: calc((var(--prism-count) - 1 - var(--prism-column)) * 8ms);
 			}
 
 			.project-popover-prism-face {
@@ -949,8 +945,7 @@ const wordmarkLift = (i: number) => {
 				.section-nav-webring a,
 				.cursor-pill-badge,
 				.card-popover-surface,
-				.card-popover[data-position='viewport'] .card-popover-panel,
-				.project-popover-billboard[data-direction] .project-popover-prism {
+				.card-popover[data-position='viewport'] .card-popover-panel {
 					transition: none;
 				}
 				.card-popover-surface.is-swapping .card-popover-copy,
@@ -1096,12 +1091,14 @@ const wordmarkLift = (i: number) => {
 							))}
 							<div class="project-popover-billboard" aria-hidden="true" style={`--prism-count: ${projectPrismCount}; --prism-depth-factor: ${projectPrismDepth}`}>
 								{Array.from({ length: projectPrismCount }, (_, column) => (
-									<div class="project-popover-prism" style={`--prism-column: ${column}`}>
-										{cards.map(([cardId, card], face) => (
-											<div class="project-popover-prism-face" style={`--face-rotation: ${face * PROJECT_FACE_ANGLE}deg`}>
-												<img data-card={cardId} src={card.imageSrc} alt="" />
-											</div>
-										))}
+									<div class="project-popover-column" style={`--prism-column: ${column}`}>
+										<div class="project-popover-prism">
+											{cards.map(([cardId, card], face) => (
+												<div class="project-popover-prism-face" style={`--face-rotation: ${face * PROJECT_FACE_ANGLE}deg`}>
+													<img data-card={cardId} src={card.imageSrc} alt="" />
+												</div>
+											))}
+										</div>
 									</div>
 								))}
 							</div>

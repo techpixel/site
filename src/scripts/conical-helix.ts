@@ -2102,14 +2102,14 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 	const projectPopoverEl = document.getElementById('project-popover');
 	const projectPopoverPanels = projectPopoverEl?.querySelectorAll<HTMLElement>('.card-popover-panel');
 	const projectPopoverMedia = projectPopoverEl?.querySelector<HTMLElement>('.project-popover-media');
-	const projectBillboard = projectPopoverMedia?.querySelector<HTMLElement>('.project-popover-billboard');
+	const projectPrisms = projectPopoverMedia?.querySelectorAll<HTMLElement>('.project-popover-prism');
 	const projectStills = projectPopoverMedia?.querySelectorAll<HTMLImageElement>('.project-popover-still');
 	const projectPopoverIds = Object.keys(FIXED_PROJECT_POPOVERS);
 	const reducedMotion =
 		typeof matchMedia === 'function' &&
 		matchMedia('(prefers-reduced-motion: reduce)').matches;
 	let fixedProjectId: FixedProjectId | null = null;
-	let projectFlip = 0;
+	let projectFlipAnimations: Animation[] = [];
 	let activePopoverId: CardPopoverHover['id'] | null = null;
 	let popoverVisible = false;
 	let popoverHideTimer: number | null = null;
@@ -2251,26 +2251,37 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 
 	const updateFixedProjectPopover = (projectId: FixedProjectId | null) => {
 		if (projectId === fixedProjectId || !projectPopoverEl || !projectPopoverPanels) return;
+		const interrupted = projectFlipAnimations.length > 0;
+		for (const animation of projectFlipAnimations) animation.cancel();
+		projectFlipAnimations = [];
+		projectPopoverMedia?.removeAttribute('data-flipping');
 		if (projectId) {
 			if (!fixedProjectId) updateCardPopover(null, true);
-			if (projectBillboard && projectPopoverMedia && projectStills) {
-				const flip = ++projectFlip;
-				const nextFace = projectPopoverIds.indexOf(projectId);
-				if (fixedProjectId) {
-					const previousFace = projectPopoverIds.indexOf(fixedProjectId);
-					projectBillboard.dataset.direction = nextFace > previousFace ? 'forward' : 'backward';
-				} else {
-					delete projectBillboard.dataset.direction;
-				}
-				projectBillboard.style.setProperty('--prism-rotation', `${nextFace * -PROJECT_FACE_ANGLE}deg`);
-				for (const still of projectStills) still.hidden = still.dataset.card !== projectId;
-				const animations = projectBillboard.getAnimations({ subtree: true });
-				projectPopoverMedia.toggleAttribute('data-flipping', animations.length > 0);
-				if (animations.length > 0) {
-					void Promise.allSettled(animations.map((animation) => animation.finished)).then(() => {
-						if (projectFlip === flip) projectPopoverMedia.removeAttribute('data-flipping');
-					});
-				}
+			for (const still of projectStills ?? []) still.hidden = still.dataset.card !== projectId;
+			const next = projectPopoverIds.indexOf(projectId);
+			const previous = fixedProjectId ? projectPopoverIds.indexOf(fixedProjectId) : -1;
+			// Fast scrolling can interrupt a turn or skip a project. Land on its still immediately.
+			if (projectPrisms && previous >= 0 && Math.abs(next - previous) === 1 && !interrupted && !reducedMotion) {
+				const animations = Array.from(projectPrisms, (prism, column) => prism.animate(
+					[
+						{ transform: `rotateY(${-previous * PROJECT_FACE_ANGLE}deg)` },
+						{ transform: `rotateY(${-next * PROJECT_FACE_ANGLE}deg)` },
+					],
+					{
+						duration: 520,
+						delay: (next > previous ? column : projectPrisms.length - 1 - column) * 8,
+						easing: 'cubic-bezier(0.4, 0, 0.2, 1)',
+						fill: 'both',
+					},
+				));
+				projectFlipAnimations = animations;
+				projectPopoverMedia?.setAttribute('data-flipping', '');
+				void Promise.allSettled(animations.map((animation) => animation.finished)).then(() => {
+					if (projectFlipAnimations !== animations) return;
+					projectPopoverMedia?.removeAttribute('data-flipping');
+					for (const animation of animations) animation.cancel();
+					projectFlipAnimations = [];
+				});
 			}
 			projectPopoverMedia?.setAttribute('aria-label', FIXED_PROJECT_POPOVERS[projectId].imageAlt);
 			for (const panel of projectPopoverPanels) {
