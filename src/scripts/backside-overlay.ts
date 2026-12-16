@@ -17,6 +17,7 @@ import { PJ3_LEFT_PX, PJ3_WIDTH_PX } from './pj3-bloom';
 import { PH4_SECTION_PX } from './ph4-bento';
 import { PH4_FOOTER_PX } from './ph4-footer';
 import { DVD2_BACKSIDE_SWATCHES, DVD2_GRID, DVD2_SECTION_PX, DVD2_SWATCH_X } from './dvd2-flipdots';
+import { DVD3_GRID, DVD3_SECTION_PX } from './dvd3-mosaic';
 import { drawTextBlock, loadImage as loadPh5Image, paintPh6Backside, paintPh7Backside, PH5_BIO, PH5_INTRO_WIDTH_PX, PH5_PHOTO, PH5_SECTION_PX, PH6_BACKSIDE_CODE_URL } from './ph5';
 import { PJ4_LEFT_PX, PJ4_WIDTH_PX } from './pj4-warp';
 import {
@@ -341,6 +342,7 @@ export class BacksideOverlay {
 	private readonly dvd1: BacksideSection;
 	private readonly ph4: BacksideSection;
 	private readonly dvd2: BacksideSection;
+	private readonly dvd3: BacksideSection;
 	private readonly ph5: BacksideSection;
 	private readonly workHeader: BacksideSection;
 	private readonly projectsHeader: BacksideSection;
@@ -443,6 +445,7 @@ export class BacksideOverlay {
 		);
 		this.ph4 = makeSection(PH4_SECTION_PX.left, PH4_SECTION_PX.width);
 		this.dvd2 = makeSection(DVD2_SECTION_PX.left, DVD2_SECTION_PX.width);
+		this.dvd3 = makeSection(DVD3_SECTION_PX.left, DVD3_SECTION_PX.width);
 		this.ph5 = makeSection(PH5_SECTION_PX.left, PH5_SECTION_PX.width);
 		this.workHeader = makeSection(
 			PH3_SECTION_PX.left,
@@ -488,6 +491,7 @@ export class BacksideOverlay {
 			this.ph4,
 			this.dvd2,
 			this.ph5,
+			this.dvd3,
 			this.workHeader,
 			this.projectsHeader,
 			this.aboutHeader,
@@ -505,6 +509,7 @@ export class BacksideOverlay {
 		this.paintPh4();
 		this.paintDvd2();
 		this.paintPh5();
+		this.paintDvd3();
 		void this.loadPh5Assets();
 		this.paintSectionHeader(this.workHeader, 'Work');
 		this.paintSectionHeader(this.projectsHeader, 'Projects');
@@ -582,6 +587,24 @@ export class BacksideOverlay {
 			ctx.beginPath();
 			ctx.roundRect(widthPx - DVD2_SWATCH_X - 50, y, 50, h, 4);
 			ctx.fill();
+		}
+		ctx.restore();
+		texture.needsUpdate = true;
+	}
+
+	// Figma 205:168 (DVD3 backside): a white square behind each brick, on black, mirrored so each sits behind its brick.
+	private paintDvd3() {
+		const { canvas, texture, widthPx, heightPx } = this.dvd3;
+		const ctx = canvas.getContext('2d');
+		if (!ctx) return;
+		ctx.save();
+		ctx.scale(canvas.width / widthPx, canvas.height / heightPx);
+		ctx.fillStyle = '#000000';
+		ctx.fillRect(0, 0, widthPx, heightPx);
+		ctx.fillStyle = '#ffffff';
+		const { x, y, pitch, size, cols, rows } = DVD3_GRID;
+		for (let row = 0; row < rows; row++) {
+			for (let col = 0; col < cols; col++) ctx.fillRect(widthPx - (x + col * pitch) - size, y + row * pitch, size, size);
 		}
 		ctx.restore();
 		texture.needsUpdate = true;
