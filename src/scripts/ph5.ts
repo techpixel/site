@@ -4,7 +4,7 @@ import { PROJECT_MOSAIC_MASKS_GLSL, type ProjectMaskUniforms } from './horizons-
 import { bakeLuminatorLine, LED_GRID, loadLuminatorFont, TRICOLOR_CHEVRON } from './dot-matrix';
 import { buildRibbonStripGeometry, RIBBON_HEIGHT_PX, type OutwardSurfaceSampler } from './ribbon-content';
 
-// One 4798px strip on a black ground holding Figma's PH5 (51:8078: a photo and a short bio), PH6 (165:1311: "Random
+// One 4449px strip on a black ground holding Figma's PH5 (51:8078: a photo and a short bio), PH6 (165:1311: "Random
 // Favorite Things", a dot-matrix of rows sliding left to right into bars, under five sticky notes, then the favourite
 // album) and PH7 (165:1368: photos from the album), end to end. The notes are real 3D paper stuck to the spiral by their darker top strip.
 // Each rests slightly lifted; the one under the pointer tips its free part up off the ribbon a little more, as one flat
@@ -12,7 +12,7 @@ import { buildRibbonStripGeometry, RIBBON_HEIGHT_PX, type OutwardSurfaceSampler 
 // Backside 91:9978 is painted by the backside overlay from the constants below.
 /** PH5 starts this far past the end of DVD2. */
 const GAP_AFTER_DVD2_PX = 8;
-export const PH5_SECTION_PX = { left: DVD2_SECTION_PX.left + DVD2_SECTION_PX.width + GAP_AFTER_DVD2_PX, width: 4798 } as const;
+export const PH5_SECTION_PX = { left: DVD2_SECTION_PX.left + DVD2_SECTION_PX.width + GAP_AFTER_DVD2_PX, width: 4449 } as const;
 /** Figma's PH5 frame (51:8078): the photo and bio. The favourite things after it are Figma's PH6 (165:1311). */
 export const PH5_INTRO_WIDTH_PX = 853;
 
@@ -549,46 +549,62 @@ function albumCodeDots(code: HTMLImageElement): [number, number][] {
 	return cells;
 }
 
-// PH7 (Figma 165:1368): "Random Photos of" over a "Friends" tag, beside a row of five photo slots, right after PH6 (the
-// favourite things and the album) on the same strip. The slots are Figma's grey placeholders until the photos are in.
+// PH7 (Figma 165:1368, 760px wide): "Random Photos of Friends" over a row of five photo slots, right after PH6 (the
+// favourite things and the album) on the same strip. It's a carousel of three sets of five photos, one set per word.
+// Every PERIOD_S the tiles move up one by one, left to right: each tile rises out of the top of the frame, over the
+// heading, as the next set's tile rises into its slot from below the frame. The heading fades to black before the first
+// tile reaches it and fades back in with the next word ("Friends" -> "Food" -> "Cities") once the tiles over it have
+// passed. It all sits on its own strip, repainted only while it moves.
 const PH7_LEFT_PX = PH6_LEFT_PX + 2867;
-// Its contents sit 16px in from every edge.
-const PH7_CONTENT = { x: PH7_LEFT_PX + 24, y: 16 } as const;
-const PH7_HEADING: TextBlock = { x: PH7_CONTENT.x, top: PH7_CONTENT.y, width: 300, color: '#fff', paras: [line(20, 'Random Photos of')] };
-// The tag under the heading is a split-flap display in a 38px outlined box: one flap, split at a hinge, showing a word
-// in Allo, as wide as the widest word. It holds each of WORDS for HOLD_S, then flaps over to the next in FLIP_S: the word's top half falls
-// over the hinge onto the next word's top, then the next word's bottom half drops into place.
-const PH7_TAG = {
-	words: ['Friends', 'Food', 'Cities'],
-	font: `500 25.333px "${FONT_FAMILY}", -apple-system, BlinkMacSystemFont, sans-serif`,
-	y: PH7_CONTENT.y + 30,
-	h: 38,
-	/** The flap's inset in the box. */
-	padX: 6.333,
-	insetY: 4,
-	radius: 5.067,
-	border: '#6b6b6b',
-	borderW: 1.267,
-	flap: '#1c1c1c',
-	hinge: '#000000',
-	ink: '#ffffff',
-	holdS: 7,
-	flipS: 0.32,
+/** Figma's content frame (166:1469), which clips the tiles: 24px in from the sides, 16px from the top and bottom. */
+const PH7_FRAME = { x: PH7_LEFT_PX + 24, y: 16, w: 712, h: 168 } as const;
+const PH7_HEADING_TEXT = 'Random Photos of';
+const PH7_WORDS = ['Friends', 'Food', 'Cities'] as const;
+/** The heading, with the word one space after "of". */
+const ph7Heading = (word: string): TextBlock => ({ x: PH7_FRAME.x, top: PH7_FRAME.y, width: 400, color: '#fff', paras: [line(20, `${PH7_HEADING_TEXT} ${word}`)] });
+// The slots hang 32px under the heading's top and fill the frame's width, 8px apart.
+const PH7_SLOTS = { x: PH7_FRAME.x, y: PH7_FRAME.y + 32, size: 136, pitch: 144, count: 5, radius: 9.739 } as const;
+/** Each word's five photos (null until it's in: the slot shows that set's placeholder grey instead). */
+const PH7_PHOTOS: readonly (readonly (string | null)[])[] = PH7_WORDS.map(() => Array<string | null>(PH7_SLOTS.count).fill(null));
+const PH7_PLACEHOLDERS = ['#d9d9d9', '#b8b8b8', '#979797'] as const;
+const PH7_PHOTO_URLS = PH7_PHOTOS.flat().filter((url): url is string => url !== null);
+const PH7_CAROUSEL = {
+	periodS: 5,
+	/** One tile's rise (eased in and out), and the delay from one tile's start to the next's: each tile is well under
+	 * way before the next sets off. */
+	moveS: 0.8,
+	staggerS: 0.3,
+	/** How far a tile rises: the frame's height, so the leaving tile clears the top and the arriving one starts below. */
+	travelPx: PH7_FRAME.h,
+	/** The heading fades to black before the first tile rises over it, and back in (with the next word) once the last
+	 * tile to pass over it has settled. */
+	fadeOutS: 0.3,
+	fadeInS: 0.4,
 } as const;
-/** The strip the tag animates on (section px). */
-const PH7_TAG_BOX = { x: PH7_CONTENT.x - 4, w: 160 } as const;
-const PH7_TAG_SCALE = 3;
-const PH7_SLOTS = { x: PH7_CONTENT.x + 182, y: PH7_CONTENT.y, size: 168, pitch: 177.478, count: 5, radius: 9.739, color: '#d9d9d9' } as const;
+/** From the start of the heading's fade-out to the last tile settling. */
+const PH7_MOVE_TOTAL_S = PH7_CAROUSEL.fadeOutS + PH7_CAROUSEL.moveS + (PH7_SLOTS.count - 1) * PH7_CAROUSEL.staggerS;
+const PH7_FONT = `500 20px "${FONT_FAMILY}", -apple-system, BlinkMacSystemFont, sans-serif`;
+const PH7_STRIP_SCALE = 2;
+const easeInOutCubic = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
 
-function drawPh7(ctx: CanvasRenderingContext2D) {
-	drawTextBlock(ctx, PH7_HEADING);
-	const { x, y, size, pitch, count, radius, color } = PH7_SLOTS;
-	ctx.fillStyle = color;
-	for (let i = 0; i < count; i++) {
-		ctx.beginPath();
-		ctx.roundRect(x + i * pitch, y, size, size, radius);
+/** One tile: the set's photo for this slot, cropped to a square, or the set's placeholder grey. */
+function drawPh7Tile(ctx: CanvasRenderingContext2D, x: number, y: number, set: number, slot: number, images: Map<string, HTMLImageElement | null>) {
+	const { size, radius } = PH7_SLOTS;
+	const url = PH7_PHOTOS[set][slot];
+	const photo = url ? images.get(url) : undefined;
+	ctx.save();
+	ctx.beginPath();
+	ctx.roundRect(x, y, size, size, radius);
+	if (!photo) {
+		ctx.fillStyle = PH7_PLACEHOLDERS[set];
 		ctx.fill();
+	} else {
+		ctx.clip();
+		const k = size / Math.min(photo.naturalWidth, photo.naturalHeight);
+		const [w, h] = [photo.naturalWidth * k, photo.naturalHeight * k];
+		ctx.drawImage(photo, x + (size - w) / 2, y + (size - h) / 2, w, h);
 	}
+	ctx.restore();
 }
 
 /** The title's glyphs (alpha > 0 is lit) at their LED size, and what's derived from them. */
@@ -757,6 +773,22 @@ export function paintPh6Backside(ctx: CanvasRenderingContext2D, code: HTMLImageE
 }
 export const PH6_BACKSIDE_CODE_URL = ALBUM_CODE.url;
 
+// PH7's backside (Figma 205:153): all three headings stacked in black, 42px apart, and the five slots outlined in 4px
+// black, on white.
+const PH7_BACK_LINE_PITCH = 42;
+const PH7_BACK_BORDER = 4;
+/** Paints PH7's backside, in section px and unmirrored, over a white ground. */
+export function paintPh7Backside(ctx: CanvasRenderingContext2D) {
+	PH7_WORDS.forEach((word, i) => drawTextBlock(ctx, { ...ph7Heading(word), top: PH7_FRAME.y + i * PH7_BACK_LINE_PITCH }, '#000000'));
+	const { x, y, size, pitch, count, radius } = PH7_SLOTS;
+	const inset = PH7_BACK_BORDER / 2;
+	ctx.strokeStyle = '#000000';
+	ctx.lineWidth = PH7_BACK_BORDER;
+	ctx.beginPath();
+	for (let i = 0; i < count; i++) ctx.roundRect(x + i * pitch + inset, y + inset, size - PH7_BACK_BORDER, size - PH7_BACK_BORDER, radius - inset);
+	ctx.stroke();
+}
+
 function drawPhoto(ctx: CanvasRenderingContext2D, photo: HTMLImageElement) {
 	const { x, y, size, radius } = PH5_PHOTO;
 	ctx.save();
@@ -795,11 +827,11 @@ export class Ph5Overlay {
 	/** The album and artist names, on their own strip, and the cover mix they were last painted at. */
 	private readonly albumTitle: { canvas: HTMLCanvasElement; texture: THREE.CanvasTexture };
 	private albumTitleMix = -1;
-	/** PH7's split-flap tag: its strip, whether its font is in, which word it shows, and its clock. */
-	private readonly tag: { canvas: HTMLCanvasElement; texture: THREE.CanvasTexture };
-	private tagReady = false;
-	private tagWord = 0;
-	private tagClock = 0;
+	/** PH7's carousel: its strip, whether its font is in, the set showing, and the clock through the period. */
+	private readonly ph7: { canvas: HTMLCanvasElement; texture: THREE.CanvasTexture };
+	private ph7Ready = false;
+	private ph7Set = 0;
+	private ph7Clock = 0;
 	/** The lit cells of each name, and of the Spotify code, on the album's shared dot grid, once found. */
 	private albumDots: { title: [number, number][][]; code: [number, number][] } | null = null;
 	/** The title's glyphs and what's derived from them, once the font has loaded. */
@@ -897,7 +929,7 @@ export class Ph5Overlay {
 		this.mesh = new THREE.Mesh(geometry, material);
 		this.title = this.buildTitle(radialThickness, maskUniforms);
 		this.albumTitle = this.buildAlbumTitle(radialThickness, maskUniforms);
-		this.tag = this.buildCanvasStrip(PH7_TAG_BOX, PH7_TAG_SCALE, radialThickness, maskUniforms);
+		this.ph7 = this.buildCanvasStrip(PH7_FRAME, PH7_STRIP_SCALE, radialThickness, maskUniforms);
 
 		this.buildNotes();
 		this.paintStrip();
@@ -911,7 +943,7 @@ export class Ph5Overlay {
 			loadLuminatorFont(),
 			document.fonts.load(`500 14px "${FONT_FAMILY}"`).catch(() => []),
 			document.fonts.load(`16px ${LUMINATOR('4X7')}`).catch(() => []),
-			document.fonts.load(PH7_TAG.font).catch(() => []),
+			...PH7_PHOTO_URLS.map((url) => loadImage(url).then((image) => this.images.set(url, image))),
 			loadImage(ALBUM_CODE.url).then((image) => this.images.set(ALBUM_CODE.url, image)),
 		]).then(() => {
 			if (this.disposed) return;
@@ -930,8 +962,8 @@ export class Ph5Overlay {
 				code: code ? flush(albumCodeDots(code)) : [],
 			};
 			this.paintAlbumTitle();
-			this.tagReady = true;
-			this.paintTag();
+			this.ph7Ready = true;
+			this.paintPh7();
 			this.notes.forEach((note) => this.paintNote(note));
 			this.requestRender();
 		});
@@ -989,7 +1021,7 @@ export class Ph5Overlay {
 		let changed = this.onScreen ? this.curlNotes(dt) : this.settleNotes();
 		if (this.onScreen && !this.reducedMotion) {
 			this.titleTime += dt;
-			if (this.advanceTag(dt)) changed = true;
+			if (this.advancePh7(dt)) changed = true;
 			const blockMoved = this.advanceBlock(dt);
 			const swap = dt / TITLE_MEDIA_SWAP_S;
 			this.titleMediaMix = THREE.MathUtils.clamp(this.titleMediaMix + (this.titleMediaOn ? swap : -swap), 0, 1);
@@ -1112,83 +1144,66 @@ export class Ph5Overlay {
 		if (photo) drawPhoto(ctx, photo);
 		drawTextBlock(ctx, PH5_BIO);
 		drawAlbum(ctx);
-		drawPh7(ctx);
 		this.texture.needsUpdate = true;
 	}
 
-	/** One frame of the tag: hold, then flap over to the next word; true when it needs repainting. */
-	private advanceTag(dt: number) {
-		if (!this.tagReady) return false;
-		this.tagClock += dt;
-		if (this.tagClock < PH7_TAG.holdS) return false;
-		if (this.tagClock - PH7_TAG.holdS >= PH7_TAG.flipS) {
-			this.tagWord = (this.tagWord + 1) % PH7_TAG.words.length;
-			this.tagClock = 0;
+	/** One frame of the carousel: hold, then move the tiles up; true when it needs repainting. */
+	private advancePh7(dt: number) {
+		if (!this.ph7Ready) return false;
+		this.ph7Clock += dt;
+		const hold = PH7_CAROUSEL.periodS - PH7_MOVE_TOTAL_S;
+		if (this.ph7Clock < hold) return false;
+		if (this.ph7Clock >= PH7_CAROUSEL.periodS) {
+			this.ph7Set = (this.ph7Set + 1) % PH7_WORDS.length;
+			this.ph7Clock = 0;
 		}
-		this.paintTag();
+		this.paintPh7();
 		return true;
 	}
 
 	/**
-	 * The tag: its box and the flap, split at a hinge. While flapping it shows the next word's top behind the current
-	 * top half as that falls over the hinge, then the next word's bottom half falling into place over the current one.
+	 * PH7's frame: the heading, then the tiles over it, clipped to the frame. The heading fades to black; then each slot's
+	 * tile from the current set rises out of the top as the next set's rises in from below, slot by slot; once the last
+	 * tile to cross the heading has settled, it fades back in with the next word.
 	 */
-	private paintTag() {
-		const { canvas, texture } = this.tag;
+	private paintPh7() {
+		const { canvas, texture } = this.ph7;
 		const ctx = canvas.getContext('2d')!;
 		ctx.setTransform(1, 0, 0, 1, 0, 0);
 		ctx.clearRect(0, 0, canvas.width, canvas.height);
-		if (!this.tagReady) return;
-		ctx.setTransform(PH7_TAG_SCALE, 0, 0, PH7_TAG_SCALE, -PH7_TAG_BOX.x * PH7_TAG_SCALE, 0);
-		const { y: y0, h, padX, insetY, borderW } = PH7_TAG;
-		const x0 = PH7_CONTENT.x;
-		ctx.font = PH7_TAG.font;
-		const w = Math.max(...PH7_TAG.words.map((word) => ctx.measureText(word).width));
-		ctx.strokeStyle = PH7_TAG.border;
-		ctx.lineWidth = borderW;
-		ctx.beginPath();
-		ctx.roundRect(x0 + borderW / 2, y0 + borderW / 2, w + padX * 2 - borderW, h - borderW, PH7_TAG.radius);
-		ctx.stroke();
-		ctx.textAlign = 'left';
-		ctx.textBaseline = 'alphabetic';
-		const capHeight = ctx.measureText('F').actualBoundingBoxAscent;
-		const left = x0 + padX - 2;
-		const flapW = w + 4;
-		const top = y0 + insetY;
-		const bottom = y0 + h - insetY;
-		const hinge = (top + bottom) / 2;
-		const { words } = PH7_TAG;
-		const cur = words[this.tagWord];
-		const next = words[(this.tagWord + 1) % words.length];
-		const turn = THREE.MathUtils.clamp((this.tagClock - PH7_TAG.holdS) / PH7_TAG.flipS, 0, 1);
-		// One half of the flap showing a word, squashed toward the hinge by `scale`.
-		const half = (word: string, upper: boolean, scale: number) => {
-			ctx.save();
-			ctx.beginPath();
-			ctx.rect(left, upper ? top : hinge, flapW, upper ? hinge - top : bottom - hinge);
-			ctx.clip();
-			ctx.translate(0, hinge);
-			ctx.scale(1, scale);
-			ctx.translate(0, -hinge);
-			ctx.fillStyle = PH7_TAG.flap;
-			ctx.beginPath();
-			ctx.roundRect(left, top, flapW, bottom - top, 2);
-			ctx.fill();
-			ctx.fillStyle = PH7_TAG.ink;
-			ctx.fillText(word, x0 + padX, hinge + capHeight / 2);
-			ctx.restore();
-		};
-		if (turn === 0) {
-			half(cur, true, 1);
-			half(cur, false, 1);
-		} else {
-			half(next, true, 1);
-			half(cur, false, 1);
-			if (turn < 0.5) half(cur, true, Math.cos(turn * Math.PI));
-			else half(next, false, -Math.cos(turn * Math.PI));
+		if (!this.ph7Ready) return;
+		ctx.setTransform(PH7_STRIP_SCALE, 0, 0, PH7_STRIP_SCALE, -PH7_FRAME.x * PH7_STRIP_SCALE, 0);
+		const cur = this.ph7Set;
+		const next = (cur + 1) % PH7_WORDS.length;
+		const { fadeOutS, fadeInS, moveS, staggerS } = PH7_CAROUSEL;
+		// Time since the heading started fading out (negative while holding).
+		const t = this.ph7Clock - (PH7_CAROUSEL.periodS - PH7_MOVE_TOTAL_S);
+		const rise = (slot: number) => easeInOutCubic(THREE.MathUtils.clamp((t - fadeOutS - slot * staggerS) / moveS, 0, 1));
+		// The last slot whose tile crosses the heading (at its widest word), and when that tile settles.
+		ctx.font = PH7_FONT;
+		const headingW = Math.max(...PH7_WORDS.map((word) => ctx.measureText(`${PH7_HEADING_TEXT} ${word}`).width));
+		const lastCover = Math.min(Math.floor(headingW / PH7_SLOTS.pitch), PH7_SLOTS.count - 1);
+		const fadeInAt = fadeOutS + lastCover * staggerS + moveS;
+		const shown = t < fadeInAt
+			? 1 - easeInOutCubic(THREE.MathUtils.clamp(t / fadeOutS, 0, 1))
+			: easeInOutCubic(THREE.MathUtils.clamp((t - fadeInAt) / fadeInS, 0, 1));
+		if (shown > 0) {
+			ctx.globalAlpha = shown;
+			drawTextBlock(ctx, ph7Heading(PH7_WORDS[t < fadeOutS ? cur : next]));
+			ctx.globalAlpha = 1;
 		}
-		ctx.fillStyle = PH7_TAG.hinge;
-		ctx.fillRect(left, hinge - 0.4, flapW, 0.8);
+		ctx.save();
+		ctx.beginPath();
+		ctx.rect(PH7_FRAME.x, PH7_FRAME.y, PH7_FRAME.w, PH7_FRAME.h);
+		ctx.clip();
+		const { x, y, pitch, count } = PH7_SLOTS;
+		for (let slot = 0; slot < count; slot++) {
+			const lift = rise(slot) * PH7_CAROUSEL.travelPx;
+			const tileX = x + slot * pitch;
+			if (lift < PH7_CAROUSEL.travelPx) drawPh7Tile(ctx, tileX, y - lift, cur, slot, this.images);
+			if (lift > 0) drawPh7Tile(ctx, tileX, y + PH7_CAROUSEL.travelPx - lift, next, slot, this.images);
+		}
+		ctx.restore();
 		texture.needsUpdate = true;
 	}
 
