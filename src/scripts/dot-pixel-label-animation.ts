@@ -1,5 +1,6 @@
 // The dot-pixel animation from the removed post-spiral footer, lifted out of conical-helix.ts so it can be reused.
-// It drives a `PostSpiralLabel` (./label.ts): an LED text line in Luminator 8X16, drawn on the section headers' LED grid.
+// It drives a `PostSpiralLabel` (./dot-pixel-label.ts): an LED text line in Luminator 8X16, drawn on the section
+// headers' LED grid. It now plays "this is manitej dot com" after the hand's snap (conical-helix.ts).
 //
 // - Entrance: characters come in left to right. Each one steps in from the left a whole LED at a time, lifts a little
 //   early and settles back onto its line with no bounce, and fades in over the first half of its move.
@@ -10,7 +11,7 @@
 // The original wiring (what drove `setShown`, `hover` and `step` from the coil's frame loop) is in footer-scene.patch.
 
 import * as THREE from 'three';
-import type { LabelCharPose, PostSpiralLabel } from './label';
+import type { LabelCharPose, PostSpiralLabel } from './dot-pixel-label';
 
 /** Seconds: one character's move, and the delay from one character to the next. */
 export const CHAR_IN = 0.5;

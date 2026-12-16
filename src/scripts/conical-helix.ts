@@ -42,6 +42,8 @@ import { Ph4Portal } from './ph4-portal';
 import { DVD2_HOLES_GLSL, DVD2_SECTION_PX, Dvd2FlipDotsOverlay } from './dvd2-flipdots';
 import { PH5_ALBUM_FOCUS_PX, PH5_INTRO_WIDTH_PX, PH5_SECTION_PX, Ph5Overlay } from './ph5';
 import { SectionNav } from './section-nav';
+import { PostSpiralLabel } from './dot-pixel-label';
+import { CHAR_LIFT, CHAR_SWIPE, DotPixelLabelAnimator } from './dot-pixel-label-animation';
 
 // The section nav's "About" lands with this much of PH5 (its photo and bio) past the front of the coil.
 const PH5_INTRO_FOCUS_PX = 650;
@@ -1501,10 +1503,14 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 
 	// Sample animated hand rendered as a monochrome black/gray LED matrix (light-to-dark gray shading,
 	// crisp black 1-dot outer silhouette & finger creases), sliding up on a fixed dot grid and scrubbing strictly with scroll.
-	const HAND_FRAMES = 32;
+	// movie3: 0..33 turn the hand from side-on to facing you and tighten the pinch, 34 is the snap, 35..47 settle
+	// (every 2nd source frame), 48..59 the hand drops out of the bottom of the shot (every source frame), 60 is
+	// empty (cells 61..63 of the 8x8 sheet are unused).
+	const HAND_FRAMES = 61;
 	const HAND_SHEET_COLS = 8;
-	const HAND_SHEET_ROWS = 4;
-	const HAND_PRE_SNAP_END_FRAME = 20; // frames 0..20 play through About; 21..31 unfold the full snap past the spiral
+	const HAND_SHEET_ROWS = 8;
+	const HAND_SETTLE_END_FRAME = 47;
+	const HAND_PRE_SNAP_END_FRAME = 28; // frames 0..28: the turn (22 at the spiral's end); 29..33 close in on the snap
 	// Dot pitch 1.75x PH2's LED grid on screen (~7 device px apart at 1440x900, DPR 2). Rows keep the cells
 	// square on the 10.4 x 11.94 plane (and the sheet's 360:414 frames).
 	const HAND_GRID_COLS = 165;
@@ -1596,6 +1602,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			uWaveScale: { value: 1 },
 			uWaveTime: { value: 0 },
 			uSnapOrigin: { value: new THREE.Vector2() },
+			uUnderWave: { value: 0 }, // 1 while un-snapping: the black covers the hand instead of inverting it
 			uHandSize: { value: new THREE.Vector2(HAND_WIDTH, HAND_HEIGHT) },
 			uSheetGrid: { value: new THREE.Vector2(HAND_SHEET_COLS, HAND_SHEET_ROWS) },
 			uGrid: { value: new THREE.Vector2(HAND_GRID_COLS, HAND_GRID_ROWS) },
@@ -1612,6 +1619,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			uniform vec2 uHandSize;
 			uniform vec2 uGrid;
 			uniform float uMaxRadius;
+			uniform float uUnderWave;
 			varying vec2 vUv;
 			${LED_DOT_MASK_GLSL}
 
@@ -1631,6 +1639,8 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 				vec2 pixelIdx = floor((floor(gridPos) + 0.5) * pixelsPerCell);
 				vec2 pixelPos = ((pixelIdx + 0.5) / pixelsPerCell / uGrid - 0.5) * uHandSize;
 				float invertAmt = snapPixelOn(pixelIdx, pixelPos);
+				// Un-snapping: the hand lies under the black, so the wave's black shows here instead.
+				if (uUnderWave > 0.5 && invertAmt > 0.5) discard;
 
 				// Perceptual sRGB luminance (un-linearized): creases ~0.15-0.25, skin midtones ~0.35-0.5, highlights ~0.6-0.8.
 				float lum = dot(cutout.rgb, vec3(0.299, 0.587, 0.114));
@@ -1670,8 +1680,9 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 	// transform, much larger) and its pixels are the hand's dot cells (or an even split of them), on the hand's grid.
 	const SNAP_WAVE_PLANE_SIZE = 400;
 	const HAND_DOT_PITCH = new THREE.Vector2(HAND_WIDTH / HAND_GRID_COLS, HAND_HEIGHT / HAND_GRID_ROWS);
-	// Where the middle finger leaves the thumb in frame 24 (~60% across, ~20% down), in the hand's local units.
-	const SNAP_ORIGIN_LOCAL = new THREE.Vector2(HAND_WIDTH * 0.1, HAND_HEIGHT * 0.3);
+	// Where the middle finger came off the thumb in frame 34 (~65% across, ~38% down), in the hand's local units.
+	// The sheet's frames are centred on the wrist, so the hand's axis is the plane's centre line.
+	const SNAP_ORIGIN_LOCAL = new THREE.Vector2(HAND_WIDTH * 0.15, HAND_HEIGHT * 0.12);
 	const snapWaveGeo = new THREE.PlaneGeometry(SNAP_WAVE_PLANE_SIZE, SNAP_WAVE_PLANE_SIZE);
 	const snapWaveMat = new THREE.ShaderMaterial({
 		transparent: true,
@@ -1731,11 +1742,21 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 	handMesh.renderOrder = 100;
 	scene.add(handMesh);
 	let lastHandFrame = -1;
-	const HAND_SNAP_TRIGGER_FRAME = 24; // exact frame where the finger snap hits
+	const HAND_SNAP_TRIGGER_FRAME = 34; // exact frame where the finger snap hits
 	const SNAP_WAVE_MS = 800;
 	// Scrolling back up un-snaps quicker, so the page comes back without a wait.
 	const SNAP_UNWAVE_MS = 300;
-	const SNAP_FOLLOW_MS = 320; // auto-play frames 24 -> 31 after snap
+	const SNAP_FOLLOW_MS = 960; // auto-play the settle, frames 34 -> 47, at the footage's own speed
+	// then the drop, 47 -> 60, at the footage's 30 fps. It moves too fast to blend frames (two hands would ghost),
+	// so it steps through them whole.
+	const SNAP_DROP_MS = ((HAND_FRAMES - 1 - HAND_SETTLE_END_FRAME) * 1000) / 30;
+	// Top of the hand in each frame from the snap on (34 -> 60), as a fraction of the frame's height down from its top
+	// (measured from hand-cutout-sheet.png's alpha: first row with any coverage). Frame 60 is empty: the hand has
+	// dropped out of the shot.
+	const HAND_TOP_FROM_SNAP = [
+		0.155, 0.15, 0.143, 0.135, 0.13, 0.128, 0.128, 0.126, 0.126, 0.126, 0.123, 0.123, 0.126, 0.128, 0.135, 0.145, 0.159,
+		0.181, 0.213, 0.249, 0.302, 0.355, 0.425, 0.522, 0.628, 0.754, 1,
+	];
 	let handSnapped = false;
 	let snapOutroStartMs: number | null = null;
 	let snapOutroActive = false;
@@ -1748,6 +1769,8 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 	const setSnapDarkMode = (snapped: boolean, nowMs: number) => {
 		if (handSnapped === snapped) return;
 		handSnapped = snapped;
+		// Un-snapping, the hand goes straight back to its pre-snap pose, under the black, which shrinks away off it.
+		handMat.uniforms.uUnderWave.value = snapped ? 0 : 1;
 		if (marqueeClock.reducedMotion) {
 			snapWaveProgress = snapped ? 1 : 0;
 			snapWaveTarget = snapWaveProgress;
@@ -1770,6 +1793,78 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		}
 		needsRender = true;
 	};
+
+	// As the dropping hand's fingertips pass below it, "this is manitej dot com" sweeps in, centred, in white on the black
+	// page: the saved LED line (dot-pixel-label.ts), each letter gliding in from the left 25 ms after the last. Its LEDs
+	// sit at the hand's dot pitch and size, so the line reads as the same display.
+	const ENDING_TEXT = 'this is manitej dot com';
+	/** The hand's dot pitch on screen, in CSS px: one cell of its grid at the hand's middle, projected through the camera
+	 * (it looks down on the hand a little, so across and up differ slightly; this is their mean). */
+	const handCellCorners = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+	const handDotPitchPx = () => {
+		const { width, height } = getViewportSize();
+		handMesh.updateMatrixWorld();
+		const [o, x, y] = handCellCorners.map((v, i) =>
+			v
+				.set(i === 1 ? HAND_WIDTH / HAND_GRID_COLS : 0, i === 2 ? HAND_HEIGHT / HAND_GRID_ROWS : 0, 0)
+				.applyMatrix4(handMesh.matrixWorld)
+				.project(camera),
+		);
+		const across = Math.hypot(((x.x - o.x) * width) / 2, ((x.y - o.y) * height) / 2);
+		const up = Math.hypot(((y.x - o.x) * width) / 2, ((y.y - o.y) * height) / 2);
+		return (across + up) / 2;
+	};
+	const placeEndingLabel = () => {
+		const cols = endingLabel.columns;
+		if (cols === 0) return;
+		const { width, height } = getViewportSize();
+		const pitch = handDotPitchPx(); // the label's grid is 1 x 1 at scale 1, so the scale is the pitch
+		endingLabel.place(
+			(width - cols * pitch) / 2,
+			(height - PostSpiralLabel.rows * pitch) / 2,
+			pitch,
+			width,
+			height,
+			renderer.getPixelRatio(),
+		);
+	};
+	const endingLabel = new PostSpiralLabel(
+		{
+			text: ENDING_TEXT,
+			pitchX: 1,
+			pitchY: 1,
+			dotRadius: LED_GRID.dotRadius, // the hand's dots
+			reachCols: CHAR_SWIPE,
+			reachRows: CHAR_LIFT,
+			ink: 'white',
+		},
+		() => {
+			// The font has loaded: now the line's width is known.
+			placeEndingLabel();
+			requestRender();
+		},
+	);
+	endingLabel.mesh.renderOrder = 200; // over the snap's black wave and the hand
+	scene.add(endingLabel.mesh);
+	const endingAnim = new DotPixelLabelAnimator(endingLabel, Array.from(ENDING_TEXT).length);
+	// Whether the hand, as it stands now, is wholly below the line (with a few dots to spare), so the two never touch.
+	const handTipScratch = new THREE.Vector3();
+	const handClearOfEndingLabel = () => {
+		const frameA = Math.floor(lastHandFrame);
+		if (frameA < HAND_SNAP_TRIGGER_FRAME) return false;
+		const at = (frame: number) => HAND_TOP_FROM_SNAP[Math.min(frame, HAND_FRAMES - 1) - HAND_SNAP_TRIGGER_FRAME];
+		// While two frames blend, the higher of the two counts.
+		const top = lastHandFrame > frameA ? Math.min(at(frameA), at(frameA + 1)) : at(frameA);
+		if (top >= 1) return true;
+		const { height } = getViewportSize();
+		handMesh.updateMatrixWorld();
+		handTipScratch.set(0, HAND_HEIGHT * (0.5 - top), 0).applyMatrix4(handMesh.matrixWorld).project(camera);
+		const tipY = ((1 - handTipScratch.y) * height) / 2;
+		const pitch = handDotPitchPx();
+		const labelBottomY = (height + PostSpiralLabel.rows * pitch) / 2;
+		return tipY >= labelBottomY + 4 * pitch;
+	};
+	let endingWasWanted = false;
 
 	const scrollAngleAtRibbonPosition = (positionPx: number) => {
 		const arc = positionPx * COIL_CONFIG.faceHeight / RIBBON_HEIGHT_PX;
@@ -2045,6 +2140,28 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 	const handSlideStartAngle = flipDotsBlackoutStartAngle - 0.6;
 	const handSnapStartAngle = spiralEndAngle - 0.25;
 	const handSlideEndAngle = handSnapStartAngle;
+	// Scroll angle -> hand frame, linear between these keys. The turn runs almost to the spiral's end: the hand comes
+	// round to face you, two fingers up and apart (frame 22), just before it; the rest of it and the close-in on the
+	// snap (28 -> 34) play out past the spiral.
+	const HAND_FRAME_AT_SPIRAL_END = 22;
+	const HAND_FACING_BEFORE_SPIRAL_END = 0.25; // scroll angle, rad
+	const HAND_CLOSE_IN_SCROLL = 1.0;
+	const handFrameKeys: ReadonlyArray<readonly [angle: number, frame: number]> = [
+		[handSlideStartAngle, 0],
+		[spiralEndAngle - HAND_FACING_BEFORE_SPIRAL_END, HAND_FRAME_AT_SPIRAL_END],
+		[maxScrollAngle - HAND_CLOSE_IN_SCROLL, HAND_PRE_SNAP_END_FRAME],
+		[maxScrollAngle, HAND_SNAP_TRIGGER_FRAME],
+	];
+	const handFrameAtAngle = (angle: number) => {
+		if (angle <= handFrameKeys[0][0]) return 0;
+		for (let i = 1; i < handFrameKeys.length; i++) {
+			const [a1, f1] = handFrameKeys[i];
+			if (angle > a1) continue;
+			const [a0, f0] = handFrameKeys[i - 1];
+			return f0 + ((angle - a0) / Math.max(0.001, a1 - a0)) * (f1 - f0);
+		}
+		return HAND_SNAP_TRIGGER_FRAME;
+	};
 	const pitchPerRad =
 		COIL_CONFIG.height / (Math.PI * 2 * Math.max(0.5, COIL_CONFIG.turns));
 
@@ -2066,6 +2183,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		camera.updateMatrixWorld();
 		syncProjectPortals();
 		stripeDivider.setScrollAngle(currentScrollAngle, camera, arrowsScrollActive);
+		placeEndingLabel();
 		requestRender();
 	};
 	window.addEventListener('resize', onResize);
@@ -2420,6 +2538,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			return;
 		}
 		if (e.buttons === 0) {
+			endingAnim.hover(e.clientX, e.clientY);
 			lastPointerPos = { x: e.clientX, y: e.clientY };
 			pendingHover = lastPointerPos;
 			if (activeCursorLabel !== null) {
@@ -2477,6 +2596,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		if (stripeDivider.isHeld || ph5.isBlockHeld) return;
 		pendingHover = null;
 		lastPointerPos = null;
+		endingAnim.clearHover();
 		ph5.clearHover();
 		wordmarkWave.clearHover();
 		needsRender = true;
@@ -2881,8 +3001,8 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			const camDist = camera.position.distanceTo(controls.target);
 			const halfFrustumH = camDist * Math.tan(THREE.MathUtils.degToRad(camera.fov * 0.5));
 			const screenBottomY = controls.target.y - halfFrustumH;
-			// Account for the ~14% transparent headroom above the fingertips so hiddenY starts right at the bottom edge.
-			const hiddenY = screenBottomY - HAND_HEIGHT * 0.36;
+			// Account for the ~12% transparent headroom above frame 0's fingertips so hiddenY starts right at the bottom edge.
+			const hiddenY = screenBottomY - HAND_HEIGHT * 0.378;
 			const connectedY = screenBottomY + HAND_HEIGHT * 0.44;
 			// Snap vertical slide to whole LED dot-grid rows so the physical dot lattice never drifts.
 			const dotPitchY = HAND_HEIGHT / HAND_GRID_ROWS;
@@ -2892,26 +3012,14 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 				handMesh.position.y = nextY;
 				needsRender = true;
 			}
-			// Scroll-driven up to the frame before the snap; once the snap triggers, auto-play frames 24 -> 31
+			// Scroll-driven up to the frame before the snap; once the snap triggers, auto-play the settle and drop (34 -> 60)
 			// and hold the last one. Scrolling back above the trigger returns to the scrubbed pre-snap frames.
-			let exactHandFrame: number;
-			if (currentScrollAngle <= handSnapStartAngle) {
-				exactHandFrame = slideRaw * HAND_PRE_SNAP_END_FRAME;
-			} else {
-				const snapProgress = THREE.MathUtils.clamp(
-					(currentScrollAngle - handSnapStartAngle) / Math.max(0.001, maxScrollAngle - handSnapStartAngle),
-					0,
-					1,
-				);
-				exactHandFrame =
-					HAND_PRE_SNAP_END_FRAME +
-					snapProgress * (HAND_SNAP_TRIGGER_FRAME - HAND_PRE_SNAP_END_FRAME);
-			}
-			// The snap fires where the old rounded frame reached 24 (halfway from 23 to 24).
+			const exactHandFrame = handFrameAtAngle(currentScrollAngle);
+			// The snap fires where the old rounded frame reached the snap frame (halfway from 33 to 34).
 			setSnapDarkMode(exactHandFrame >= HAND_SNAP_TRIGGER_FRAME - 0.5, now);
 
 			// Fractional frame: blended between neighbours in the shader. Pre-snap it never blends into the
-			// snapped pose (frame 24), which would ghost two very different hands on top of each other.
+			// snapped pose (frame 34), which would ghost two very different hands on top of each other.
 			let nextHandFrame = THREE.MathUtils.clamp(exactHandFrame, 0, HAND_SNAP_TRIGGER_FRAME - 1);
 			if (handSnapped) {
 				nextHandFrame = HAND_FRAMES - 1;
@@ -2919,7 +3027,13 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 					const elapsed = now - snapOutroStartMs;
 					if (elapsed < SNAP_FOLLOW_MS) {
 						nextHandFrame =
-							HAND_SNAP_TRIGGER_FRAME + (elapsed / SNAP_FOLLOW_MS) * (HAND_FRAMES - 1 - HAND_SNAP_TRIGGER_FRAME);
+							HAND_SNAP_TRIGGER_FRAME +
+							(elapsed / SNAP_FOLLOW_MS) * (HAND_SETTLE_END_FRAME - HAND_SNAP_TRIGGER_FRAME);
+						needsRender = true;
+					} else if (elapsed < SNAP_FOLLOW_MS + SNAP_DROP_MS) {
+						nextHandFrame =
+							HAND_SETTLE_END_FRAME +
+							Math.floor(((elapsed - SNAP_FOLLOW_MS) / SNAP_DROP_MS) * (HAND_FRAMES - 1 - HAND_SETTLE_END_FRAME));
 						needsRender = true;
 					} else {
 						snapOutroActive = false;
@@ -2938,6 +3052,18 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		} else if (handSnapped) {
 			setSnapDarkMode(false, now);
 		}
+		// The ending line comes in during the drop, as soon as the hand has fallen clear below it (straight away with
+		// reduced motion), and fades as soon as the snap is undone. Once in, it stays: the hand only falls further.
+		const endingWanted =
+			handSnapped &&
+			(endingWasWanted ||
+				snapOutroStartMs === null ||
+				now - snapOutroStartMs >= SNAP_FOLLOW_MS + SNAP_DROP_MS ||
+				handClearOfEndingLabel());
+		if (endingWanted && !endingWasWanted) placeEndingLabel(); // the camera may have moved since the last placing
+		endingWasWanted = endingWanted;
+		endingAnim.setShown(endingWanted);
+		if (endingAnim.step(marqueeClock.reducedMotion ? 10 : dt)) needsRender = true;
 
 		// Advance the snap's pixel-mask blob. Progress is its radius, as a fraction of the full one. Either way it
 		// eases out: the blob bursts from the snap, and on the way back starts shrinking at once rather than
@@ -2965,7 +3091,12 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 				handMesh.rotation.y = Math.atan2(camera.position.x, camera.position.z);
 			}
 			// The wave lies in the hand's plane, on its dot lattice, spreading from the snapping fingertips.
-			if (snapWaveProgress > 0.001) {
+			const waveVisible = snapWaveProgress > 0.001;
+			if (snapWaveMesh.visible !== waveVisible) {
+				document.body.toggleAttribute('data-footer-wave', waveVisible);
+			}
+			snapWaveMesh.visible = waveVisible;
+			if (waveVisible) {
 				handMesh.updateMatrixWorld();
 				snapWaveMesh.position.copy(handMesh.position);
 				snapWaveMesh.quaternion.copy(handMesh.quaternion);
@@ -2989,12 +3120,10 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 				handMat.uniforms.uWaveFeather.value = feather;
 				handMat.uniforms.uWaveScale.value = Math.max(farthestCorner, 1e-3);
 				handMat.uniforms.uWaveTime.value = snapWaveDriftS;
-				snapWaveMesh.visible = true;
 				handMat.depthTest = false;
 				document.body.style.backgroundColor = snapWaveProgress >= 0.999 ? '#000000' : '';
 			} else {
 				handMat.uniforms.uWaveRadius.value = -1;
-				snapWaveMesh.visible = false;
 				handMat.depthTest = true;
 				document.body.style.backgroundColor = '';
 			}
@@ -3014,6 +3143,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			(!marqueeClock.reducedMotion && marqueeActive) ||
 			snapWaveActive ||
 			snapOutroActive ||
+			endingAnim.isAnimating ||
 			workHeader.needsAnimation(workVisible) ||
 			ph3Papers.needsAnimation(workVisible) ||
 			projectsHeader.needsAnimation(projectsVisible) ||
@@ -3083,6 +3213,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		handCutoutTex.dispose();
 		snapWaveGeo.dispose();
 		snapWaveMat.dispose();
+		document.body.removeAttribute('data-footer-wave');
 		document.body.style.backgroundColor = '';
 		stripeDivider.dispose();
 		dvd2?.dispose();

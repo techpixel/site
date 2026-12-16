@@ -360,6 +360,12 @@ const wordmarkLift = (i: number) => {
 				}
 			}
 
+			/* As the footer wave crosses each glyph, preserve its ink on white and reverse it on black. */
+			body[data-footer-wave] :is(.section-nav, .site-wordmark) {
+				filter: invert(1);
+				mix-blend-mode: difference;
+			}
+
 			.site-wordmark {
 				display: block;
 				position: fixed;

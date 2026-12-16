@@ -27,6 +27,16 @@ void main() {
 }
 `;
 
+// White ink, blended over whatever is behind it (the black page after the hand's snap).
+const FRAGMENT_WHITE = /* glsl */ `
+uniform sampler2D map;
+uniform float opacity;
+varying vec2 vUv;
+void main() {
+	gl_FragColor = vec4(1.0, 1.0, 1.0, texture2D(map, vUv).a * opacity);
+}
+`;
+
 export interface PostSpiralLabelStyle {
 	text: string;
 	/** The LED grid's pitch, in frame px, and each dot's radius as a fraction of the pitch. */
@@ -36,6 +46,9 @@ export interface PostSpiralLabelStyle {
 	/** The most a character moves left and up (LED columns and rows), so the canvas has room for it. */
 	reachCols: number;
 	reachRows: number;
+	/** 'black' (the default): black on an opaque white quad, drawn under everything. 'white': white dots blended over
+	 * what's behind; place it with the mesh's renderOrder. */
+	ink?: 'black' | 'white';
 	/** Dots drawn ahead of the text, as [column, row] on its grid (negative is left of and above the line), posed
 	 * first, before its characters. */
 	lead?: [number, number][];
@@ -118,7 +131,8 @@ export class PostSpiralLabel {
 				rect: { value: new THREE.Vector4(-1, -1, 1, 1) },
 			},
 			vertexShader: VERTEX,
-			fragmentShader: FRAGMENT,
+			fragmentShader: style.ink === 'white' ? FRAGMENT_WHITE : FRAGMENT,
+			transparent: style.ink === 'white',
 			depthTest: false,
 			depthWrite: false,
 		});
@@ -143,6 +157,14 @@ export class PostSpiralLabel {
 		this.layout = { left, top, scale, viewWidth, viewHeight, pixelRatio };
 		this.draw();
 	}
+
+	/** How many LED columns the line spans at rest (0 until the font has loaded). */
+	get columns() {
+		return this.glyphs?.cols ?? 0;
+	}
+
+	/** LED rows in the line. */
+	static readonly rows = EM_CELLS;
 
 	/** 0 hidden, 1 fully in: the whole line, on top of each character's own alpha. */
 	setOpacity(opacity: number) {
