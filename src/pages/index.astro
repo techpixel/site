@@ -308,7 +308,7 @@ const wordmarkLift = (i: number) => {
                 --ending-icon-scale: 1.15;
                 position: fixed;
                 left: 50%;
-                width: calc(327.8px + 126.03px * var(--ending-icon-scale));
+                width: max-content;
                 height: 65.38px;
                 transform: translateX(-50%) scale(var(--contact-scale, 1));
                 transform-origin: center top;
@@ -320,10 +320,14 @@ const wordmarkLift = (i: number) => {
                 opacity: 1;
             }
 
+            .ending-contact-row {
+                display: flex;
+                align-items: flex-start;
+                gap: 8.8px;
+            }
+
             .ending-contact-title,
             .ending-contact-sub {
-                position: absolute;
-                left: 0;
                 margin: 0;
                 white-space: nowrap;
                 font-family: "Allo About Regular", sans-serif;
@@ -337,11 +341,13 @@ const wordmarkLift = (i: number) => {
             /* Figma puts the boxes at 7.69px and 45.38px; these tops are measured against its render instead, so the ink
                lands where Figma draws it (Chrome's line boxes for Allo differ slightly from Figma's). */
             .ending-contact-title {
-                top: 8.5px;
+                margin-top: 8.5px;
                 font-size: 22px;
                 color: white;
             }
             .ending-contact-sub {
+                position: absolute;
+                left: 0;
                 top: 48.2px;
                 width: 100%;
                 text-align: center;
@@ -366,12 +372,14 @@ const wordmarkLift = (i: number) => {
                 position: absolute;
             }
 
-            /* The icons' row (Figma 210:348) starts 327.8px in, 8.8px after the line, and 1px down; it grows from its left
-               middle, so the gap and its centring on the line hold. */
+            /* The icons' row (Figma 210:348) sits 8.8px after the title and 1px down; it grows from its left
+               middle, so the gap and its centring on the line hold. The right margin reserves the extra width
+               from scaling so the row centres on its visual bounds. */
             .ending-icons {
-                position: absolute;
-                left: 327.8px;
-                top: 1px;
+                position: relative;
+                flex-shrink: 0;
+                margin-top: 1px;
+                margin-right: calc(126.03px * (var(--ending-icon-scale) - 1));
                 width: 126.03px;
                 height: 40.38px;
                 transform: scale(var(--ending-icon-scale));
@@ -1718,60 +1726,62 @@ const wordmarkLift = (i: number) => {
         ></canvas>
         <canvas id="helix-front-canvas" aria-hidden="true"></canvas>
         <div id="ending-contact" class="ending-contact" inert>
-            <p class="ending-contact-title">
-                Want to say hi? Reach out to me over
-            </p>
+            <div class="ending-contact-row">
+                <p class="ending-contact-title">
+                    Want to say hi? Reach out to me over
+                </p>
+                <div class="ending-icons">
+                    <a
+                        class="ending-icon ending-icon-mail"
+                        href={ENDING_EMAIL}
+                        aria-label="Email me"
+                        data-label="Email"
+                    >
+                        <span
+                            class="ending-icon-tilt"
+                            set:html={inlineEndingSvg(
+                                endingMailSvg,
+                                "ending-icon-art",
+                            )}
+                        />
+                    </a>
+                    <a
+                        class="ending-icon ending-icon-x"
+                        href={ENDING_X}
+                        aria-label="X"
+                        data-label="X"
+                    >
+                        <span
+                            class="ending-icon-tilt"
+                            set:html={
+                                inlineEndingSvg(
+                                    endingXFrameSvg,
+                                    "ending-icon-frame",
+                                ) +
+                                inlineEndingSvg(endingXLogoSvg, "ending-icon-logo")
+                            }
+                        />
+                    </a>
+                    <a
+                        class="ending-icon ending-icon-linkedin"
+                        href={ENDING_LINKEDIN}
+                        aria-label="LinkedIn"
+                        data-label="LinkedIn"
+                    >
+                        <span
+                            class="ending-icon-tilt"
+                            set:html={inlineEndingSvg(
+                                endingLinkedinSvg,
+                                "ending-icon-art",
+                            )}
+                        />
+                    </a>
+                </div>
+            </div>
             <p class="ending-contact-sub">
                 If you’re someone working on something passionate or amazing,
                 I’d love to hear from you.
             </p>
-            <div class="ending-icons">
-                <a
-                    class="ending-icon ending-icon-mail"
-                    href={ENDING_EMAIL}
-                    aria-label="Email me"
-                    data-label="Email"
-                >
-                    <span
-                        class="ending-icon-tilt"
-                        set:html={inlineEndingSvg(
-                            endingMailSvg,
-                            "ending-icon-art",
-                        )}
-                    />
-                </a>
-                <a
-                    class="ending-icon ending-icon-x"
-                    href={ENDING_X}
-                    aria-label="X"
-                    data-label="X"
-                >
-                    <span
-                        class="ending-icon-tilt"
-                        set:html={
-                            inlineEndingSvg(
-                                endingXFrameSvg,
-                                "ending-icon-frame",
-                            ) +
-                            inlineEndingSvg(endingXLogoSvg, "ending-icon-logo")
-                        }
-                    />
-                </a>
-                <a
-                    class="ending-icon ending-icon-linkedin"
-                    href={ENDING_LINKEDIN}
-                    aria-label="LinkedIn"
-                    data-label="LinkedIn"
-                >
-                    <span
-                        class="ending-icon-tilt"
-                        set:html={inlineEndingSvg(
-                            endingLinkedinSvg,
-                            "ending-icon-art",
-                        )}
-                    />
-                </a>
-            </div>
         </div>
         <button id="more-projects" type="button" class="more-projects-link">
             All Projects
