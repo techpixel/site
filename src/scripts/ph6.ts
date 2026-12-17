@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { type Dvd3ColorSource } from './dvd3';
 import { PROJECT_MOSAIC_MASKS_GLSL, type ProjectMaskUniforms } from './horizons-mask';
 import { bakeLuminatorLine, LED_GRID, loadLuminatorFont, TRICOLOR_CHEVRON } from './dot-matrix';
 import {
@@ -649,6 +650,7 @@ export class Ph6Overlay {
 	/** How far the title rows have slid right, in LED columns, within one period: whole columns, and the time toward the next. */
 	private titleShift = 0;
 	private titleClock = 0;
+	private ph7BlockMaterial: THREE.ShaderMaterial | null = null;
 	private readonly raycaster = new THREE.Raycaster();
 	private readonly pointer = new THREE.Vector2();
 
@@ -756,6 +758,20 @@ export class Ph6Overlay {
 	/** Tell the overlay how far the scroll is past the middle of the album's stretch (section px), for the parallax. */
 	setAlbumScroll(px: number) {
 		this.titleMediaScrollPx = px;
+	}
+
+	/** Links PH7's trailing diagonal-striped block to DVD3's live color uniforms. */
+	setDvd3Source(source: Dvd3ColorSource) {
+		const mat = this.ph7BlockMaterial;
+		if (!mat) return;
+		mat.uniforms.uDrift = source.uDrift;
+		mat.uniforms.uPalette = source.uPalette;
+	}
+
+	/** Blends PH7's trailing diagonal stripes toward DVD3's live colors (0 = normal block, 1 = DVD3 colors). */
+	setDvd3Mix(mix: number) {
+		const mat = this.ph7BlockMaterial;
+		if (mat) mat.uniforms.uDvd3Mix.value = THREE.MathUtils.clamp(mix, 0, 1);
 	}
 
 	/** Tell the overlay whether the album panel's stretch faces the camera: the bars then show the album cover. */
@@ -932,16 +948,15 @@ export class Ph6Overlay {
 		texture.minFilter = THREE.NearestFilter;
 		texture.needsUpdate = true;
 		const f = (n: number) => n.toFixed(4);
-		const material = new THREE.ShaderMaterial({
-			vertexShader: /* glsl */ `
-				varying vec2 vUv;
-				void main() {
-					vUv = uv;
-					gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+		const makeFragmentShader = (recolorForDvd3: boolean) => /* glsl */ `
+				uniform sampler2D uLeds;${
+					recolorForDvd3
+						? `
+				uniform float uDvd3Mix;
+				uniform float uDrift;
+				uniform vec3 uPalette[3];`
+						: ''
 				}
-			`,
-			fragmentShader: /* glsl */ `
-				uniform sampler2D uLeds;
 				varying vec2 vUv;
 				${PROJECT_MOSAIC_MASKS_GLSL}
 				const vec2 GRID = vec2(${f(TITLE_DOT_COLS)}, ${f(TITLE_DOT_ROWS)});
@@ -966,9 +981,33 @@ export class Ph6Overlay {
 					float cellsPerPx = pxRibbon / ${f(Math.min(TITLE_PITCH_X, TITLE_PITCH_Y))};
 					dot = mix(dot, COVERAGE, smoothstep(0.25, 0.5, cellsPerPx));
 					if (dot * led.a < 0.01) discard;
-					gl_FragColor = vec4(led.rgb, dot * led.a);
+					vec3 rgb = led.rgb;${
+						recolorForDvd3
+							? `
+					if (uDvd3Mix > 0.001) {
+						// Smooth continuous flat color gliding through DVD3's palette with uDrift (no burst/chevron jumps).
+						float u = fract(-4.0 * uDrift / 6.0) * 0.8;
+						float pink = smoothstep(0.0, 0.25, u) * (1.0 - smoothstep(0.25, 0.55, u));
+						float peach = smoothstep(0.25, 0.55, u) * (1.0 - smoothstep(0.55, 0.8, u));
+						vec3 weights = vec3(pink, peach, 1.0 - pink - peach);
+						vec3 flatCol = mat3(uPalette[0], uPalette[1], uPalette[2]) * weights;
+						flatCol = clamp(flatCol * 1.25 + 0.08, 0.0, 1.0);
+						rgb = mix(rgb, flatCol, uDvd3Mix);
+					}`
+							: ''
+					}
+					gl_FragColor = vec4(rgb, dot * led.a);
+				}
+			`;
+		const material = new THREE.ShaderMaterial({
+			vertexShader: /* glsl */ `
+				varying vec2 vUv;
+				void main() {
+					vUv = uv;
+					gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
 				}
 			`,
+			fragmentShader: makeFragmentShader(false),
 			uniforms: { uLeds: { value: texture }, ...maskUniforms },
 			transparent: true,
 			depthWrite: false,
@@ -979,7 +1018,8 @@ export class Ph6Overlay {
 		const mesh = new THREE.Mesh(geometry, material);
 		this.group.add(mesh);
 
-		// Sample the title texture's last 101px so both blocks share one animation and drag state.
+		// Sample the title texture's last 101px so both blocks share one animation and drag state,
+		// with a dedicated shader that can blend PH7's trailing stripes into DVD3's live colors.
 		const blockLeft = left + (this.forwardIsRight ? PH7_BLOCK_X : width - PH7_BLOCK_X - TITLE_BLOCK.w);
 		const block = buildRibbonStripGeometry(this.sampler, blockLeft, TITLE_BLOCK.w, radialThickness, this.faceHeight);
 		const uv = block.getAttribute('uv');
@@ -987,8 +1027,23 @@ export class Ph6Overlay {
 			uv.setX(i, (TITLE_BLOCK.x - TITLE_BOX.x + uv.getX(i) * TITLE_BLOCK.w) / TITLE_BOX.w);
 			uv.setY(i, 0.5 + (uv.getY(i) - 0.5) / PH7_BLOCK_SCALE_Y);
 		}
+		const ph7BlockMaterial = new THREE.ShaderMaterial({
+			vertexShader: material.vertexShader,
+			fragmentShader: makeFragmentShader(true),
+			uniforms: {
+				uLeds: { value: texture },
+				uDvd3Mix: { value: 0 },
+				uDrift: { value: 0 },
+				uPalette: { value: [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()] },
+				...maskUniforms,
+			},
+			transparent: true,
+			depthWrite: false,
+		});
+		this.ph7BlockMaterial = ph7BlockMaterial;
+		this.materials.push(ph7BlockMaterial);
 		this.geometries.push(block);
-		this.group.add(new THREE.Mesh(block, material));
+		this.group.add(new THREE.Mesh(block, ph7BlockMaterial));
 		return { mesh, leds, texture };
 	}
 

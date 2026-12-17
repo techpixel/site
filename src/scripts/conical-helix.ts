@@ -43,7 +43,7 @@ import { DVD2_HOLES_GLSL, DVD2_SECTION_PX, Dvd2FlipDotsOverlay } from './dvd2-fl
 import { PH5_INTRO_WIDTH_PX, PH5_SECTION_PX, Ph5Overlay } from './ph5';
 import { PH6_ALBUM_FOCUS_PX, Ph6Overlay } from './ph6';
 import { Ph7Overlay } from './ph7';
-import { DVD3_SECTION_PX, createDvd3 } from './dvd3';
+import { createDvd3, DVD3_SECTION_PX } from './dvd3';
 import { SectionNav } from './section-nav';
 import { PostSpiralLabel } from './dot-pixel-label';
 import { CHAR_LIFT, CHAR_SWIPE, DotPixelLabelAnimator } from './dot-pixel-label-animation';
@@ -1511,6 +1511,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		requestRender,
 	);
 	const dvd3 = createDvd3(data.outwardSampler, COIL_CONFIG.radialThickness, COIL_CONFIG.faceHeight, projectMaskUniforms, requestRender);
+	ph6.setDvd3Source({ uDrift: dvd3.material.uniforms.uDrift, uPalette: dvd3.material.uniforms.uPalette });
 	helixGroup.add(ph5.mesh, ph6.group, ph7.group, dvd3);
 	const projectsHeader = new SectionHeaderOverlay(
 		{
@@ -1959,12 +1960,6 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 	const flipDotsBlackoutSpan = 1.3 * flipDotsSectionSpan;
 	const flipDotsBlackoutStartAngle = flipDotsCenterAngle - flipDotsBlackoutSpan / 2;
 	const ph5CenterAngle = angleAtRibbonPosition(PH5_SECTION_PX.left + PH5_SECTION_PX.width / 2);
-	// Start the reveal while PH7's photos are still facing the camera.
-	const dvd3Start = angleAtRibbonPosition(DVD3_SECTION_PX.left - 740);
-	const dvd3End = angleAtRibbonPosition(DVD3_SECTION_PX.left + DVD3_SECTION_PX.width);
-	// Reset only while the leading edge is around the back of the coil.
-	const dvd3Entry = angleAtRibbonPosition(DVD3_SECTION_PX.left) - Math.PI / 2;
-	let previousDvd3Progress = 0;
 	const ph5CenterPx = PH5_SECTION_PX.left + PH5_SECTION_PX.width / 2;
 	// The bars show the album cover while the stretch from their second half to the album panel faces the camera.
 	const ph6AlbumFocusAngles = [PH6_ALBUM_FOCUS_PX.from, PH6_ALBUM_FOCUS_PX.to].map((px) => angleAtRibbonPosition(PH5_SECTION_PX.left + px));
@@ -2413,6 +2408,10 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		start: angleAtRibbonPosition(leftPx),
 		end: angleAtRibbonPosition(leftPx + widthPx),
 	});
+	// At the two reference views the near end of DVD3 is about 245 ribbon px from centre.
+	const dvd3LeadPx = 245;
+	const dvd3Span = ribbonSpan(DVD3_SECTION_PX.left - dvd3LeadPx, DVD3_SECTION_PX.width + 2 * dvd3LeadPx);
+	const dvd3RecolorEnd = angleAtRibbonPosition(DVD3_SECTION_PX.left + 120);
 	const ph3Card = (id: string, leftInPh3: number) => ({
 		id,
 		angle: angleAtRibbonPosition(PH3_SECTION_PX.left + leftInPh3 + PH3_CARD_WIDTH_PX / 2),
@@ -2944,6 +2943,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 	let dvd2Visible = false;
 	let flipDotsVisible = false;
 	let ph5OnScreen = false;
+	let dvd3Visible = false;
 	// "View all projects" turns the coil the way scrolling forward does until its last turn has climbed out of the top of
 	// the screen; then the All Projects list (Figma 125:2) fades in. Scrolling orbits the camera and lowers it along the
 	// thread; here the coil itself turns and rises by the same pitch, so the spiral holds its shape while its ribbon runs
@@ -3296,9 +3296,8 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			scheduleFrame();
 			return;
 		}
-		const dt = lastFrameTime === null
-			? 1 / 60
-			: Math.min((now - lastFrameTime) / 1000, 0.05);
+		const elapsedSeconds = lastFrameTime === null ? 1 / 60 : (now - lastFrameTime) / 1000;
+		const dt = Math.min(elapsedSeconds, 0.05);
 		lastFrameTime = now;
 		const diff = spiralGapTween?.toAngle !== null && spiralGapTween !== null ? 0 : targetScrollAngle - currentScrollAngle;
 		let scrolledThisFrame = false;
@@ -3375,6 +3374,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 				flipDotsVisible = false;
 				if (currentScrollAngle < flipDotsCenterAngle) flipDots.rearm();
 			}
+			dvd3Visible = frustum.intersectsObject(dvd3);
 			ph5OnScreen = frustum.intersectsObject(ph5.mesh)
 				&& Math.abs(currentScrollAngle - ph5CenterAngle) < Math.PI / 2 + PH5_SECTION_PX.width / 2 / RIBBON_PX_PER_RAD;
 		}
@@ -3400,28 +3400,16 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		ph6.setScroll((currentScrollAngle - ph5CenterAngle) * RIBBON_PX_PER_RAD);
 		ph6.setAlbumScroll((currentScrollAngle - (ph6AlbumFocusAngles[0] + ph6AlbumFocusAngles[1]) / 2) * RIBBON_PX_PER_RAD);
 		ph6.setWind(scrollRadPerSec);
+		ph6.setDvd3Mix(THREE.MathUtils.smoothstep(currentScrollAngle, dvd3Span.start, dvd3RecolorEnd));
 		if (ph6.update(dt)) needsRender = true;
-		const dvd3Progress = THREE.MathUtils.clamp(THREE.MathUtils.inverseLerp(dvd3Start, dvd3End, currentScrollAngle), 0, 1);
-		const dvd3Reveal = dvd3.material.uniforms.uProgress;
-		let reveal = dvd3Reveal.value;
-		if (reducedMotion || currentScrollAngle >= dvd3End || currentScrollAngle < dvd3Entry - Math.PI / 2) {
-			reveal = 1;
-		} else if (currentScrollAngle < dvd3Entry) {
-			reveal = 0;
-		} else {
-			if (dvd3Progress < previousDvd3Progress) {
-				// Limit rewind speed after a pause near the start, where very little scroll distance remains.
-				const rewindRate = Math.min(2, reveal / previousDvd3Progress);
-				reveal = Math.max(0, reveal - (previousDvd3Progress - dvd3Progress) * rewindRate);
-			} else if (dvd3Progress > previousDvd3Progress) {
-				reveal = Math.min(1, reveal + (dvd3Progress - previousDvd3Progress));
-			}
-			// Finish the remaining stagger at a steady pace once the camera settles.
-			if (!scrolledThisFrame) reveal = Math.min(1, reveal + dt / 0.65);
-		}
-		previousDvd3Progress = dvd3Progress;
-		if (dvd3Reveal.value !== reveal) {
-			dvd3Reveal.value = reveal;
+		const animateDvd3 = dvd3Visible && !reducedMotion;
+		if (animateDvd3) {
+			const { uDrift, uCycle, uScrollProgress } = dvd3.material.uniforms;
+			// The chevron depth follows the visible position and holds when scrolling stops.
+			uScrollProgress.value = THREE.MathUtils.smoothstep(currentScrollAngle, dvd3Span.start, dvd3Span.end);
+			// Six single-arrow shifts realign the gradient and three colors.
+			uDrift.value = (uDrift.value + elapsedSeconds * (2.40625 / 15)) % 9;
+			uCycle.value = (uCycle.value + elapsedSeconds / 4.5) % 6;
 			needsRender = true;
 		}
 		ph7.setOnScreen(ph5OnScreen);
@@ -3726,7 +3714,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			popoverGliding ||
 			ph6.isAnimating ||
 			ph7.isAnimating ||
-			(currentScrollAngle >= dvd3Entry && reveal < 1) ||
+			animateDvd3 ||
 			wordmarkWave.needsAnimation(waveVisible) ||
 			headlineDotMatrix.isAnimating ||
 			scrollHint.needsAnimation(waveVisible) ||
@@ -3819,7 +3807,9 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		ph6.dispose();
 		ph7.dispose();
 		dvd3.geometry.dispose();
-		dvd3.material.uniforms.uTile.value.dispose();
+		dvd3.material.uniforms.uTip.value.dispose();
+		dvd3.material.uniforms.uGap.value.dispose();
+		dvd3.material.uniforms.uQuote.value.dispose();
 		dvd3.material.dispose();
 		ph4Portal.dispose();
 		ph4Popover.hide();
