@@ -69,7 +69,7 @@ const navSections = [
 ];
 // The Purdue Hackers webring at the foot of the nav (Figma 166:2294): previous member, the ring's home, next member.
 const WEBRING = "https://ring.purduehackers.com";
-// Figma 166:2299: the All Projects view the coil turns away to reveal. Midnight's blurb is Horizons' copy in Figma for now;
+// Figma 166:2299: the All Projects view the coil turns away to reveal.
 // Bloom and Warp aren't in the frame yet, so they reuse their PJ popover art and have no icon or real copy.
 const HORIZONS_BLURB =
     "Horizons was a series of 6 hackathons around the world in San Francisco, Sydney, Berlin, Singapore, Toronto, and Cairo! We had 50 organizers and 350 attendees across all events. 650 teens worked for over 23,000 hours on over 1,700 approved technical projects as a part of Horizons.";
@@ -80,11 +80,13 @@ const allProjects = [
         blurb: HORIZONS_BLURB,
         image: "/images/projects/horizons.webp",
         icon: "horizons",
+        href: "https://hack.club/horizons",
     },
     {
         id: "midnight",
         title: "Hack Club Midnight",
-        blurb: HORIZONS_BLURB,
+        href: "https://midnight.hackclub.com",
+        blurb: FIXED_PROJECT_POPOVERS.midnight.description,
         image: "/images/projects/midnight.webp",
         icon: "midnight",
     },
@@ -103,7 +105,7 @@ const allProjects = [
         icon: null,
     },
 ];
-// Figma 232:1163: centered 2-column vertical bento (900px wide: 440.6x589.82 tall + 440.6x440.6 square, alternating), with temp duplicates to test vertical scrolling.
+// Figma 238:1806 and 238:1815. Keep the alternating columns and duplicates for scroll testing.
 const shelfColumns = [
     [
         { ...allProjects[0], size: "tall" as const },
@@ -1044,6 +1046,13 @@ const wordmarkLift = (i: number) => {
             }
 
             /* Figma 232:1160: centered 2-column vertical All Projects bento revealed inside the stretched spiral gap. */
+            @font-face {
+                font-family: "Allo Project Copy";
+                src: url("/fonts/allo-project-copy.ttf") format("truetype");
+                font-weight: 400;
+                font-display: swap;
+            }
+
             .projects-shelf {
                 position: fixed;
                 inset: 0;
@@ -1080,7 +1089,7 @@ const wordmarkLift = (i: number) => {
                 display: flex;
                 flex-direction: column;
                 align-items: flex-start;
-                width: min(900px, calc(100% - 40px));
+                width: min(776px, calc(100% - 40px));
                 margin: 104px auto 16px;
                 padding: 0;
             }
@@ -1137,10 +1146,10 @@ const wordmarkLift = (i: number) => {
 
             .projects-shelf-track {
                 display: grid;
-                grid-template-columns: repeat(2, 440.6px);
-                column-gap: 18.8px;
+                grid-template-columns: repeat(2, minmax(0, 1fr));
+                column-gap: 18px;
                 align-items: start;
-                width: 900px;
+                width: min(776px, calc(100% - 40px));
                 margin: 0 auto;
                 padding: 0 0 80px;
                 list-style: none;
@@ -1149,7 +1158,7 @@ const wordmarkLift = (i: number) => {
             .projects-shelf-col {
                 display: flex;
                 flex-direction: column;
-                gap: 22.3px;
+                gap: 18px;
                 margin: 0;
                 padding: 0;
                 list-style: none;
@@ -1158,12 +1167,12 @@ const wordmarkLift = (i: number) => {
             .projects-shelf-card {
                 position: relative;
                 box-sizing: border-box;
-                width: 440.6px;
-                height: 440.6px;
-                border: 1px solid #000000;
+                isolation: isolate;
+                aspect-ratio: 1;
+                border: 2px solid #000000;
                 border-radius: 12px;
                 overflow: clip;
-                background: #141414;
+                background: #fff;
                 font-family:
                     "Allo Nav",
                     "Allo",
@@ -1174,15 +1183,13 @@ const wordmarkLift = (i: number) => {
             }
 
             .projects-shelf-card[data-size="tall"] {
-                height: 528.7px;
+                aspect-ratio: 379 / 454;
             }
 
             .projects-shelf-media {
                 position: absolute;
-                top: 52px;
-                right: 0;
-                bottom: 0;
-                left: 0;
+                inset: 56px 0 0;
+                z-index: -1;
                 overflow: hidden;
                 pointer-events: none;
             }
@@ -1195,27 +1202,36 @@ const wordmarkLift = (i: number) => {
                 object-position: left top;
             }
 
+            .projects-shelf-card[data-size="tall"] .projects-shelf-media {
+                bottom: auto;
+                aspect-ratio: 375 / 450;
+            }
+
+            .projects-shelf-card[data-size="tall"] .projects-shelf-media img {
+                position: relative;
+                top: -0.12%;
+                left: 0.02%;
+                width: 172.81%;
+                height: 100.21%;
+                object-fit: fill;
+            }
+
             .projects-shelf-bar {
-                position: absolute;
-                top: 0;
-                right: 0;
-                left: 0;
-                z-index: 2;
                 display: flex;
                 align-items: center;
-                gap: 5px;
-                height: 52px;
+                gap: 6px;
+                height: 56px;
                 box-sizing: border-box;
                 padding: 16px;
-                background: rgba(0, 0, 0, 0.9);
+                background: #000;
             }
 
             .projects-shelf-icon {
                 position: relative;
                 display: block;
                 flex-shrink: 0;
-                width: 23.75px;
-                height: 23.75px;
+                width: 29.688px;
+                height: 29.688px;
             }
 
             .projects-shelf-icon--midnight {
@@ -1227,9 +1243,9 @@ const wordmarkLift = (i: number) => {
 
             .projects-shelf-icon--midnight img {
                 position: absolute;
-                top: 3.9px;
-                left: 2px;
-                width: 19.8px;
+                top: 16.42%;
+                left: 8.42%;
+                width: 83.37%;
                 height: auto;
                 display: block;
                 max-width: none;
@@ -1248,59 +1264,78 @@ const wordmarkLift = (i: number) => {
                 color: #ffffff;
             }
 
-            .projects-shelf-drawer {
+            .projects-shelf-card-title a {
+                color: inherit;
+                text-decoration: none;
+            }
+
+            .projects-shelf-card-title a::before {
+                content: "";
                 position: absolute;
-                top: 52px;
-                right: 0;
-                left: 0;
-                z-index: 1;
-                overflow: hidden;
-                pointer-events: none;
+                inset: 0;
             }
 
-            .projects-shelf-drawer-panel {
-                box-sizing: border-box;
-                padding: 12px 16px;
-                border-top: 1px solid #000000;
-                border-bottom: 1px solid #000000;
-                background: rgba(0, 0, 0, 0.8);
-                backdrop-filter: blur(8px);
-                -webkit-backdrop-filter: blur(8px);
-                transform: translateY(-100%);
-                transition: transform 240ms cubic-bezier(0.33, 1, 0.68, 1);
+            .projects-shelf-card-title a::after {
+                content: " →";
             }
 
-            .projects-shelf-card:hover .projects-shelf-drawer-panel,
-            .projects-shelf-card:focus-within .projects-shelf-drawer-panel {
-                transform: translateY(0);
+            @media (prefers-reduced-motion: no-preference) {
+                .projects-shelf-card {
+                    --card-fade: 240ms ease-in-out;
+                }
+
+                .projects-shelf-media,
+                .projects-shelf-blurb {
+                    transition: opacity var(--card-fade);
+                }
+
+                .projects-shelf-bar {
+                    transition: background-color var(--card-fade);
+                }
+
+                .projects-shelf-card-title {
+                    transition: color var(--card-fade);
+                }
             }
 
             .projects-shelf-blurb {
                 margin: 0;
-                width: 100%;
-                font-size: 14px;
-                font-weight: 400;
-                line-height: 22px;
-                font-variation-settings:
-                    "opsz" 14,
-                    "ROND" 24;
-                color: #cccccc;
+                padding: 0 16px 16px;
+                font: 400 14px/22px "Allo Project Copy", "Allo", sans-serif;
+                color: #000;
+                opacity: 0;
+                pointer-events: none;
             }
 
-            @media (max-width: 960px) {
+            .projects-shelf-card:is(:hover, :focus-within) {
+                .projects-shelf-media {
+                    opacity: 0;
+                }
+
+                .projects-shelf-bar {
+                    background: transparent;
+                }
+
+                .projects-shelf-card-title {
+                    color: #000;
+                }
+
+                .projects-shelf-blurb {
+                    opacity: 1;
+                }
+            }
+
+            @media (max-width: 815px) {
                 .projects-shelf-header {
                     margin: 88px auto 16px;
                 }
+                .projects-shelf-header,
+                .projects-shelf-track {
+                    width: min(379px, calc(100% - 40px));
+                }
                 .projects-shelf-track {
                     grid-template-columns: minmax(0, 1fr);
-                    width: calc(100% - 40px);
                     row-gap: 18px;
-                }
-                .projects-shelf-col {
-                    gap: 18px;
-                }
-                .projects-shelf-card {
-                    width: 100%;
                 }
             }
 
@@ -1981,18 +2016,19 @@ const wordmarkLift = (i: number) => {
                 <div id="projects-shelf-track" class="projects-shelf-track">
                     {shelfColumns.map((col) => (
                         <ul class="projects-shelf-col">
-                            {col.map(({ id, title, blurb, image, icon, size }) => (
+                            {col.map(({ id, title, blurb, image, icon, href, size }) => (
                                 <li
                                     class="projects-shelf-card"
                                     data-project={id}
                                     data-size={size}
+                                    tabindex={href ? undefined : 0}
                                 >
                                     <div class="projects-shelf-media">
                                         <img
                                             src={image}
                                             alt={`${title} screenshots`}
-                                            width="1320"
-                                            height="796"
+                                            width={id === "horizons" ? 3356 : 1320}
+                                            height={id === "horizons" ? 2024 : 796}
                                             loading="lazy"
                                         />
                                     </div>
@@ -2017,16 +2053,12 @@ const wordmarkLift = (i: number) => {
                                             </span>
                                         )}
                                         <h2 class="projects-shelf-card-title">
-                                            {title}
+                                            {href ? (
+                                                <a href={href} target="_blank" rel="noopener noreferrer">{title}</a>
+                                            ) : title}
                                         </h2>
                                     </div>
-                                    <div class="projects-shelf-drawer">
-                                        <div class="projects-shelf-drawer-panel">
-                                            <p class="projects-shelf-blurb">
-                                                {blurb}
-                                            </p>
-                                        </div>
-                                    </div>
+                                    <p class="projects-shelf-blurb">{blurb}</p>
                                 </li>
                             ))}
                         </ul>
