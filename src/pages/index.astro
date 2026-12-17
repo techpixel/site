@@ -420,11 +420,9 @@ const wordmarkLift = (i: number) => {
                 left: -5%;
                 top: -5%;
             }
-            /* Figma's 3.81px, 4.48px centres the mark's box, but its strokes cross about 0.9px left of and above that box's
-               middle; this centres the crossing in the tile instead. */
             .ending-icon-x :global(.ending-icon-logo) {
-                left: 4.7px;
-                top: 5.4px;
+                inset: 0;
+                margin: auto;
             }
 
             .ending-icon-linkedin {
