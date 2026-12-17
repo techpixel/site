@@ -311,7 +311,6 @@ const wordmarkLift = (i: number) => {
                 position: fixed;
                 left: 50%;
                 width: max-content;
-                height: 65.38px;
                 transform: translateX(-50%) scale(var(--contact-scale, 1));
                 transform-origin: center top;
                 opacity: 0;
@@ -348,10 +347,11 @@ const wordmarkLift = (i: number) => {
                 color: white;
             }
             .ending-contact-sub {
-                position: absolute;
-                left: 0;
-                top: 48.2px;
-                width: 100%;
+                /* Allow for the icons’ overhang, then scale the 6px gap with the text. */
+                margin-top: calc(
+                    20.19px * (var(--ending-icon-scale) - 1) +
+                    6px
+                );
                 text-align: center;
                 font-size: 12px;
                 color: #b2b2b2;
