@@ -219,7 +219,7 @@ export class Dvd2FlipDotsOverlay {
 			for (let col = 0; col < DVD2_GRID.cols; col++) {
 				const wave = Math.sin(col * 0.21 + row * 0.9) + Math.sin(col * 0.067 - row * 0.4 + 2) + (Math.random() - 0.5) * 1.1;
 				const color = wave < -0.5 ? 2 : wave < 0.55 ? 1 : 0;
-				this.dots.push({ face: color, from: color, flipStart: -Infinity, dur: FLIP_MS, sweep: false, pending: null, base: color, blacked: false });
+				this.dots.push({ face: BLACK, from: BLACK, flipStart: -Infinity, dur: FLIP_MS, sweep: false, pending: null, base: color, blacked: true });
 			}
 		}
 		this.arm();
@@ -501,7 +501,7 @@ export class Dvd2FlipDotsOverlay {
 		this.dots.forEach((dot, i) => {
 			const col = i % DVD2_GRID.cols;
 			const row = Math.floor(i / DVD2_GRID.cols);
-			const black = next > 0 && front >= DVD2_GRID.cols - 1 - col + (MID_ROW - chevronOffset(row));
+			const black = next === 0 || front < col + chevronOffset(row);
 			if (black !== dot.blacked) {
 				dot.blacked = black;
 				// A scheduled reveal may still be waiting hundreds of ms. Turn directly
@@ -744,7 +744,8 @@ export class Dvd2FlipDotsOverlay {
 			if (dot.blacked) this.flipTo(dot, BLACK, now);
 		});
 		this.blackProgress = -1;
-		this.moveBlackout(SETTLED_BLACKOUT_FRONT / (DVD2_GRID.cols - 1 + MID_ROW));
+		const travel = DVD2_GRID.cols - 1 + MID_ROW;
+		this.moveBlackout((travel - SETTLED_BLACKOUT_FRONT) / travel);
 	}
 
 	/** Double click: every dot within a radius flips to the selected colour, rippling out from the centre. */

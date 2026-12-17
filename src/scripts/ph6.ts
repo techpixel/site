@@ -145,6 +145,9 @@ const TITLE_MEDIA_ZOOM = 1.3;
 const TITLE_MEDIA_PARALLAX_PX = 900;
 /** How long the bars take to swap between the liquid and the cover (s); each LED swaps at its own moment in it. */
 const TITLE_MEDIA_SWAP_S = 0.4;
+const TITLE_MEDIA_MIN_REVEAL_S = 0.2;
+const TITLE_MEDIA_REVEAL_SPEED = 0.8;
+const TITLE_MEDIA_FLICK_RAD_S = 2.4;
 const TITLE_BLOBS: { x: number; y: number; r: number; ax: number; ay: number; wx: number; wy: number; p: number }[] = [
 	{ x: 1943, y: 50, r: 70, ax: 60, ay: 40, wx: 0.21, wy: 0.33, p: 0 },
 	{ x: 2133, y: 150, r: 85, ax: 110, ay: 45, wx: 0.17, wy: 0.27, p: 2.1 },
@@ -176,7 +179,7 @@ const TITLE_ROWS = [
 ].map(({ x, colors }) => ({ dotCol: Math.round(x / TITLE_PITCH_X), colors }));
 /** Each row's glyph row 0, in LED rows of the grid. */
 const TITLE_ROW_DOT = TITLE_ROWS.map((_, n) => n * TITLE_ROW_PITCH);
-// Like PH1's headline, scrolling also slides the rows left (LED columns per section px scrolled), each at its own rate
+// Like PH1's headline, scrolling also slides the rows right (LED columns per section px scrolled), each at its own rate
 // so they drift apart a little, on top of their steady slide right.
 const TITLE_ROW_SCROLL = [0.1, 0.14, 0.08, 0.12];
 
@@ -501,7 +504,7 @@ function titleBake(): TitleBake {
 }
 
 /**
- * Calls `visit` for every lit LED of the title, its rows slid `shift` columns right and `scrollCols[n]` left: `bar` once
+ * Calls `visit` for every lit LED of the title, its rows slid `shift` and `scrollCols[n]` columns right: `bar` once
  * the row has become its bar, otherwise the copy of the line and the glyph column it shows, and how lit the left fade
  * leaves it. Approaching its bar, each character widens about its middle and its strokes get bolder until the letters
  * run together.
@@ -529,7 +532,7 @@ function visitTitleLeds(
 			}
 			const fade = TITLE_FADE[col];
 			if (fade === 0) continue;
-			const along = col - line.dotCol - shift + scrollCols[n];
+			const along = col - line.dotCol - shift - scrollCols[n];
 			const copy = Math.floor(along / TITLE_PERIOD_DOTS);
 			const glyphCol = along - copy * TITLE_PERIOD_DOTS;
 			const grow = THREE.MathUtils.clamp((morph - TITLE_GROW_START) / (1 - TITLE_GROW_START), 0, 1);
@@ -628,6 +631,7 @@ export class Ph6Overlay {
 	private titleMediaPixels: Uint8ClampedArray | null = null;
 	private titleMediaMix = 0;
 	private titleMediaOn = false;
+	private fastRevealUntil = 0;
 	/** How far the strip has scrolled (section px, from its middle), and each row's scroll offset as last painted. */
 	private titleScrollPx = 0;
 	private titleScrollCols = TITLE_ROWS.map(() => 0);
@@ -797,15 +801,23 @@ export class Ph6Overlay {
 		if (this.onScreen && !this.reducedMotion) {
 			this.titleTime += dt;
 			const blockMoved = this.advanceBlock(dt);
-			const swap = dt / TITLE_MEDIA_SWAP_S;
-			this.titleMediaMix = THREE.MathUtils.clamp(this.titleMediaMix + (this.titleMediaOn ? swap : -swap), 0, 1);
-			if (this.titleMediaMix !== this.albumTitleMix) {
+			// A flick can slow down well before the album reaches the camera.
+			const now = performance.now();
+			if (Math.abs(this.wind) >= TITLE_MEDIA_FLICK_RAD_S) this.fastRevealUntil = now + 500;
+			const speed = Math.max(1, Math.abs(this.wind) / TITLE_MEDIA_REVEAL_SPEED);
+			const revealSeconds = now < this.fastRevealUntil
+				? TITLE_MEDIA_MIN_REVEAL_S
+				: Math.max(TITLE_MEDIA_MIN_REVEAL_S, TITLE_MEDIA_SWAP_S / speed);
+			const swap = this.titleMediaOn ? dt / revealSeconds : -dt / TITLE_MEDIA_SWAP_S;
+			this.titleMediaMix = THREE.MathUtils.clamp(this.titleMediaMix + swap, 0, 1);
+			const mixChanged = this.titleMediaMix !== this.albumTitleMix;
+			if (mixChanged) {
 				this.paintAlbumTitle();
 				changed = true;
 			}
 			this.titleClock += dt * TITLE_DOT_COLS_PER_SEC;
 			const scrolled = TITLE_ROW_SCROLL.some((rate, n) => Math.round(this.titleScrollPx * rate) !== this.titleScrollCols[n]);
-			if (this.titleClock >= 1 || scrolled) {
+			if (this.titleClock >= 1 || scrolled || mixChanged) {
 				this.titleShift = (this.titleShift + Math.floor(this.titleClock)) % TITLE_PERIOD_DOTS;
 				this.titleClock %= 1;
 				this.titleScrollCols = TITLE_ROW_SCROLL.map((rate) => Math.round(this.titleScrollPx * rate));
