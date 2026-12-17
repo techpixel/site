@@ -1647,6 +1647,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		depthWrite: false,
 		uniforms: {
 			uCutoutMap: { value: handCutoutTex },
+			uPixelRatio: ghostMaterial.uniforms.pixelRatio,
 			// Two neighbouring sheet frames and the blend between them, so scrubbing glides instead of stepping.
 			uFrameA: { value: 0 },
 			uFrameB: { value: 0 },
@@ -1681,13 +1682,35 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			${HAND_SAMPLE_GLSL}
 			${SNAP_PIXEL_GLSL}
 
+			uniform float uPixelRatio;
+
+			float silhouette(vec2 uv) {
+				return smoothstep(0.32, 0.62, sampleHand(uv).a);
+			}
+
 			void main() {
 				vec2 gridPos = vUv * uGrid;
 				vec2 cellCenter = (floor(gridPos) + 0.5) / uGrid;
+				float dotMask = ledDotMask(gridPos, uMaxRadius);
 
+				// Trace the continuous cutout between dots. Expand it by 2 CSS pixels in screen space.
+				vec2 dx = dFdx(vUv) * (2.0 * uPixelRatio);
+				vec2 dy = dFdy(vUv) * (2.0 * uPixelRatio);
+				float fill = silhouette(vUv);
+				float outer = fill;
+				if (fill < 1.0) {
+					vec2 diagA = (dx + dy) * 0.70710678;
+					vec2 diagB = (dx - dy) * 0.70710678;
+					outer = max(outer, max(silhouette(vUv + dx), silhouette(vUv - dx)));
+					outer = max(outer, max(silhouette(vUv + dy), silhouette(vUv - dy)));
+					outer = max(outer, max(silhouette(vUv + diagA), silhouette(vUv - diagA)));
+					outer = max(outer, max(silhouette(vUv + diagB), silhouette(vUv - diagB)));
+				}
 				vec4 cutout = sampleHand(cellCenter);
 				float coverage = smoothstep(0.32, 0.62, cutout.a);
-				if (coverage < 0.05) discard;
+				float dotAlpha = dotMask * coverage;
+				if (dotAlpha < 0.05) dotAlpha = 0.0;
+				if (outer == 0.0 && dotAlpha == 0.0) discard;
 
 				// White once the wave's pixel under this dot's centre has turned black.
 				float pixelsPerCell = ${SNAP_PIXELS_PER_CELL.toFixed(1)};
@@ -1723,10 +1746,9 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 				float rimTarget = mix(0.08, 0.85, invertAmt);
 				lightness = mix(lightness, rimTarget, isRim * 0.5);
 
-				float dotAlpha = ledDotMask(gridPos, uMaxRadius) * coverage;
-				if (dotAlpha < 0.05) discard;
-
-				gl_FragColor = vec4(vec3(lightness), dotAlpha);
+				// Composite complete edge dots over the backing, even where they overhang it.
+				float alpha = dotAlpha + outer * (1.0 - dotAlpha);
+				gl_FragColor = vec4(vec3(mix(1.0 - invertAmt, lightness, dotAlpha / alpha)), alpha);
 			}
 		`,
 	});
