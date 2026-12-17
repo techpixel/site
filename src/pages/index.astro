@@ -105,7 +105,7 @@ const allProjects = [
         icon: null,
     },
 ];
-// Figma 238:1806 and 238:1815. Keep the alternating columns and duplicates for scroll testing.
+// Figma 246:2445 (front) and 246:2459 (back). Keep the alternating columns and duplicates for scroll testing.
 const shelfColumns = [
     [
         { ...allProjects[0], size: "tall" as const },
@@ -1054,6 +1054,7 @@ const wordmarkLift = (i: number) => {
             }
 
             .projects-shelf {
+                --shelf-u: clamp(1px, min(100vw / 1440, 100vh / 800), 2px);
                 position: fixed;
                 inset: 0;
                 z-index: 12;
@@ -1089,8 +1090,8 @@ const wordmarkLift = (i: number) => {
                 display: flex;
                 flex-direction: column;
                 align-items: flex-start;
-                width: min(776px, calc(100% - 40px));
-                margin: 104px auto 16px;
+                width: min(calc(776 * var(--shelf-u)), calc(100% - 40px));
+                margin: calc(104 * var(--shelf-u)) auto calc(16 * var(--shelf-u));
                 padding: 0;
             }
 
@@ -1105,7 +1106,7 @@ const wordmarkLift = (i: number) => {
                     -apple-system,
                     BlinkMacSystemFont,
                     sans-serif;
-                font-size: 16px;
+                font-size: calc(16 * var(--shelf-u));
                 font-weight: 400;
                 line-height: normal;
                 font-variation-settings:
@@ -1133,7 +1134,7 @@ const wordmarkLift = (i: number) => {
                     -apple-system,
                     BlinkMacSystemFont,
                     sans-serif;
-                font-size: 36px;
+                font-size: calc(36 * var(--shelf-u));
                 font-weight: 500;
                 line-height: normal;
                 font-variation-settings:
@@ -1147,18 +1148,18 @@ const wordmarkLift = (i: number) => {
             .projects-shelf-track {
                 display: grid;
                 grid-template-columns: repeat(2, minmax(0, 1fr));
-                column-gap: 18px;
+                column-gap: calc(18 * var(--shelf-u));
                 align-items: start;
-                width: min(776px, calc(100% - 40px));
+                width: min(calc(776 * var(--shelf-u)), calc(100% - 40px));
                 margin: 0 auto;
-                padding: 0 0 80px;
+                padding: 0 0 calc(80 * var(--shelf-u));
                 list-style: none;
             }
 
             .projects-shelf-col {
                 display: flex;
                 flex-direction: column;
-                gap: 18px;
+                gap: calc(18 * var(--shelf-u));
                 margin: 0;
                 padding: 0;
                 list-style: none;
@@ -1169,8 +1170,8 @@ const wordmarkLift = (i: number) => {
                 box-sizing: border-box;
                 isolation: isolate;
                 aspect-ratio: 1;
-                border: 2px solid #000000;
-                border-radius: 12px;
+                border: calc(2 * var(--shelf-u)) solid #000000;
+                border-radius: calc(12 * var(--shelf-u));
                 overflow: clip;
                 background: #fff;
                 font-family:
@@ -1188,10 +1189,36 @@ const wordmarkLift = (i: number) => {
 
             .projects-shelf-media {
                 position: absolute;
-                inset: 56px 0 0;
+                inset: 0;
                 z-index: -1;
                 overflow: hidden;
                 pointer-events: none;
+            }
+
+            .projects-shelf-media::after {
+                content: "";
+                position: absolute;
+                inset: 0 0 auto;
+                height: calc(114 * var(--shelf-u));
+                background-image: linear-gradient(
+                    180deg,
+                    rgba(0, 0, 0, 0.9) 31.117%,
+                    rgba(0, 0, 0, 0.881) 34.072%,
+                    rgba(0, 0, 0, 0.86) 36.718%,
+                    rgba(0, 0, 0, 0.837) 39.169%,
+                    rgba(0, 0, 0, 0.809) 41.536%,
+                    rgba(0, 0, 0, 0.777) 43.931%,
+                    rgba(0, 0, 0, 0.739) 46.466%,
+                    rgba(0, 0, 0, 0.694) 49.252%,
+                    rgba(0, 0, 0, 0.643) 52.402%,
+                    rgba(0, 0, 0, 0.582) 56.028%,
+                    rgba(0, 0, 0, 0.513) 60.24%,
+                    rgba(0, 0, 0, 0.434) 65.151%,
+                    rgba(0, 0, 0, 0.344) 70.873%,
+                    rgba(0, 0, 0, 0.242) 77.517%,
+                    rgba(0, 0, 0, 0.128) 85.196%,
+                    rgba(0, 0, 0, 0) 94.022%
+                );
             }
 
             .projects-shelf-media img {
@@ -1202,42 +1229,38 @@ const wordmarkLift = (i: number) => {
                 object-position: left top;
             }
 
-            .projects-shelf-card[data-size="tall"] .projects-shelf-media {
-                bottom: auto;
-                aspect-ratio: 375 / 450;
-            }
-
             .projects-shelf-card[data-size="tall"] .projects-shelf-media img {
                 position: relative;
                 top: -0.12%;
                 left: 0.02%;
                 width: 172.81%;
                 height: 100.21%;
+                max-width: none;
                 object-fit: fill;
             }
 
             .projects-shelf-bar {
                 display: flex;
                 align-items: center;
-                gap: 6px;
-                height: 56px;
+                gap: calc(6 * var(--shelf-u));
+                height: calc(56 * var(--shelf-u));
                 box-sizing: border-box;
-                padding: 16px;
-                background: #000;
+                padding: calc(16 * var(--shelf-u)) calc(16 * var(--shelf-u))
+                    calc(10.3125 * var(--shelf-u));
             }
 
             .projects-shelf-icon {
                 position: relative;
                 display: block;
                 flex-shrink: 0;
-                width: 29.688px;
-                height: 29.688px;
+                width: calc(29.688 * var(--shelf-u));
+                height: calc(29.688 * var(--shelf-u));
             }
 
             .projects-shelf-icon--midnight {
                 overflow: clip;
-                border-radius: 5.7px;
-                box-shadow: inset 0 0 0 1px #000000;
+                border-radius: calc(5.7 * var(--shelf-u));
+                box-shadow: inset 0 0 0 calc(1 * var(--shelf-u)) #000000;
                 background: #f24b4b;
             }
 
@@ -1255,7 +1278,7 @@ const wordmarkLift = (i: number) => {
                 flex: 1 0 0;
                 min-width: 0;
                 margin: 0;
-                font-size: 20px;
+                font-size: calc(20 * var(--shelf-u));
                 font-weight: 500;
                 line-height: normal;
                 font-variation-settings:
@@ -1289,10 +1312,6 @@ const wordmarkLift = (i: number) => {
                     transition: opacity var(--card-fade);
                 }
 
-                .projects-shelf-bar {
-                    transition: background-color var(--card-fade);
-                }
-
                 .projects-shelf-card-title {
                     transition: color var(--card-fade);
                 }
@@ -1300,8 +1319,11 @@ const wordmarkLift = (i: number) => {
 
             .projects-shelf-blurb {
                 margin: 0;
-                padding: 0 16px 16px;
-                font: 400 14px/22px "Allo Project Copy", "Allo", sans-serif;
+                padding: 0 calc(16 * var(--shelf-u)) calc(16 * var(--shelf-u));
+                font-family: "Allo Project Copy", "Allo", sans-serif;
+                font-weight: 400;
+                font-size: calc(14 * var(--shelf-u));
+                line-height: calc(22 * var(--shelf-u));
                 color: #000;
                 opacity: 0;
                 pointer-events: none;
@@ -1310,10 +1332,6 @@ const wordmarkLift = (i: number) => {
             .projects-shelf-card:is(:hover, :focus-within) {
                 .projects-shelf-media {
                     opacity: 0;
-                }
-
-                .projects-shelf-bar {
-                    background: transparent;
                 }
 
                 .projects-shelf-card-title {
