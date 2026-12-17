@@ -22,7 +22,6 @@ const CARD_RADIUS = 8;
  * Placeholder footage; every tile plays one of these. `headerColor` is the colour the spiral's wireframe takes where the
  * hover portal covers it: white over dark footage, black over bright.
  */
-const PLACEHOLDER_TITLE = 'Example Project ↗';
 const PLACEHOLDER_BLURB = 'This is a short blurb explaining what this project is.';
 const PLACEHOLDER_VIDEOS = [
 	{ src: '/videos/bento-placeholder.webm', headerColor: 0x000000 },
@@ -149,7 +148,7 @@ export class Ph4Overlay {
 	}
 
 	private mediaFor(video: number): PortalMedia {
-		return { video: this.videos[video], headerColor: PLACEHOLDER_VIDEOS[video].headerColor, title: PLACEHOLDER_TITLE, blurb: PLACEHOLDER_BLURB };
+		return { video: this.videos[video], headerColor: PLACEHOLDER_VIDEOS[video].headerColor, title: `Example Project ${video + 1} ↗`, blurb: PLACEHOLDER_BLURB };
 	}
 
 	/** Footage for a column's next tile, different from the one it replaces. */
@@ -275,11 +274,14 @@ export class Ph4Overlay {
 		for (let slot = 0; slot < COLUMN_COUNT; slot++) {
 			const sliding = this.isSliding(slot);
 			// Over a sliding column, hover the tile that will be there once it settles, and let the portal hide the jump.
-			if (sliding && (point.x < slotX(slot) || point.x > slotX(slot) + COLUMN_W)) continue;
+			// Split each interior gap between its neighbours so even a slow crossing keeps the hover active.
+			const left = slotX(slot) - (slot > 0 ? COLUMN_GAP / 2 : 0);
+			const right = slotX(slot) + COLUMN_W + (slot < COLUMN_COUNT - 1 ? COLUMN_GAP / 2 : 0);
+			if (point.x < left || point.x > right) continue;
 			const tiles = sliding ? this.settledRects(slot) : this.drawnRects(slot);
 			for (const { tile, x, y } of tiles) {
 				const [, , w, h] = tile.rect;
-				if (point.x < x || point.x > x + w || point.y < y || point.y > y + h) continue;
+				if (point.y < y || point.y > y + h) continue;
 				if (sliding) this.pendingJump = { slot, key: tile };
 				else this.hoveredSlot = slot;
 				this.hoveredTileKey = tile;

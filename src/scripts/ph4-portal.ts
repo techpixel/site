@@ -112,6 +112,7 @@ export class Ph4Portal {
 	private readonly buffer = new THREE.Vector2();
 	/** One portal per tile being morphed in or out; moving between tiles has both on screen at once. */
 	private layers: Layer[] = [];
+	private captionReady = false;
 	private closeDeadline: number | null = null;
 
 	constructor(private readonly renderer: THREE.WebGLRenderer, parent: THREE.Object3D) {
@@ -161,6 +162,7 @@ export class Ph4Portal {
 		this.closeDeadline = null;
 		const { start, end } = this.masksFor(bounds, media?.video ?? null);
 		const current = this.layers.find((layer) => layer.key === tileKey);
+		for (const layer of this.layers) layer.target = 0;
 		if (current) {
 			// The same tile keeps tracking the scroll; the grown window keeps the size it opened with.
 			Object.assign(current.start, start);
@@ -170,7 +172,6 @@ export class Ph4Portal {
 			current.target = 1;
 			return;
 		}
-		for (const layer of this.layers) layer.target = 0;
 		// Reuse a free mask slot, or evict the oldest portal if both are still morphing.
 		const used = new Set(this.layers.map(({ slot }) => slot));
 		let slot = this.slots.findIndex((_, i) => !used.has(i));
@@ -178,9 +179,10 @@ export class Ph4Portal {
 		this.layers.push({ key: tileKey, media: media ?? null, slot, reveal: 0, target: 1, start, end });
 	}
 
-	/** The window of the portal the pointer is on once it is mostly open, or null while it opens, closes or isn't there. */
+	/** Wait for the first preview to open, then switch captions immediately until the pointer leaves. */
 	openWindow(): PortalWindow | null {
-		const layer = this.layers.find(({ target, reveal, media }) => target === 1 && reveal >= OPEN_ENOUGH && media);
+		if (!this.captionReady) return null;
+		const layer = this.layers.find(({ target }) => target === 1);
 		if (!layer?.media) return null;
 		const { x, y, hx, hy } = layer.end;
 		return { x, y, hx, hy, title: layer.media.title, blurb: layer.media.blurb };
@@ -253,6 +255,9 @@ export class Ph4Portal {
 			layer.reveal = layer.reveal < layer.target ? Math.min(layer.target, layer.reveal + step) : Math.max(layer.target, layer.reveal - step);
 		}
 		this.layers = this.layers.filter(({ reveal, target }) => reveal > 0.001 || target === 1);
+
+		const active = this.layers.find(({ target }) => target === 1);
+		this.captionReady = !!active && (this.captionReady || active.reveal >= OPEN_ENOUGH);
 
 		// Mask coordinates are drawing-buffer pixels with the origin at the bottom left, as the PJ portals use.
 		this.renderer.getDrawingBufferSize(this.buffer);
