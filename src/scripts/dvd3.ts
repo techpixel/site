@@ -10,7 +10,7 @@ import { WORDMARK_PALETTE } from './wordmark-wave';
 // PH5's strip includes PH6 and PH7. DVD3 (Figma 241:1853) follows its trailing LEDs.
 export const DVD3_SECTION_PX = {
 	left: PH5_SECTION_PX.left + PH5_SECTION_PX.width,
-	width: 2020,
+	width: 2558,
 } as const;
 
 export interface Dvd3ColorSource {
@@ -20,9 +20,9 @@ export interface Dvd3ColorSource {
 
 const STRIPE_PITCH_PX = 176 / (8 + 10 / 16);
 const STRIPE = {
-	left: 329,
+	left: 330,
 	top: 12,
-	width: 1675,
+	width: 2212,
 	height: 176,
 	rows: 9,
 	pitch: STRIPE_PITCH_PX,
@@ -47,7 +47,7 @@ const QUOTE_LINES: readonly { text: string; accent?: boolean }[] = [
 	{ text: '' },
 	{ text: 'coming 2027', accent: true },
 ];
-const QUOTE_BOX = { width: STRIPE.left, top: 24, height: 152, scale: 4 } as const;
+const QUOTE_BOX = { width: 235, top: 24, height: 152, scale: 4 } as const;
 
 function drawQuote(ctx: CanvasRenderingContext2D, centerY: number, accentColor: string) {
 	ctx.font = QUOTE_FONT;
