@@ -3383,7 +3383,6 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		if (jumpKey && ph4Portal.revealFor(jumpKey) >= 0.98) dvd2?.completeJump();
 		if (dvd2) edgeMaterial.uniforms.uPh4AxisDepth.value = dvd2.axisDepth(camera);
 		if (ph4Portal.update(dt, (key) => dvd2?.tileBounds(key, canvas, camera) ?? null, (key) => dvd2?.tileIsSliding(key) ?? false)) needsRender = true;
-		ph4Popover.update(coilAway() ? null : ph4Portal.openWindow(), lastPointerPos);
 		const animateGhost = ghostVisible && !reducedMotion;
 		const ghostFrame = Math.floor(ghostClock * GHOST_FPS);
 		if (animateGhost && ghostMaterial.uniforms.time.value !== ghostFrame / GHOST_FPS) {
@@ -3505,6 +3504,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			pendingHover = null;
 			}
 		}
+		ph4Popover.update(coilAway() ? null : ph4Portal.openWindow(), lastPointerPos);
 		if (popoverGliding && popoverVisible && cardPopoverEl) {
 			const dx = popoverTargetX - popoverCurrentX;
 			const dy = popoverTargetY - popoverCurrentY;

@@ -161,6 +161,10 @@ export class Ph4Portal {
 		}
 		this.closeDeadline = null;
 		const { start, end } = this.masksFor(bounds, media?.video ?? null);
+		// Only the first tile waits, even if the pointer switches tiles mid-reveal.
+		if (this.layers.some((layer) => layer.target === 1 && layer.key !== tileKey)) {
+			this.captionReady = true;
+		}
 		const current = this.layers.find((layer) => layer.key === tileKey);
 		for (const layer of this.layers) layer.target = 0;
 		if (current) {
