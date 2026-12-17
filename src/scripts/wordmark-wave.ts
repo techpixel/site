@@ -124,6 +124,7 @@ const PALETTE = [
 	{ bg: toRgbVec(0xf8bdaf), ink: toRgbVec(0xf17b5f) }, // C1 Peach
 	{ bg: toRgbVec(0x4f7995), ink: toRgbVec(0x00002b) }, // C3 Slate Blue
 ] as const;
+export { PALETTE as WORDMARK_PALETTE };
 
 const DOT_CYCLE = {
 	pitchPx: 33, // ~20 cols x 5.6 rows across 656x184 (matches Figma 17:510)

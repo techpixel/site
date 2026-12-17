@@ -1962,6 +1962,9 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 	// Start the reveal while PH7's photos are still facing the camera.
 	const dvd3Start = angleAtRibbonPosition(DVD3_SECTION_PX.left - 740);
 	const dvd3End = angleAtRibbonPosition(DVD3_SECTION_PX.left + DVD3_SECTION_PX.width);
+	// Reset only while the leading edge is around the back of the coil.
+	const dvd3Entry = angleAtRibbonPosition(DVD3_SECTION_PX.left) - Math.PI / 2;
+	let previousDvd3Progress = 0;
 	const ph5CenterPx = PH5_SECTION_PX.left + PH5_SECTION_PX.width / 2;
 	// The bars show the album cover while the stretch from their second half to the album panel faces the camera.
 	const ph6AlbumFocusAngles = [PH6_ALBUM_FOCUS_PX.from, PH6_ALBUM_FOCUS_PX.to].map((px) => angleAtRibbonPosition(PH5_SECTION_PX.left + px));
@@ -3399,8 +3402,29 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		ph6.setAlbumScroll((currentScrollAngle - (ph6AlbumFocusAngles[0] + ph6AlbumFocusAngles[1]) / 2) * RIBBON_PX_PER_RAD);
 		ph6.setWind(scrollRadPerSec);
 		if (ph6.update(dt)) needsRender = true;
-		dvd3.material.uniforms.uProgress.value = reducedMotion ? 1 :
-			THREE.MathUtils.inverseLerp(dvd3Start, dvd3End, currentScrollAngle);
+		const dvd3Progress = THREE.MathUtils.clamp(THREE.MathUtils.inverseLerp(dvd3Start, dvd3End, currentScrollAngle), 0, 1);
+		const dvd3Reveal = dvd3.material.uniforms.uProgress;
+		let reveal = dvd3Reveal.value;
+		if (reducedMotion || currentScrollAngle >= dvd3End || currentScrollAngle < dvd3Entry - Math.PI / 2) {
+			reveal = 1;
+		} else if (currentScrollAngle < dvd3Entry) {
+			reveal = 0;
+		} else {
+			if (dvd3Progress < previousDvd3Progress) {
+				// Limit rewind speed after a pause near the start, where very little scroll distance remains.
+				const rewindRate = Math.min(2, reveal / previousDvd3Progress);
+				reveal = Math.max(0, reveal - (previousDvd3Progress - dvd3Progress) * rewindRate);
+			} else if (dvd3Progress > previousDvd3Progress) {
+				reveal = Math.min(1, reveal + (dvd3Progress - previousDvd3Progress));
+			}
+			// Finish the remaining stagger at a steady pace once the camera settles.
+			if (!scrolledThisFrame) reveal = Math.min(1, reveal + dt / 0.65);
+		}
+		previousDvd3Progress = dvd3Progress;
+		if (dvd3Reveal.value !== reveal) {
+			dvd3Reveal.value = reveal;
+			needsRender = true;
+		}
 		ph7.setOnScreen(ph5OnScreen);
 		if (ph7.update(dt)) needsRender = true;
 		if (wordmarkWave.update(now, waveVisible)) needsRender = true;
@@ -3702,6 +3726,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			popoverGliding ||
 			ph6.isAnimating ||
 			ph7.isAnimating ||
+			(currentScrollAngle >= dvd3Entry && reveal < 1) ||
 			wordmarkWave.needsAnimation(waveVisible) ||
 			headlineDotMatrix.isAnimating ||
 			scrollHint.needsAnimation(waveVisible) ||

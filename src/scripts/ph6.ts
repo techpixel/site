@@ -83,8 +83,9 @@ const TITLE_BARS_END = PH6_LEFT_PX + 2155;
 /** The block at PH6's far end (section px): LEDs over the rows' full height, in a flat colour (blue with the album
  * cover) crossed by moving stripes of unlit LEDs. */
 const TITLE_BLOCK = { x: PH6_LEFT_PX + 2766, w: 101 } as const;
-// PH7 repeats the same LED block after the photos, 24px from the section edge (Figma 234:1312).
-const PH7_BLOCK_X = PH5_SECTION_PX.width - 24 - TITLE_BLOCK.w;
+// PH7's 101 × 184 stripe block (Figma 234:1312) uses the same LEDs with 8px vertical margins.
+const PH7_BLOCK_X = PH5_SECTION_PX.width - 16 - TITLE_BLOCK.w;
+const PH7_BLOCK_SCALE_Y = TITLE_BOX.h / (RIBBON_HEIGHT_PX - 2 * TITLE_GRID_TOP);
 // The block's stripes are the main site's sidebar stripes (Sidebar.astro): 45° bands on a 43.5px tile, lit where
 // (x + y - phase) mod TILE falls under LIT, drifting a tile every 2.5s. They can be grabbed and flung with the same heavy
 // physics as there and DVD1's: pulled after the pointer by a spring (PULL, DAMP), never faster than TOP, coasting back
@@ -566,8 +567,9 @@ export function paintPh6Backside(ctx: CanvasRenderingContext2D, code: HTMLImageE
 		path.arc(cx, cy, r, 0, Math.PI * 2);
 		if (cx >= TITLE_BLOCK.x) {
 			const x = PH7_BLOCK_X + (cx - TITLE_BLOCK.x);
-			path.moveTo(x + r, cy);
-			path.arc(x, cy, r, 0, Math.PI * 2);
+			const y = TITLE_BOX.y + (cy - TITLE_GRID_TOP) * PH7_BLOCK_SCALE_Y;
+			path.moveTo(x + r, y);
+			path.ellipse(x, y, r, r * PH7_BLOCK_SCALE_Y, 0, 0, Math.PI * 2);
 		}
 	});
 	for (const [alpha, path] of byAlpha) {
@@ -983,6 +985,7 @@ export class Ph6Overlay {
 		const uv = block.getAttribute('uv');
 		for (let i = 0; i < uv.count; i++) {
 			uv.setX(i, (TITLE_BLOCK.x - TITLE_BOX.x + uv.getX(i) * TITLE_BLOCK.w) / TITLE_BOX.w);
+			uv.setY(i, 0.5 + (uv.getY(i) - 0.5) / PH7_BLOCK_SCALE_Y);
 		}
 		this.geometries.push(block);
 		this.group.add(new THREE.Mesh(block, material));
@@ -1123,12 +1126,11 @@ export class Ph6Overlay {
 	/** Whether a point of the screen is on the block (and not behind anything). */
 	private onBlock(clientX: number, clientY: number, canvas: HTMLCanvasElement, camera: THREE.Camera, occluders: THREE.Object3D[]) {
 		const point = this.pick(clientX, clientY, canvas, camera, occluders);
-		return (
-			point !== null &&
-			[TITLE_BLOCK.x, PH7_BLOCK_X].some((x) => point.x >= x && point.x < x + TITLE_BLOCK.w) &&
-			point.y >= TITLE_GRID_TOP &&
-			point.y < TITLE_GRID_TOP + TITLE_LINES * TITLE_ROW_PITCH * TITLE_PITCH_Y
-		);
+		if (!point) return false;
+		const isPh7 = point.x >= PH7_BLOCK_X;
+		const left = isPh7 ? PH7_BLOCK_X : TITLE_BLOCK.x;
+		const top = isPh7 ? TITLE_BOX.y : TITLE_GRID_TOP;
+		return point.x >= left && point.x < left + TITLE_BLOCK.w && point.y >= top && point.y < RIBBON_HEIGHT_PX - top;
 	}
 
 	get isBlockHeld() {
