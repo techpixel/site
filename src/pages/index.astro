@@ -1,1458 +1,2221 @@
 ---
-import BandContent from '../components/BandContent.astro';
-import wordmarkSvg from '../assets/manitej-wordmark.svg?raw';
-import endingMailSvg from '../assets/ending/mail.svg?raw';
-import endingXFrameSvg from '../assets/ending/x-frame.svg?raw';
-import endingXLogoSvg from '../assets/ending/x-logo.svg?raw';
-import endingLinkedinSvg from '../assets/ending/linkedin.svg?raw';
-import { FIXED_PROJECT_POPOVERS, HACKCLUB_POPOVER, PROJECT_FACE_ANGLE, type CardPopoverSpec } from '../scripts/card-popover';
+import BandContent from "../components/BandContent.astro";
+import wordmarkSvg from "../assets/manitej-wordmark.svg?raw";
+import endingMailSvg from "../assets/ending/mail.svg?raw";
+import endingXFrameSvg from "../assets/ending/x-frame.svg?raw";
+import endingXLogoSvg from "../assets/ending/x-logo.svg?raw";
+import endingLinkedinSvg from "../assets/ending/linkedin.svg?raw";
+import {
+    FIXED_PROJECT_POPOVERS,
+    HACKCLUB_POPOVER,
+    PROJECT_FACE_ANGLE,
+    type CardPopoverSpec,
+} from "../scripts/card-popover";
 
 // The ending's contact icons (Figma lLPGIMZ7pCCwwsWLF4vL7p 210:303).
-const ENDING_EMAIL = 'mailto:me@manitej.com';
-const ENDING_X = 'https://x.com/manitejb';
-const ENDING_LINKEDIN = 'https://www.linkedin.com/in/manitej-boorgu-739370232';
+const ENDING_EMAIL = "mailto:me@manitej.com";
+const ENDING_X = "https://x.com/manitejb";
+const ENDING_LINKEDIN = "https://www.linkedin.com/in/manitej-boorgu-739370232";
 // The icons are inlined rather than <img>s: Chrome rasterises an <img> SVG to a bitmap and then rotates that, which
 // leaves the tilted outlines stair-stepped; inline paths are drawn at the tilt, antialiased. Ids nothing in the SVG
 // points to are dropped, so the page doesn't repeat them.
 const inlineEndingSvg = (svg: string, className: string) => {
-	const refs = new Set([...svg.matchAll(/#([^)"\s]+)/g)].map((m) => m[1]));
-	return svg
-		.replace(/\sid="([^"]*)"/g, (attr, id) => (refs.has(id) ? attr : ''))
-		.replace('<svg ', `<svg class="${className}" aria-hidden="true" focusable="false" `);
+    const refs = new Set([...svg.matchAll(/#([^)"\s]+)/g)].map((m) => m[1]));
+    return svg
+        .replace(/\sid="([^"]*)"/g, (attr, id) => (refs.has(id) ? attr : ""))
+        .replace(
+            "<svg ",
+            `<svg class="${className}" aria-hidden="true" focusable="false" `,
+        );
 };
 const popovers = [
-	{ id: 'card-popover', fixed: false, cards: [['hover', HACKCLUB_POPOVER]] as const },
-	{ id: 'project-popover', fixed: true, cards: Object.entries<CardPopoverSpec>(FIXED_PROJECT_POPOVERS) },
+    {
+        id: "card-popover",
+        fixed: false,
+        cards: [["hover", HACKCLUB_POPOVER]] as const,
+    },
+    {
+        id: "project-popover",
+        fixed: true,
+        cards: Object.entries<CardPopoverSpec>(FIXED_PROJECT_POPOVERS),
+    },
 ];
 const projectPrismCount = 18;
-const projectPrismDepth = 0.5 / Math.tan(PROJECT_FACE_ANGLE * Math.PI / 360);
-// Temporarily disable the in-page All Projects view; when false, the "All Projects ↗" nav item and PH4 footer
-// strip link out to GitHub repositories instead.
+const projectPrismDepth = 0.5 / Math.tan((PROJECT_FACE_ANGLE * Math.PI) / 360);
+// Temporarily disable the in-page All Projects view; clicking "All Projects ↗" widens the spiral gap below PH4 instead.
 const SHOW_ALL_PROJECTS_PAGE = false;
-const ALL_PROJECTS_URL = 'https://github.com/techpixel?tab=repositories';
-const navSections: Array<{ id: string; label: string; items: Array<{ id: string; label: string; href?: string }> }> = [
-	{ id: 'home', label: 'Home', items: [] },
-	{
-		id: 'projects',
-		label: 'Projects',
-		items: [
-			{ id: 'horizons', label: 'Horizons' },
-			{ id: 'midnight', label: 'Midnight' },
-			{ id: 'bloom', label: 'Bloom' },
-			{ id: 'warp', label: 'Warp' },
-			{ id: 'more', label: 'All Projects ↗', ...(SHOW_ALL_PROJECTS_PAGE ? {} : { href: ALL_PROJECTS_URL }) },
-		],
-	},
-	{ id: 'work', label: 'Work', items: [{ id: 'hackclub', label: 'Hack Club' }, { id: 'purduehackers', label: 'Purdue Hackers' }] },
-	{ id: 'personal', label: 'Personal', items: [] },
+const navSections = [
+    { id: "home", label: "Home", items: [] },
+    {
+        id: "projects",
+        label: "Projects",
+        items: [
+            { id: "horizons", label: "Horizons" },
+            { id: "midnight", label: "Midnight" },
+            { id: "bloom", label: "Bloom" },
+            { id: "warp", label: "Warp" },
+            { id: "more", label: "All Projects ↗" },
+        ],
+    },
+    {
+        id: "work",
+        label: "Work",
+        items: [
+            { id: "hackclub", label: "Hack Club" },
+            { id: "purduehackers", label: "Purdue Hackers" },
+        ],
+    },
+    { id: "personal", label: "Personal", items: [] },
 ];
 // The Purdue Hackers webring at the foot of the nav (Figma 166:2294): previous member, the ring's home, next member.
-const WEBRING = 'https://ring.purduehackers.com';
+const WEBRING = "https://ring.purduehackers.com";
 // Figma 166:2299: the All Projects view the coil turns away to reveal. Midnight's blurb is Horizons' copy in Figma for now;
 // Bloom and Warp aren't in the frame yet, so they reuse their PJ popover art and have no icon or real copy.
-const HORIZONS_BLURB = 'Horizons was a series of 6 hackathons around the world in San Francisco, Sydney, Berlin, Singapore, Toronto, and Cairo! We had 50 organizers and 350 attendees across all events. 650 teens worked for over 23,000 hours on over 1,700 approved technical projects as a part of Horizons.';
+const HORIZONS_BLURB =
+    "Horizons was a series of 6 hackathons around the world in San Francisco, Sydney, Berlin, Singapore, Toronto, and Cairo! We had 50 organizers and 350 attendees across all events. 650 teens worked for over 23,000 hours on over 1,700 approved technical projects as a part of Horizons.";
 const allProjects = [
-	{ id: 'horizons', title: 'Hack Club Horizons', blurb: HORIZONS_BLURB, image: '/images/projects/horizons.webp', icon: 'horizons' },
-	{ id: 'midnight', title: 'Hack Club Midnight', blurb: HORIZONS_BLURB, image: '/images/projects/midnight.webp', icon: 'midnight' },
-	{ id: 'bloom', title: 'Bloom', blurb: 'Bloom project.', image: '/images/bloom/preview.webp', icon: null },
-	{ id: 'warp', title: 'Warp', blurb: 'Warp project.', image: '/images/warp/preview.webp', icon: null },
+    {
+        id: "horizons",
+        title: "Hack Club Horizons",
+        blurb: HORIZONS_BLURB,
+        image: "/images/projects/horizons.webp",
+        icon: "horizons",
+    },
+    {
+        id: "midnight",
+        title: "Hack Club Midnight",
+        blurb: HORIZONS_BLURB,
+        image: "/images/projects/midnight.webp",
+        icon: "midnight",
+    },
+    {
+        id: "bloom",
+        title: "Bloom",
+        blurb: "Bloom project.",
+        image: "/images/bloom/preview.webp",
+        icon: null,
+    },
+    {
+        id: "warp",
+        title: "Warp",
+        blurb: "Warp project.",
+        image: "/images/warp/preview.webp",
+        icon: null,
+    },
+];
+// Figma 232:1163: centered 2-column vertical bento (900px wide: 440.6x589.82 tall + 440.6x440.6 square, alternating), with temp duplicates to test vertical scrolling.
+const shelfColumns = [
+    [
+        { ...allProjects[0], size: "tall" as const },
+        { ...allProjects[3], size: "square" as const },
+        { ...allProjects[0], size: "tall" as const },
+        { ...allProjects[2], size: "square" as const },
+    ],
+    [
+        { ...allProjects[2], size: "square" as const },
+        { ...allProjects[1], size: "tall" as const },
+        { ...allProjects[3], size: "square" as const },
+        { ...allProjects[1], size: "tall" as const },
+    ],
 ];
 // The about card the corner wordmark opens into (Figma lLPGIMZ7pCCwwsWLF4vL7p 207:192, without its Speak tabs).
-const WORDMARK_BIO = 'I’m a designer and programmer who makes things for the heck of it.';
+const WORDMARK_BIO =
+    "I’m a designer and programmer who makes things for the heck of it.";
 // Corner wordmark letters (one absolute M/C/Z path each). Opening the about card sweeps a lift across the letters
 // left to right (conical-helix): each pushes further along the wave, letters sitting below the curve's midline
 // dropping and letters above it rising, by more the closer they are to a peak.
 const WORDMARK_LIFT_PX = 4;
-const wordmarkLetters = [...wordmarkSvg.matchAll(/<path[^>]* d="([^"]+)"/g)].map(([, d]) => {
-	const nums = d.match(/-?\d*\.?\d+(?:e-?\d+)?/g)!.map(Number);
-	const xs = nums.filter((_, i) => i % 2 === 0);
-	const ys = nums.filter((_, i) => i % 2 === 1);
-	const [x, y] = [Math.min(...xs), Math.min(...ys)];
-	return { d, x, y, w: Math.max(...xs) - x, h: Math.max(...ys) - y };
+const wordmarkLetters = [
+    ...wordmarkSvg.matchAll(/<path[^>]* d="([^"]+)"/g),
+].map(([, d]) => {
+    const nums = d.match(/-?\d*\.?\d+(?:e-?\d+)?/g)!.map(Number);
+    const xs = nums.filter((_, i) => i % 2 === 0);
+    const ys = nums.filter((_, i) => i % 2 === 1);
+    const [x, y] = [Math.min(...xs), Math.min(...ys)];
+    return { d, x, y, w: Math.max(...xs) - x, h: Math.max(...ys) - y };
 });
 const wordmarkCenters = wordmarkLetters.map((l) => l.y + l.h / 2);
-const wordmarkMidline = (Math.min(...wordmarkCenters) + Math.max(...wordmarkCenters)) / 2;
+const wordmarkMidline =
+    (Math.min(...wordmarkCenters) + Math.max(...wordmarkCenters)) / 2;
 const wordmarkAmplitude = Math.max(...wordmarkCenters) - wordmarkMidline;
 // One still click area over the whole name, overhanging the glyphs by more than the lift, so the pointer cursor
 // doesn't flicker across the gaps between letters, their counters, or a letter sliding under a still cursor.
 const WORDMARK_HIT_PAD_X = 4;
 const WORDMARK_HIT_PAD_Y = 6;
 const wordmarkHit = (() => {
-	const left = Math.min(...wordmarkLetters.map((l) => l.x)) - WORDMARK_HIT_PAD_X;
-	const right = Math.max(...wordmarkLetters.map((l) => l.x + l.w)) + WORDMARK_HIT_PAD_X;
-	const top = Math.min(...wordmarkLetters.map((l) => l.y)) - WORDMARK_HIT_PAD_Y;
-	const bottom = Math.max(...wordmarkLetters.map((l) => l.y + l.h)) + WORDMARK_HIT_PAD_Y;
-	return { x: left, y: top, width: right - left, height: bottom - top };
+    const left =
+        Math.min(...wordmarkLetters.map((l) => l.x)) - WORDMARK_HIT_PAD_X;
+    const right =
+        Math.max(...wordmarkLetters.map((l) => l.x + l.w)) + WORDMARK_HIT_PAD_X;
+    const top =
+        Math.min(...wordmarkLetters.map((l) => l.y)) - WORDMARK_HIT_PAD_Y;
+    const bottom =
+        Math.max(...wordmarkLetters.map((l) => l.y + l.h)) + WORDMARK_HIT_PAD_Y;
+    return { x: left, y: top, width: right - left, height: bottom - top };
 })();
 // Where each letter's centre sits along the name, 0 (M) to 1 (u): the sweep starts letters by this, so the lift
 // travels at one steady speed, word gap included, like a cursor gliding across.
 const wordmarkCentersX = wordmarkLetters.map((l) => l.x + l.w / 2);
 const wordmarkSweepAt = (i: number) =>
-	((wordmarkCentersX[i] - wordmarkCentersX[0]) / (wordmarkCentersX.at(-1)! - wordmarkCentersX[0])).toFixed(3);
+    (
+        (wordmarkCentersX[i] - wordmarkCentersX[0]) /
+        (wordmarkCentersX.at(-1)! - wordmarkCentersX[0])
+    ).toFixed(3);
 // The lift eases through zero at the midline (sin of the letter's place on the wave), so the j and the B, either side
 // of the crossing, move only a little and in step with their neighbours rather than snapping apart in opposite ways.
 const wordmarkLift = (i: number) => {
-	const t = (wordmarkCenters[i] - wordmarkMidline) / wordmarkAmplitude;
-	return (Math.sin((t * Math.PI) / 2) * WORDMARK_LIFT_PX).toFixed(2);
+    const t = (wordmarkCenters[i] - wordmarkMidline) / wordmarkAmplitude;
+    return (Math.sin((t * Math.PI) / 2) * WORDMARK_LIFT_PX).toFixed(2);
 };
 ---
 
 <!doctype html>
 <html lang="en">
-	<head>
-		<meta charset="utf-8" />
-		<meta name="viewport" content="width=device-width, initial-scale=1" />
-		<meta name="generator" content={Astro.generator} />
-		<title>Conical Helix</title>
-		<link
-			rel="preload"
-			href="/fonts/luminator-8x16.otf"
-			as="font"
-			type="font/otf"
-			crossorigin
-		/>
-		<link
-			rel="preload"
-			href="/fonts/allo-medium.otf"
-			as="font"
-			type="font/otf"
-			crossorigin
-		/>
-		<style>
-			@font-face {
-				font-family: 'Luminator 8X16';
-				src: url('/fonts/luminator-8x16.otf') format('opentype');
-				font-weight: 400;
-				font-style: normal;
-				font-display: swap;
-			}
-
-			@font-face {
-				font-family: 'Luminator 4X7';
-				src: url('/fonts/luminator-4x7.otf') format('opentype');
-				font-weight: 400;
-				font-style: normal;
-				font-display: swap;
-			}
-
-			@font-face {
-				font-family: 'Allo';
-				src: url('/fonts/allo-medium.otf') format('opentype');
-				font-weight: 500;
-				font-style: normal;
-				font-display: swap;
-			}
-
-			/* PH5-PH7's cut: Allo Variable at opsz 32, wght 500, ROND 14. */
-			@font-face {
-				font-family: 'Allo About';
-				src: url('/fonts/allo-about.ttf') format('truetype');
-				font-weight: 500;
-				font-style: normal;
-				font-display: swap;
-			}
-
-			/* The ending note's cut: Allo Variable at opsz 32, wght 400, ROND 14. Figma labels it Medium, but its variation
-			   settings render it at 400. */
-			@font-face {
-				font-family: 'Allo About Regular';
-				src: url('/fonts/allo-about-regular.ttf') format('truetype');
-				font-weight: 400;
-				font-style: normal;
-				font-display: swap;
-			}
-
-			/* Figma's nav cut: Allo Variable at opsz 32, wght 500, ROND 24 (lighter and squarer than the text-size Medium). */
-			@font-face {
-				font-family: 'Allo Nav';
-				src: url('/fonts/allo-nav.ttf') format('truetype');
-				font-weight: 500;
-				font-style: normal;
-				font-display: swap;
-			}
-
-			@font-face {
-				font-family: 'DSEG14 Classic';
-				src: url('/fonts/dseg14-classic.ttf') format('truetype');
-				font-weight: 400;
-				font-style: normal;
-				font-display: swap;
-			}
-
-			@font-face {
-				font-family: 'Fragment Mono';
-				src: url('/fonts/fragment-mono.ttf') format('truetype');
-				font-weight: 400;
-				font-style: normal;
-				font-display: swap;
-			}
-
-			html,
-			body {
-				margin: 0;
-				padding: 0;
-				width: 100%;
-				height: 100%;
-				overflow: hidden;
-				overscroll-behavior: none;
-				background: #ffffff;
-			}
-
-			.band-staging {
-				position: fixed;
-				top: 0;
-				left: 0;
-				width: 0;
-				height: 0;
-				overflow: hidden;
-				pointer-events: none;
-			}
-
-			#helix-canvas {
-				position: fixed;
-				inset: 0;
-				display: block;
-				width: 100vw;
-				height: 100vh;
-				cursor: default;
-				touch-action: none;
-			}
-
-			/* The note and contact icons under the ending's LED line (Figma lLPGIMZ7pCCwwsWLF4vL7p 211:490), laid out at
-			   the frame's size and scaled with the line by conical-helix.ts: a 22px line with the icons beside it, and the
-			   12px note centred under both. */
-			.ending-contact {
-				/* The icons a touch larger than Figma's, which read too small and too fine at 1x. */
-				--ending-icon-scale: 1.15;
-				position: fixed;
-				left: 50%;
-				width: calc(327.8px + 126.03px * var(--ending-icon-scale));
-				height: 65.38px;
-				transform: translateX(-50%) scale(var(--contact-scale, 1));
-				transform-origin: center top;
-				opacity: 0;
-				transition: opacity 420ms ease;
-			}
-
-			.ending-contact[data-visible="true"] { opacity: 1; }
-
-			.ending-contact-title,
-			.ending-contact-sub {
-				position: absolute;
-				left: 0;
-				margin: 0;
-				white-space: nowrap;
-				font-family: 'Allo About Regular', sans-serif;
-				font-weight: 400;
-				line-height: normal;
-				/* macOS Chrome thickens light text on dark by default; Figma draws it unthickened. */
-				-webkit-font-smoothing: antialiased;
-				-moz-osx-font-smoothing: grayscale;
-			}
-
-			/* Figma puts the boxes at 7.69px and 45.38px; these tops are measured against its render instead, so the ink
-			   lands where Figma draws it (Chrome's line boxes for Allo differ slightly from Figma's). */
-			.ending-contact-title { top: 8.5px; font-size: 22px; color: white; }
-			.ending-contact-sub { top: 48.2px; width: 100%; text-align: center; font-size: 12px; color: #b2b2b2; }
-
-			.ending-icon {
-				position: absolute;
-				display: flex;
-				align-items: center;
-				justify-content: center;
-				border-radius: 4px;
-			}
-
-			.ending-icon:focus-visible { outline: 1px solid white; outline-offset: 2px; }
-			/* Each SVG keeps its own width and height (the tile plus its outline's overhang); only its offset is set. */
-			.ending-icon :global(svg) { position: absolute; }
-
-			/* The icons' row (Figma 210:348) starts 327.8px in, 8.8px after the line, and 1px down; it grows from its left
-			   middle, so the gap and its centring on the line hold. */
-			.ending-icons {
-				position: absolute;
-				left: 327.8px;
-				top: 1px;
-				width: 126.03px;
-				height: 40.38px;
-				transform: scale(var(--ending-icon-scale));
-				transform-origin: left center;
-			}
-
-			.ending-icon-mail { left: 0; top: 5.29px; width: 38.12px; height: 35.094px; }
-			.ending-icon-mail .ending-icon-tilt { position: relative; width: 32.194px; height: 28px; rotate: 14.32deg; }
-			.ending-icon-mail :global(svg) { left: -1.97%; top: -2.26%; }
-
-			.ending-icon-x { left: 49.98px; top: 0; width: 28.904px; height: 28.904px; }
-			.ending-icon-x .ending-icon-tilt { position: relative; width: 26.4px; height: 26.4px; background: black; rotate: -5.73deg; }
-			.ending-icon-x :global(.ending-icon-frame) { left: -5%; top: -5%; }
-			/* Figma's 3.81px, 4.48px centres the mark's box, but its strokes cross about 0.9px left of and above that box's
-			   middle; this centres the crossing in the tile instead. */
-			.ending-icon-x :global(.ending-icon-logo) { left: 4.7px; top: 5.4px; }
-
-			.ending-icon-linkedin { left: 97.46px; top: 8.58px; width: 28.571px; height: 28.571px; }
-			.ending-icon-linkedin .ending-icon-tilt { position: relative; width: 26.4px; height: 26.4px; rotate: 4.93deg; }
-			.ending-icon-linkedin :global(svg) { left: -5%; top: -5%; }
-
-			@media (prefers-reduced-motion: reduce) {
-				.ending-contact { transition: none; }
-			}
-
-			.more-projects-link {
-				position: fixed;
-				left: 16px;
-				bottom: 16px;
-				z-index: 30;
-				padding: 12px 20px;
-				border-radius: 9.5px;
-				background: #eb8996;
-				color: #d7132d;
-				font: 500 24px 'Allo', sans-serif;
-				text-decoration: none;
-			}
-
-			.more-projects-link:not(:focus-visible) {
-				clip-path: inset(50%);
-			}
-
-			/* Figma 86:9709 / 130:278: the bottom-left corner, lined up with the wordmark's left edge. */
-			.section-nav {
-				position: fixed;
-				bottom: 24px;
-				left: 24px;
-				z-index: 15;
-				font-family: 'Allo Nav', 'Allo', -apple-system, BlinkMacSystemFont, sans-serif;
-				font-weight: 500;
-				-webkit-font-smoothing: antialiased;
-				opacity: 0;
-				visibility: hidden;
-				transition:
-					opacity 850ms ease-out,
-					visibility 0s linear 850ms;
-			}
-
-			/* Fades in from halfway through the banner's shrink, with the corner wordmark, over the shrink's 850ms (MORPH.durationMs). */
-			.section-nav[data-visible='true'] {
-				opacity: 1;
-				visibility: visible;
-				transition: opacity 850ms ease-out;
-			}
-
-			.section-nav ul {
-				margin: 0;
-				padding: 0;
-				list-style: none;
-			}
-
-			.section-nav-list {
-				display: flex;
-				flex-direction: column;
-				gap: 14px;
-				width: 108px;
-			}
-
-			.section-nav-group {
-				display: flex;
-				flex-direction: column;
-				align-items: flex-start;
-				gap: 11.2px;
-			}
-
-			.section-nav .section-nav-sub {
-				display: flex;
-				flex-direction: column;
-				gap: 9px;
-				padding-left: 9.6px;
-			}
-
-			.section-nav-section,
-			.section-nav-item {
-				display: block;
-				margin: 0;
-				border: 0;
-				background: none;
-				font: inherit;
-				text-decoration: none;
-				white-space: nowrap;
-				cursor: pointer;
-				text-box: trim-both cap alphabetic;
-			}
-
-			/* Figma 130:278: headings sit flush left in grey; the current one turns black. */
-			.section-nav-section {
-				padding: 0;
-				font-size: 16px;
-				line-height: normal;
-				color: #929292;
-				transition: color 200ms ease-out;
-			}
-
-			.section-nav-section span {
-				display: block;
-				padding: 0;
-				text-box: trim-both cap alphabetic;
-			}
-
-			.section-nav-section:hover,
-			.section-nav-section[aria-current] {
-				color: #000000;
-			}
-
-			.section-nav-item {
-				padding: 0;
-				font-size: 12px;
-				line-height: normal;
-				color: #929292;
-				transition: color 120ms ease-out;
-			}
-
-			.section-nav-item:hover,
-			.section-nav-item[aria-current] {
-				color: #000000;
-			}
-
-			/* The five ticks between sections stand for the divider between those phases: PH2, DVD1, DVD2, then the ribbon's end. */
-			.section-nav-divider {
-				height: 12px;
-			}
-
-			.section-nav-divider svg {
-				display: block;
-				cursor: pointer;
-			}
-
-			.section-nav-divider path {
-				stroke: #7c7c7c;
-				stroke-width: 1.5;
-				transition: stroke 200ms ease-out;
-			}
-
-			/* While its divider faces the camera, the ticks turn black one by one, left to right. */
-			.section-nav-divider[data-lines='1'] path:nth-child(-n + 1),
-			.section-nav-divider[data-lines='2'] path:nth-child(-n + 2),
-			.section-nav-divider[data-lines='3'] path:nth-child(-n + 3),
-			.section-nav-divider[data-lines='4'] path:nth-child(-n + 4),
-			.section-nav-divider[data-lines='5'] path:nth-child(-n + 5),
-			.section-nav-divider[data-lines='6'] path {
-				stroke: #000000;
-			}
-
-			/* Each mark is one target: hovering it lights all its ticks, and a click scrolls to the middle of its divider. */
-			.section-nav-divider svg:hover path {
-				stroke: #000000;
-			}
-
-			/* Figma 174:3320: the footer, a box after the last divider. Hollow until the footer is on screen, then full.
-			   An SVG rect, not a CSS border, so it draws just as heavy as the divider ticks; its sides sit on the first and
-			   last tick's lines (x 2 and 29.5 of the same 31.5px box), so it is exactly as wide as the row of ticks. */
-			.section-nav-footer-mark {
-				display: block;
-				margin: 0;
-				padding: 0;
-				border: 0;
-				background: none;
-				cursor: pointer;
-			}
-
-			.section-nav-footer-mark svg {
-				display: block;
-			}
-
-			.section-nav-footer-mark rect {
-				fill: transparent;
-				stroke: #7c7c7c;
-				stroke-width: 1.5;
-				transition:
-					fill 200ms ease-out,
-					stroke 200ms ease-out;
-			}
-
-			.section-nav-footer-mark:hover rect,
-			.section-nav-footer-mark[aria-current] rect {
-				fill: #000000;
-				stroke: #000000;
-			}
-
-			/* Figma 166:2293: a hairline between the sections and the webring. */
-			.section-nav-rule {
-				width: 78px;
-				border-top: 1px solid #929292;
-			}
-
-			.section-nav-webring {
-				display: flex;
-				align-items: center;
-				gap: 16px;
-			}
-
-			.section-nav-webring a {
-				display: block;
-				font-size: 16px;
-				line-height: normal;
-				color: #929292;
-				text-decoration: none;
-				text-box: trim-both cap alphabetic;
-				transition: color 200ms ease-out;
-			}
-
-			.section-nav-webring-logo svg {
-				display: block;
-			}
-
-			.section-nav-webring a:hover,
-			.section-nav-webring a:focus-visible {
-				color: #000000;
-			}
-
-			@media (max-width: 720px) {
-				.section-nav {
-					display: none;
-				}
-			}
-
-			/* As the footer wave crosses each glyph, preserve its ink on white and reverse it on black. */
-			/* Not while the about panel is open: its white letters already sit on their own black. */
-			/* The wordmark corner only while its card is fully away (data-active, set by wordmark-about). */
-			body[data-footer-wave] :is(.section-nav, .site-wordmark-corner:not([data-active='true'])) {
-				filter: invert(1);
-				mix-blend-mode: difference;
-			}
-
-			/* Figma lLPGIMZ7pCCwwsWLF4vL7p 207:177 -> 207:192: hovering the corner wordmark grows a black about card out
-			   from behind it. The corner itself takes no pointer, so the coil keeps its trigger area (wordmark-about);
-			   only the link, and the card once open, sit over it. */
-			.site-wordmark-corner {
-				position: fixed;
-				top: 0;
-				left: 0;
-				z-index: 15;
-				pointer-events: none;
-				transform: scale(var(--wordmark-scale, 1));
-				transform-origin: top left;
-			}
-
-			/* Grows from the wordmark's own box (its 24px margin all round) to the full card. The 4px border sits outside
-			   the fill (Figma's outside stroke): off-screen past the top and left edges, so the black runs flush into the
-			   corner and the white edge shows only on the right and bottom. */
-			/* A layer over the black name: the black card with its own white name grows out of the top-left corner (and
-			   shrinks back into it), uncovering the white name and copy as it goes. The 4px border sits outside the fill
-			   (Figma's outside stroke), off-screen past the top and left edges. It takes no pointer; the name below it
-			   still does, and the guard below takes the rest of the open card off the coil. */
-			.site-wordmark-panel {
-				position: absolute;
-				top: -1px;
-				left: -1px;
-				z-index: 2;
-				box-sizing: content-box;
-				width: 0;
-				height: 0;
-				background-color: #000000;
-				border: 1px solid #ffffff;
-				overflow: hidden;
-				pointer-events: none;
-				visibility: hidden;
-				transition:
-					width 420ms cubic-bezier(0.22, 1, 0.36, 1),
-					height 420ms cubic-bezier(0.22, 1, 0.36, 1),
-					visibility 0s linear 420ms;
-			}
-
-			.site-wordmark-corner[data-open='true'] .site-wordmark-panel {
-				/* Figma's 247 less the 27px tab row it no longer has, plus the site's 4px-taller name. */
-				width: 510px;
-				height: 224px;
-				visibility: visible;
-				transition:
-					width 420ms cubic-bezier(0.22, 1, 0.36, 1),
-					height 420ms cubic-bezier(0.22, 1, 0.36, 1);
-			}
-
-			/* The white name, exactly over the black one. */
-			.site-wordmark-ink {
-				position: absolute;
-				top: 24px;
-				left: 24px;
-				display: block;
-				width: 238.014px;
-				height: 40px;
-				overflow: visible;
-			}
-
-			.site-wordmark-ink path {
-				fill: #ffffff;
-			}
-
-			/* Under the name: the open card's whole area (border included), so the coil beneath it gets no pointer. */
-			.site-wordmark-guard {
-				position: absolute;
-				top: 0;
-				left: 0;
-				width: 511px;
-				height: 225px;
-				pointer-events: none;
-			}
-
-			.site-wordmark-corner[data-open='true'] .site-wordmark-guard {
-				pointer-events: auto;
-			}
-
-			.site-wordmark-about {
-				position: absolute;
-				top: 88px;
-				left: 24px;
-				width: 462px;
-				font-family: 'Allo About', 'Allo', -apple-system, BlinkMacSystemFont, sans-serif;
-				font-weight: 500;
-				line-height: normal;
-				-webkit-font-smoothing: antialiased;
-			}
-
-			.site-wordmark-bio {
-				margin: 0;
-				font-size: 20px;
-				color: #ffffff;
-				word-break: break-word;
-			}
-
-			/* Above the guard, so it keeps its click and cursor while the card is open; under the card's layer. */
-			.site-wordmark {
-				display: block;
-				position: absolute;
-				top: 24px;
-				left: 24px;
-				z-index: 1;
-				pointer-events: none;
-				opacity: 0;
-				/* As long as the banner's shrink (MORPH.durationMs). */
-				transition: opacity 850ms ease-out;
-			}
-
-			.site-wordmark[data-visible='true'] {
-				opacity: 1;
-			}
-
-			.site-wordmark svg {
-				display: block;
-				width: 238.014px;
-				height: 40px;
-				overflow: visible;
-			}
-
-			.site-wordmark-letter path {
-				pointer-events: none;
-				transition: transform 380ms cubic-bezier(0.34, 1.56, 0.64, 1);
-			}
-
-			/* The still box behind the letters takes the hover, click and cursor; the glyphs themselves take none. */
-			.site-wordmark-hit {
-				pointer-events: none;
-			}
-
-			.site-wordmark[data-visible='true'] .site-wordmark-hit {
-				pointer-events: all;
-			}
-
-			.site-wordmark[data-visible='true'] {
-				cursor: pointer;
-			}
-
-			.site-wordmark:focus-visible {
-				outline: 2px solid #000000;
-				outline-offset: 4px;
-				border-radius: 4px;
-			}
-
-			/* conical-helix sweeps this across the letters, left to right, each time the about card opens. */
-			.site-wordmark-letter.is-swept path {
-				transform: translateY(var(--lift));
-			}
-
-			/* Figma 166:2299: the All Projects list, revealed once the coil has turned out of the top of the screen. */
-			.projects-view {
-				position: fixed;
-				inset: 0;
-				z-index: 12;
-				overflow-y: auto;
-				overscroll-behavior: contain;
-				background: #ffffff;
-				opacity: 0;
-				visibility: hidden;
-				/* Back fades it out while the coil turns back in behind it. */
-				transition:
-					opacity 320ms ease-out,
-					visibility 0s linear 320ms;
-			}
-
-			/* Fades in once the coil has fully turned out of the picture. */
-			.projects-view[data-open='true'] {
-				opacity: 1;
-				visibility: visible;
-				transition: opacity 420ms ease-out;
-			}
-
-			.projects-title,
-			.projects-list {
-				width: min(1218px, calc(100% - 280px));
-				margin-inline: auto;
-				box-sizing: border-box;
-			}
-
-			.projects-title {
-				margin-block: 72px 20px;
-				padding-inline: 20px;
-				font: 500 48px/58px 'Allo Nav', 'Allo', sans-serif;
-			}
-
-			.projects-list {
-				display: flex;
-				flex-direction: column;
-				gap: 20px;
-				margin-block: 0;
-				padding: 0 0 60px;
-				list-style: none;
-			}
-
-			.project-row {
-				display: grid;
-				grid-template-columns: minmax(0, 455.2fr) minmax(0, 702.8fr);
-				align-items: start;
-				padding: 20px;
-				gap: 20px;
-				border-radius: 18px;
-				background: #faf7f4;
-				font-family: 'Allo Nav', 'Allo', -apple-system, BlinkMacSystemFont, sans-serif;
-				font-weight: 500;
-				-webkit-font-smoothing: antialiased;
-			}
-
-			.project-row[data-project='midnight'] {
-				background: #faf5f5;
-			}
-
-			.project-row-copy {
-				display: flex;
-				box-sizing: border-box;
-				flex-direction: column;
-				gap: 10px;
-				min-width: 0;
-			}
-
-			.project-row-heading {
-				display: flex;
-				gap: 10px;
-				align-items: center;
-			}
-
-			.project-row-icon {
-				position: relative;
-				flex-shrink: 0;
-				display: block;
-				box-sizing: border-box;
-				width: 37.5px;
-				height: 37.5px;
-			}
-
-			.project-row-icon--midnight {
-				overflow: clip;
-				border-radius: 9px;
-				box-shadow: inset 0 0 0 1.25px #000;
-				background: #f24b4b;
-			}
-
-			.project-row-icon--midnight img {
-				position: absolute;
-				top: 6px;
-				left: 3px;
-				width: 31.3px;
-				height: auto;
-				display: block;
-				max-width: none;
-			}
-
-			.project-row-title {
-				flex: 1 0 0;
-				min-width: 0;
-				margin: 0;
-				font: inherit;
-				font-size: 30px;
-				line-height: normal;
-				color: #000000;
-			}
-
-			.project-row-blurb {
-				margin: 0;
-				font-size: 20px;
-				line-height: 25.14px;
-				color: #474747;
-			}
-
-			.project-row-media {
-				box-sizing: border-box;
-				width: 100%;
-				aspect-ratio: 702.8 / 420;
-				overflow: hidden;
-				border-radius: 8px;
-			}
-
-			.project-row-media img {
-				display: block;
-				width: 100%;
-				height: 100%;
-				object-fit: cover;
-			}
-
-			@media (max-width: 1000px) {
-				.project-row {
-					grid-template-columns: minmax(0, 1fr);
-				}
-			}
-
-			@media (max-width: 720px) {
-				.projects-title,
-				.projects-list {
-					width: calc(100% - 32px);
-				}
-				.projects-title {
-					font-size: 36px;
-					line-height: 1.2;
-				}
-			}
-
-			.projects-view[data-open='true'] ~ .site-wordmark-corner {
-				display: none;
-			}
-
-			body:has(.projects-view[data-open='true']) .section-nav {
-				bottom: 0;
-				left: 20px;
-			}
-
-			.projects-back {
-				position: fixed;
-				top: 20px;
-				left: 20px;
-				z-index: 15;
-				margin: 0;
-				padding: 0;
-				border: 0;
-				background: none;
-				font-family: 'Allo Nav', 'Allo', -apple-system, BlinkMacSystemFont, sans-serif;
-				font-size: 16px;
-				font-weight: 500;
-				line-height: normal;
-				color: #7c7c7c;
-				-webkit-font-smoothing: antialiased;
-				text-box: trim-both cap alphabetic;
-				cursor: pointer;
-				opacity: 0;
-				visibility: hidden;
-				transition:
-					color 200ms ease-out,
-					opacity 220ms ease-out,
-					visibility 0s linear 220ms;
-			}
-
-			.projects-back[data-visible='true'] {
-				opacity: 1;
-				visibility: visible;
-				transition:
-					color 200ms ease-out,
-					opacity 260ms ease-out;
-			}
-
-			.projects-back:hover {
-				color: #000000;
-			}
-
-			.cursor-pill {
-				position: fixed;
-				top: 0;
-				left: 0;
-				z-index: 20;
-				pointer-events: none;
-				transform: translate3d(-9999px, -9999px, 0);
-				transform-origin: top left;
-				will-change: transform;
-			}
-
-			.cursor-pill-badge {
-				display: inline-flex;
-				align-items: center;
-				justify-content: center;
-				box-sizing: border-box;
-				background: #000000;
-				border: 2px solid #ffffff;
-				border-radius: 10px;
-				padding: 6px 8px;
-				font-family: 'Allo', -apple-system, BlinkMacSystemFont, sans-serif;
-				font-size: 20px;
-				font-weight: 500;
-				line-height: 1.2;
-				color: #ffffff;
-				white-space: nowrap;
-				opacity: 0;
-				transform: translateY(4px) scale(0.92);
-				transform-origin: top left;
-				transition:
-					opacity 120ms ease-out,
-					transform 170ms cubic-bezier(0.22, 1, 0.36, 1);
-			}
-
-			.cursor-pill[data-visible='true'] .cursor-pill-badge {
-				opacity: 1;
-				transform: translateY(0) scale(1);
-			}
-
-			.ph4-popover {
-				position: fixed;
-				top: 0;
-				left: 0;
-				z-index: 25;
-				pointer-events: none;
-				transform: translate3d(-9999px, -9999px, 0);
-				transform-origin: top left;
-				will-change: transform;
-			}
-
-			/* Matches .cursor-pill-badge, with a blurb line underneath (Figma 225:891). */
-			.ph4-popover-surface {
-				width: max-content;
-				max-width: min(440px, calc(100vw - 16px));
-				box-sizing: border-box;
-				background: #000000;
-				border: 2px solid #ffffff;
-				border-radius: 10px;
-				padding: 6px 8px;
-				opacity: 0;
-				transform: translateY(4px) scale(0.92);
-				transform-origin: top left;
-				transition:
-					opacity 120ms ease-out,
-					transform 170ms cubic-bezier(0.22, 1, 0.36, 1);
-			}
-
-			.ph4-popover[data-visible='true'] .ph4-popover-surface {
-				opacity: 1;
-				transform: translateY(0) scale(1);
-			}
-
-			.ph4-popover-copy {
-				display: flex;
-				flex-direction: column;
-				gap: 2px;
-				font-family: 'Allo', -apple-system, BlinkMacSystemFont, sans-serif;
-				font-weight: 500;
-			}
-
-			.ph4-popover-title {
-				margin: 0;
-				font-size: 20px;
-				line-height: 1.2;
-				color: #ffffff;
-				white-space: nowrap;
-			}
-
-			.ph4-popover-desc {
-				margin: 0;
-				font-family: 'Allo About Regular', 'Allo', -apple-system, BlinkMacSystemFont, sans-serif;
-				font-size: 15px;
-				font-weight: 400;
-				line-height: 1.2;
-				color: #999999;
-			}
-
-			.card-popover {
-				position: fixed;
-				top: 0;
-				left: 0;
-				z-index: 25;
-				pointer-events: none;
-				transform: translate3d(-9999px, -9999px, 0);
-				will-change: transform;
-			}
-
-			.card-popover[data-position='viewport'] {
-				top: 50%;
-				left: 50%;
-				transform: translate(-50%, min(0px, calc(50dvh - 100% - 12px)));
-			}
-
-			.card-popover-surface {
-				width: 482px;
-				max-width: calc(100vw - 24px);
-				box-sizing: border-box;
-				background: #ffffff;
-				border: 2px solid #000000;
-				border-radius: 12px;
-				padding: 7px;
-				display: grid;
-				grid-template-columns: minmax(0, 1fr);
-				overflow: hidden;
-				opacity: 0;
-				transform: translateY(-6px) scale(0.97);
-				transform-origin: top center;
-				transition:
-					opacity 150ms ease-out,
-					transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
-			}
-
-			.card-popover[data-visible='true'] .card-popover-surface {
-				opacity: 1;
-				transform: translateY(0) scale(1);
-			}
-
-			.card-popover-panel {
-				display: flex;
-				flex-direction: column;
-				gap: 8px;
-			}
-
-			.card-popover[data-position='viewport'] .card-popover-panel {
-				grid-area: 1 / 1;
-				opacity: 0;
-				transition: opacity 240ms ease-in-out;
-			}
-
-			.card-popover[data-position='viewport'] .card-popover-panel[data-active='true'] {
-				opacity: 1;
-			}
-
-			@keyframes popover-content-swap {
-				0% {
-					opacity: 0.5;
-					transform: translateY(4px);
-				}
-				100% {
-					opacity: 1;
-					transform: translateY(0);
-				}
-			}
-
-			.card-popover-surface.is-swapping .card-popover-copy,
-			.card-popover-surface.is-swapping .card-popover-media {
-				animation: popover-content-swap 210ms cubic-bezier(0.22, 1, 0.36, 1);
-			}
-
-			.card-popover-copy {
-				display: flex;
-				flex-direction: column;
-				gap: 4px;
-				padding: 8px;
-				box-sizing: border-box;
-				width: 100%;
-				font-family: 'Allo', -apple-system, BlinkMacSystemFont, sans-serif;
-				font-weight: 500;
-				overflow-wrap: break-word;
-			}
-
-			.card-popover-title {
-				margin: 0;
-				font-size: 24px;
-				font-weight: 500;
-				line-height: normal;
-				color: #000000;
-			}
-
-			.card-popover-desc {
-				margin: 0;
-				font-size: 16px;
-				font-weight: 500;
-				line-height: 20.114px;
-				color: #474747;
-			}
-
-			.card-popover-desc {
-				white-space: pre-line;
-			}
-
-			.card-popover-link {
-				margin: 0;
-				padding-top: 12px;
-				font-size: 16px;
-				font-weight: 500;
-				line-height: 20.114px;
-				color: #000000;
-			}
-
-			.card-popover-link u {
-				text-decoration: underline;
-				text-decoration-skip-ink: none;
-				text-underline-position: from-font;
-			}
-
-			.card-popover-media {
-				width: 100%;
-				aspect-ratio: 3356 / 2024;
-				border: 1px solid #000000;
-				border-radius: 4.47px;
-				overflow: hidden;
-				box-sizing: border-box;
-			}
-
-			.card-popover-media img {
-				display: block;
-				width: 100%;
-				height: 100%;
-				object-fit: cover;
-			}
-
-			.card-popover[data-layout='project'] .card-popover-surface {
-				width: 972px;
-				grid-template-columns: minmax(0, 420fr) minmax(0, 526fr);
-				align-items: start;
-				gap: 8px;
-			}
-
-			.card-popover[data-layout='project'] .card-popover-copy {
-				gap: 8px;
-			}
-
-			.card-popover-heading {
-				display: flex;
-				align-items: center;
-				gap: 8px;
-			}
-
-			.card-popover-badge {
-				flex: none;
-				box-sizing: border-box;
-				position: relative;
-				width: 30px;
-				height: 30px;
-			}
-
-			.card-popover-panel[data-card='midnight'] .card-popover-badge {
-				background: #f24b4b;
-				border: 0.833px solid #000;
-				border-radius: 7.2px;
-				overflow: hidden;
-			}
-
-			.card-popover-panel[data-card='midnight'] .card-popover-badge img {
-				position: absolute;
-				top: 4.9px;
-				left: 2.3px;
-				width: auto;
-				height: auto;
-			}
-
-			.project-popover-media {
-				position: relative;
-				grid-area: 1 / 2;
-				aspect-ratio: 526 / 317;
-				overflow: clip;
-				container-type: inline-size;
-			}
-
-			.project-popover-media .project-popover-still {
-				position: absolute;
-				inset: 0;
-				object-fit: contain;
-			}
-
-			.project-popover-media .project-popover-still[hidden] {
-				display: none;
-			}
-
-			.project-popover-media[data-flipping] .project-popover-still,
-			.project-popover-media:not([data-flipping]) .project-popover-billboard {
-				visibility: hidden;
-			}
-
-			.project-popover-billboard {
-				display: grid;
-				grid-template-columns: repeat(var(--prism-count), minmax(0, 1fr));
-				height: 100%;
-				--prism-width: calc(100cqw / var(--prism-count));
-				--prism-bleed: 1px;
-				--prism-depth: calc(var(--prism-width) * var(--prism-depth-factor));
-			}
-
-			.project-popover-column {
-				overflow: clip;
-				perspective: 900px;
-			}
-
-			.project-popover-prism {
-				height: 100%;
-				position: relative;
-				transform-style: preserve-3d;
-				translate: 0 0 calc(-1 * var(--prism-depth));
-			}
-
-			.project-popover-prism-face {
-				position: absolute;
-				/* Overlap face edges slightly as the prisms turn. */
-				inset: 0 calc(-1 * var(--prism-bleed));
-				overflow: hidden;
-				background: #fff;
-				backface-visibility: hidden;
-				transform: rotateY(var(--face-rotation)) translateZ(var(--prism-depth));
-			}
-
-			.project-popover-prism-face img {
-				position: absolute;
-				top: 0;
-				left: calc(var(--prism-bleed) - var(--prism-width) * var(--prism-column));
-				width: 100cqw;
-				max-width: none;
-				object-fit: contain;
-			}
-
-			.project-popover-media img:is([data-card='midnight'], [data-card='bloom'], [data-card='warp']) {
-				height: 100%;
-				object-fit: cover;
-			}
-
-			@media (max-width: 600px) {
-				.card-popover[data-layout='project'] .card-popover-surface {
-					grid-template-columns: minmax(0, 1fr);
-				}
-
-				.project-popover-media {
-					grid-area: 2 / 1;
-				}
-			}
-
-			@media (prefers-reduced-motion: reduce) {
-				.projects-view,
-				.projects-back,
-				.site-wordmark,
-				.site-wordmark-letter path,
-				.site-wordmark-panel,
-				.site-wordmark-about,
-				.section-nav,
-				.section-nav-section,
-				.section-nav-item,
-				.section-nav-divider path,
-				.section-nav-footer-mark rect,
-				.section-nav-webring a,
-				.cursor-pill-badge,
-				.card-popover-surface,
-				.card-popover[data-position='viewport'] .card-popover-panel {
-					transition: none;
-				}
-				.card-popover-surface.is-swapping .card-popover-copy,
-				.card-popover-surface.is-swapping .card-popover-media {
-					animation: none;
-				}
-			}
-		</style>
-	</head>
-	<body>
-		<div class="band-staging">
-			<BandContent />
-		</div>
-		<canvas id="helix-canvas" aria-label="Downward conical helix rectangular prism"></canvas>
-		<div id="ending-contact" class="ending-contact" inert>
-			<p class="ending-contact-title">Want to say hi? Reach out to me at</p>
-			<p class="ending-contact-sub">If you’re someone working on something passionate or amazing, I’d love to hear from you.</p>
-			<div class="ending-icons">
-				<a class="ending-icon ending-icon-mail" href={ENDING_EMAIL} aria-label="Email me" data-label="Email">
-					<span class="ending-icon-tilt" set:html={inlineEndingSvg(endingMailSvg, 'ending-icon-art')} />
-				</a>
-				<a class="ending-icon ending-icon-x" href={ENDING_X} aria-label="X" data-label="X">
-					<span class="ending-icon-tilt" set:html={inlineEndingSvg(endingXFrameSvg, 'ending-icon-frame') + inlineEndingSvg(endingXLogoSvg, 'ending-icon-logo')} />
-				</a>
-				<a class="ending-icon ending-icon-linkedin" href={ENDING_LINKEDIN} aria-label="LinkedIn" data-label="LinkedIn">
-					<span class="ending-icon-tilt" set:html={inlineEndingSvg(endingLinkedinSvg, 'ending-icon-art')} />
-				</a>
-			</div>
-		</div>
-		{SHOW_ALL_PROJECTS_PAGE ? (
-			<button id="more-projects" type="button" class="more-projects-link">All Projects</button>
-		) : (
-			<a
-				id="more-projects"
-				class="more-projects-link"
-				href={ALL_PROJECTS_URL}
-				data-label="Projects"
-				target="_blank"
-				rel="noopener noreferrer"
-			>All Projects ↗</a>
-		)}
-		<nav id="section-nav" class="section-nav" aria-label="Sections">
-			<ul class="section-nav-list">
-				{navSections.map(({ id, label, items }) => (
-					<li class="section-nav-group">
-						<button type="button" class="section-nav-section" data-nav-id={id}><span>{label}</span></button>
-						{items.length > 0 && (
-							<ul class="section-nav-sub">
-								{items.map((item) => (
-									<li>
-										{item.href ? (
-											<a class="section-nav-item" data-nav-id={item.id} href={item.href} target="_blank" rel="noopener noreferrer">{item.label}</a>
-										) : (
-											<button type="button" class="section-nav-item" data-nav-id={item.id}>{item.label}</button>
-										)}
-									</li>
-								))}
-							</ul>
-						)}
-					</li>
-					<li class="section-nav-divider" data-nav-divider aria-hidden="true">
-						<svg width="31.5" height="12" viewBox="0 0 31.5 12" fill="none">
-							<path d="M2 0V12" />
-							<path d="M7.5 0V12" />
-							<path d="M13 0V12" />
-							<path d="M18.5 0V12" />
-							<path d="M24 0V12" />
-							<path d="M29.5 0V12" />
-						</svg>
-					</li>
-				))}
-				<li class="section-nav-footer">
-					<button type="button" class="section-nav-footer-mark" data-nav-id="footer" aria-label="Footer">
-						<svg width="31.5" height="12" viewBox="0 0 31.5 12" aria-hidden="true"><rect x="2" y="1" width="27.5" height="10" /></svg>
-					</button>
-				</li>
-				<li class="section-nav-rule" aria-hidden="true"></li>
-				<li>
-					<nav class="section-nav-webring" aria-label="Purdue Hackers webring">
-						<a href={`${WEBRING}/previous`} aria-label="Previous site in the Purdue Hackers webring">←</a>
-						<a href={`${WEBRING}/`} class="section-nav-webring-logo" aria-label="Purdue Hackers webring">
-							<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
-								<path
-									d="M5.33217 15.996H0.000895183V10.6642H5.33217V15.996ZM10.6634 5.33244H15.9947V15.996H10.6634V10.6642H5.33217V0.000651042H10.6634V5.33244Z"
-									fill="currentColor"
-									fill-rule="evenodd"
-								/>
-							</svg>
-						</a>
-						<a href={`${WEBRING}/next`} aria-label="Next site in the Purdue Hackers webring">→</a>
-					</nav>
-				</li>
-			</ul>
-		</nav>
-		{SHOW_ALL_PROJECTS_PAGE && (
-			<>
-				<section id="projects-view" class="projects-view" data-open="false" aria-labelledby="projects-title" inert>
-					<h1 id="projects-title" class="projects-title">All Projects</h1>
-					<ul class="projects-list">
-						{allProjects.map(({ id, title, blurb, image, icon }) => (
-							<li class="project-row" data-project={id}>
-								<div class="project-row-copy">
-									<div class="project-row-heading">
-										{icon === 'horizons' && (
-											<img class="project-row-icon" src="/images/projects/horizons-icon.svg" alt="" width="30" height="30" />
-										)}
-										{icon === 'midnight' && (
-											<span class="project-row-icon project-row-icon--midnight">
-												<img src="/images/projects/midnight-icon.svg" alt="" width="25.0174" height="19.3719" />
-											</span>
-										)}
-										<h2 class="project-row-title">{title}</h2>
-									</div>
-									<p class="project-row-blurb">{blurb}</p>
-								</div>
-								<div class="project-row-media">
-									<img src={image} alt={`${title} screenshots`} width="1320" height="796" loading="lazy" />
-								</div>
-							</li>
-						))}
-					</ul>
-				</section>
-				<button id="projects-back" type="button" class="projects-back" data-visible="false" tabindex="-1">← Back</button>
-			</>
-		)}
-		<div id="site-wordmark-corner" class="site-wordmark-corner" data-open="false">
-		<a id="site-wordmark" class="site-wordmark" href="/" aria-label="Manitej Boorgu, home" aria-hidden="true" tabindex="-1">
-			<svg viewBox="0 0 238.014 40" width="238" height="40" aria-hidden="true">
-				<rect class="site-wordmark-hit" {...wordmarkHit} fill="transparent" />
-				{wordmarkLetters.map((l, i) => (
-					<g class="site-wordmark-letter" style={`--lift: ${wordmarkLift(i)}px`} data-sweep-at={wordmarkSweepAt(i)}>
-						<path d={l.d} />
-					</g>
-				))}
-			</svg>
-		</a>
-		<div class="site-wordmark-guard" aria-hidden="true"></div>
-		<div class="site-wordmark-panel">
-			<svg class="site-wordmark-ink" viewBox="0 0 238.014 40" width="238" height="40" aria-hidden="true">
-				{wordmarkLetters.map((l, i) => (
-					<g class="site-wordmark-letter" style={`--lift: ${wordmarkLift(i)}px`}>
-						<path d={l.d} />
-					</g>
-				))}
-			</svg>
-			<div class="site-wordmark-about">
-				<p class="site-wordmark-bio">{WORDMARK_BIO}</p>
-			</div>
-		</div>
-		</div>
-		<div id="ph4-popover" class="ph4-popover" data-visible="false" aria-hidden="true">
-			<div class="ph4-popover-surface">
-				<div class="ph4-popover-copy">
-					<p class="ph4-popover-title"></p>
-					<p class="ph4-popover-desc"></p>
-				</div>
-			</div>
-		</div>
-		<div id="cursor-pill" class="cursor-pill" aria-hidden="true">
-			<span class="cursor-pill-badge"></span>
-		</div>
-		{popovers.map(({ id, fixed, cards }) => (
-			<div
-				id={id}
-				class="card-popover"
-				data-position={fixed ? 'viewport' : undefined}
-				data-layout={fixed ? 'project' : undefined}
-				aria-hidden="true"
-			>
-				<div class="card-popover-surface">
-					{cards.map(([cardId, card]) => (
-						<div class="card-popover-panel" data-card={cardId} aria-hidden={fixed ? 'true' : undefined}>
-							<div class="card-popover-copy">
-								<div class="card-popover-heading">
-									{card.badgeSrc && (
-										<span class="card-popover-badge">
-											<img src={card.badgeSrc} alt="" width="30" height="30" />
-										</span>
-									)}
-									<p class="card-popover-title">{card.title}</p>
-								</div>
-								{card.description && <p class="card-popover-desc">{card.description}</p>}
-								{!fixed && (
-									<p class="card-popover-link">Click to visit <u>{card.linkLabel}</u></p>
-								)}
-							</div>
-							{!fixed && card.imageSrc && (
-								<div class="card-popover-media">
-									<img src={card.imageSrc} alt={card.imageAlt} />
-								</div>
-							)}
-						</div>
-					))}
-					{fixed && (
-						<div class="card-popover-media project-popover-media" role="img" aria-label={cards[0][1].imageAlt}>
-							{cards.map(([cardId, card], index) => (
-								<img class="project-popover-still" data-card={cardId} src={card.imageSrc} alt="" hidden={index !== 0} />
-							))}
-							<div class="project-popover-billboard" aria-hidden="true" style={`--prism-count: ${projectPrismCount}; --prism-depth-factor: ${projectPrismDepth}`}>
-								{Array.from({ length: projectPrismCount }, (_, column) => (
-									<div class="project-popover-column" style={`--prism-column: ${column}`}>
-										<div class="project-popover-prism">
-											{cards.map(([cardId, card], face) => (
-												<div class="project-popover-prism-face" style={`--face-rotation: ${face * PROJECT_FACE_ANGLE}deg`}>
-													<img data-card={cardId} src={card.imageSrc} alt="" />
-												</div>
-											))}
-										</div>
-									</div>
-								))}
-							</div>
-						</div>
-					)}
-				</div>
-			</div>
-		))}
-		<script>
-			import { mountConicalHelix } from '../scripts/conical-helix';
-
-			const canvas = document.getElementById('helix-canvas');
-			if (canvas instanceof HTMLCanvasElement) {
-				mountConicalHelix(canvas);
-			}
-		</script>
-	</body>
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <meta name="generator" content={Astro.generator} />
+        <title>Conical Helix</title>
+        <link
+            rel="preload"
+            href="/fonts/luminator-8x16.otf"
+            as="font"
+            type="font/otf"
+            crossorigin
+        />
+        <link
+            rel="preload"
+            href="/fonts/allo-medium.otf"
+            as="font"
+            type="font/otf"
+            crossorigin
+        />
+        <style>
+            @font-face {
+                font-family: "Luminator 8X16";
+                src: url("/fonts/luminator-8x16.otf") format("opentype");
+                font-weight: 400;
+                font-style: normal;
+                font-display: swap;
+            }
+
+            @font-face {
+                font-family: "Luminator 4X7";
+                src: url("/fonts/luminator-4x7.otf") format("opentype");
+                font-weight: 400;
+                font-style: normal;
+                font-display: swap;
+            }
+
+            @font-face {
+                font-family: "Allo";
+                src: url("/fonts/allo-medium.otf") format("opentype");
+                font-weight: 500;
+                font-style: normal;
+                font-display: swap;
+            }
+
+            /* PH5-PH7's cut: Allo Variable at opsz 32, wght 500, ROND 14. */
+            @font-face {
+                font-family: "Allo About";
+                src: url("/fonts/allo-about.ttf") format("truetype");
+                font-weight: 500;
+                font-style: normal;
+                font-display: swap;
+            }
+
+            /* The ending note's cut: Allo Variable at opsz 32, wght 400, ROND 14. Figma labels it Medium, but its variation
+               settings render it at 400. */
+            @font-face {
+                font-family: "Allo About Regular";
+                src: url("/fonts/allo-about-regular.ttf") format("truetype");
+                font-weight: 400;
+                font-style: normal;
+                font-display: swap;
+            }
+
+            /* Figma's nav cut: Allo Variable at opsz 32, wght 500, ROND 24 (lighter and squarer than the text-size Medium). */
+            @font-face {
+                font-family: "Allo Nav";
+                src: url("/fonts/allo-nav.ttf") format("truetype");
+                font-weight: 500;
+                font-style: normal;
+                font-display: swap;
+            }
+
+            @font-face {
+                font-family: "DSEG14 Classic";
+                src: url("/fonts/dseg14-classic.ttf") format("truetype");
+                font-weight: 400;
+                font-style: normal;
+                font-display: swap;
+            }
+
+            @font-face {
+                font-family: "Fragment Mono";
+                src: url("/fonts/fragment-mono.ttf") format("truetype");
+                font-weight: 400;
+                font-style: normal;
+                font-display: swap;
+            }
+
+            html,
+            body {
+                margin: 0;
+                padding: 0;
+                width: 100%;
+                height: 100%;
+                overflow: hidden;
+                overscroll-behavior: none;
+                background: #ffffff;
+            }
+
+            .band-staging {
+                position: fixed;
+                top: 0;
+                left: 0;
+                width: 0;
+                height: 0;
+                overflow: hidden;
+                pointer-events: none;
+            }
+
+            #helix-canvas {
+                position: fixed;
+                inset: 0;
+                display: block;
+                width: 100vw;
+                height: 100vh;
+                cursor: default;
+                touch-action: none;
+            }
+
+            #helix-front-canvas {
+                position: fixed;
+                inset: 0;
+                z-index: 13;
+                display: none;
+                width: 100vw;
+                height: 100vh;
+                pointer-events: none;
+            }
+
+            /* The note and contact icons under the ending's LED line (Figma lLPGIMZ7pCCwwsWLF4vL7p 211:490), laid out at
+               the frame's size and scaled with the line by conical-helix.ts: a 22px line with the icons beside it, and the
+               12px note centred under both. */
+            .ending-contact {
+                /* The icons a touch larger than Figma's, which read too small and too fine at 1x. */
+                --ending-icon-scale: 1.15;
+                position: fixed;
+                left: 50%;
+                width: calc(327.8px + 126.03px * var(--ending-icon-scale));
+                height: 65.38px;
+                transform: translateX(-50%) scale(var(--contact-scale, 1));
+                transform-origin: center top;
+                opacity: 0;
+                transition: opacity 420ms ease;
+            }
+
+            .ending-contact[data-visible="true"] {
+                opacity: 1;
+            }
+
+            .ending-contact-title,
+            .ending-contact-sub {
+                position: absolute;
+                left: 0;
+                margin: 0;
+                white-space: nowrap;
+                font-family: "Allo About Regular", sans-serif;
+                font-weight: 400;
+                line-height: normal;
+                /* macOS Chrome thickens light text on dark by default; Figma draws it unthickened. */
+                -webkit-font-smoothing: antialiased;
+                -moz-osx-font-smoothing: grayscale;
+            }
+
+            /* Figma puts the boxes at 7.69px and 45.38px; these tops are measured against its render instead, so the ink
+               lands where Figma draws it (Chrome's line boxes for Allo differ slightly from Figma's). */
+            .ending-contact-title {
+                top: 8.5px;
+                font-size: 22px;
+                color: white;
+            }
+            .ending-contact-sub {
+                top: 48.2px;
+                width: 100%;
+                text-align: center;
+                font-size: 12px;
+                color: #b2b2b2;
+            }
+
+            .ending-icon {
+                position: absolute;
+                display: flex;
+                align-items: center;
+                justify-content: center;
+                border-radius: 4px;
+            }
+
+            .ending-icon:focus-visible {
+                outline: 1px solid white;
+                outline-offset: 2px;
+            }
+            /* Each SVG keeps its own width and height (the tile plus its outline's overhang); only its offset is set. */
+            .ending-icon :global(svg) {
+                position: absolute;
+            }
+
+            /* The icons' row (Figma 210:348) starts 327.8px in, 8.8px after the line, and 1px down; it grows from its left
+               middle, so the gap and its centring on the line hold. */
+            .ending-icons {
+                position: absolute;
+                left: 327.8px;
+                top: 1px;
+                width: 126.03px;
+                height: 40.38px;
+                transform: scale(var(--ending-icon-scale));
+                transform-origin: left center;
+            }
+
+            .ending-icon-mail {
+                left: 0;
+                top: 5.29px;
+                width: 38.12px;
+                height: 35.094px;
+            }
+            .ending-icon-mail .ending-icon-tilt {
+                position: relative;
+                width: 32.194px;
+                height: 28px;
+                rotate: 14.32deg;
+            }
+            .ending-icon-mail :global(svg) {
+                left: -1.97%;
+                top: -2.26%;
+            }
+
+            .ending-icon-x {
+                left: 49.98px;
+                top: 0;
+                width: 28.904px;
+                height: 28.904px;
+            }
+            .ending-icon-x .ending-icon-tilt {
+                position: relative;
+                width: 26.4px;
+                height: 26.4px;
+                background: black;
+                rotate: -5.73deg;
+            }
+            .ending-icon-x :global(.ending-icon-frame) {
+                left: -5%;
+                top: -5%;
+            }
+            /* Figma's 3.81px, 4.48px centres the mark's box, but its strokes cross about 0.9px left of and above that box's
+               middle; this centres the crossing in the tile instead. */
+            .ending-icon-x :global(.ending-icon-logo) {
+                left: 4.7px;
+                top: 5.4px;
+            }
+
+            .ending-icon-linkedin {
+                left: 97.46px;
+                top: 8.58px;
+                width: 28.571px;
+                height: 28.571px;
+            }
+            .ending-icon-linkedin .ending-icon-tilt {
+                position: relative;
+                width: 26.4px;
+                height: 26.4px;
+                rotate: 4.93deg;
+            }
+            .ending-icon-linkedin :global(svg) {
+                left: -5%;
+                top: -5%;
+            }
+
+            @media (prefers-reduced-motion: reduce) {
+                .ending-contact {
+                    transition: none;
+                }
+            }
+
+            .more-projects-link {
+                position: fixed;
+                left: 16px;
+                bottom: 16px;
+                z-index: 30;
+                padding: 12px 20px;
+                border-radius: 9.5px;
+                background: #eb8996;
+                color: #d7132d;
+                font:
+                    500 24px "Allo",
+                    sans-serif;
+                text-decoration: none;
+            }
+
+            .more-projects-link:not(:focus-visible) {
+                clip-path: inset(50%);
+            }
+
+            /* Figma 86:9709 / 130:278: the bottom-left corner, lined up with the wordmark's left edge. */
+            .section-nav {
+                position: fixed;
+                bottom: 24px;
+                left: 24px;
+                z-index: 15;
+                font-family:
+                    "Allo Nav",
+                    "Allo",
+                    -apple-system,
+                    BlinkMacSystemFont,
+                    sans-serif;
+                font-weight: 500;
+                -webkit-font-smoothing: antialiased;
+                opacity: 0;
+                visibility: hidden;
+                transition:
+                    opacity 850ms ease-out,
+                    visibility 0s linear 850ms;
+            }
+
+            /* Fades in from halfway through the banner's shrink, with the corner wordmark, over the shrink's 850ms (MORPH.durationMs). */
+            .section-nav[data-visible="true"] {
+                opacity: 1;
+                visibility: visible;
+                transition: opacity 850ms ease-out;
+            }
+
+            .section-nav ul {
+                margin: 0;
+                padding: 0;
+                list-style: none;
+            }
+
+            .section-nav-list {
+                display: flex;
+                flex-direction: column;
+                gap: 14px;
+                width: 108px;
+            }
+
+            .section-nav-group {
+                display: flex;
+                flex-direction: column;
+                align-items: flex-start;
+                gap: 11.2px;
+            }
+
+            .section-nav .section-nav-sub {
+                display: flex;
+                flex-direction: column;
+                gap: 9px;
+                padding-left: 9.6px;
+            }
+
+            .section-nav-section,
+            .section-nav-item {
+                display: block;
+                margin: 0;
+                border: 0;
+                background: none;
+                font: inherit;
+                text-decoration: none;
+                white-space: nowrap;
+                cursor: pointer;
+                text-box: trim-both cap alphabetic;
+            }
+
+            /* Figma 130:278: headings sit flush left in grey; the current one turns black. */
+            .section-nav-section {
+                padding: 0;
+                font-size: 16px;
+                line-height: normal;
+                color: #929292;
+                transition: color 200ms ease-out;
+            }
+
+            .section-nav-section span {
+                display: block;
+                padding: 0;
+                text-box: trim-both cap alphabetic;
+            }
+
+            .section-nav-section:hover,
+            .section-nav-section[aria-current] {
+                color: #000000;
+            }
+
+            .section-nav-item {
+                padding: 0;
+                font-size: 12px;
+                line-height: normal;
+                color: #929292;
+                transition: color 120ms ease-out;
+            }
+
+            .section-nav-item:hover,
+            .section-nav-item[aria-current] {
+                color: #000000;
+            }
+
+            /* The five ticks between sections stand for the divider between those phases: PH2, DVD1, DVD2, then the ribbon's end. */
+            .section-nav-divider {
+                height: 12px;
+            }
+
+            .section-nav-divider svg {
+                display: block;
+                cursor: pointer;
+            }
+
+            .section-nav-divider path {
+                stroke: #7c7c7c;
+                stroke-width: 1.5;
+                transition: stroke 200ms ease-out;
+            }
+
+            /* While its divider faces the camera, the ticks turn black one by one, left to right. */
+            .section-nav-divider[data-lines="1"] path:nth-child(-n + 1),
+            .section-nav-divider[data-lines="2"] path:nth-child(-n + 2),
+            .section-nav-divider[data-lines="3"] path:nth-child(-n + 3),
+            .section-nav-divider[data-lines="4"] path:nth-child(-n + 4),
+            .section-nav-divider[data-lines="5"] path:nth-child(-n + 5),
+            .section-nav-divider[data-lines="6"] path {
+                stroke: #000000;
+            }
+
+            /* Each mark is one target: hovering it lights all its ticks, and a click scrolls to the middle of its divider. */
+            .section-nav-divider svg:hover path {
+                stroke: #000000;
+            }
+
+            /* Figma 174:3320: the footer, a box after the last divider. Hollow until the footer is on screen, then full.
+               An SVG rect, not a CSS border, so it draws just as heavy as the divider ticks; its sides sit on the first and
+               last tick's lines (x 2 and 29.5 of the same 31.5px box), so it is exactly as wide as the row of ticks. */
+            .section-nav-footer-mark {
+                display: block;
+                margin: 0;
+                padding: 0;
+                border: 0;
+                background: none;
+                cursor: pointer;
+            }
+
+            .section-nav-footer-mark svg {
+                display: block;
+            }
+
+            .section-nav-footer-mark rect {
+                fill: transparent;
+                stroke: #7c7c7c;
+                stroke-width: 1.5;
+                transition:
+                    fill 200ms ease-out,
+                    stroke 200ms ease-out;
+            }
+
+            .section-nav-footer-mark:hover rect,
+            .section-nav-footer-mark[aria-current] rect {
+                fill: #000000;
+                stroke: #000000;
+            }
+
+            /* Figma 166:2293: a hairline between the sections and the webring. */
+            .section-nav-rule {
+                width: 78px;
+                border-top: 1px solid #929292;
+            }
+
+            .section-nav-webring {
+                display: flex;
+                align-items: center;
+                gap: 16px;
+            }
+
+            .section-nav-webring a {
+                display: block;
+                font-size: 16px;
+                line-height: normal;
+                color: #929292;
+                text-decoration: none;
+                text-box: trim-both cap alphabetic;
+                transition: color 200ms ease-out;
+            }
+
+            .section-nav-webring-logo svg {
+                display: block;
+            }
+
+            .section-nav-webring a:hover,
+            .section-nav-webring a:focus-visible {
+                color: #000000;
+            }
+
+            @media (max-width: 720px) {
+                .section-nav {
+                    display: none;
+                }
+            }
+
+            /* As the footer wave crosses each glyph, preserve its ink on white and reverse it on black. */
+            /* Not while the about panel is open: its white letters already sit on their own black. */
+            /* The wordmark corner only while its card is fully away (data-active, set by wordmark-about). */
+            body[data-footer-wave]
+                :is(
+                    .section-nav,
+                    .site-wordmark-corner:not([data-active="true"])
+                ) {
+                filter: invert(1);
+                mix-blend-mode: difference;
+            }
+
+            /* Figma lLPGIMZ7pCCwwsWLF4vL7p 207:177 -> 207:192: hovering the corner wordmark grows a black about card out
+               from behind it. The corner itself takes no pointer, so the coil keeps its trigger area (wordmark-about);
+               only the link, and the card once open, sit over it. */
+            .site-wordmark-corner {
+                position: fixed;
+                top: 0;
+                left: 0;
+                z-index: 15;
+                pointer-events: none;
+                transform: scale(var(--wordmark-scale, 1));
+                transform-origin: top left;
+            }
+
+            /* Grows from the wordmark's own box (its 24px margin all round) to the full card. The 4px border sits outside
+               the fill (Figma's outside stroke): off-screen past the top and left edges, so the black runs flush into the
+               corner and the white edge shows only on the right and bottom. */
+            /* A layer over the black name: the black card with its own white name grows out of the top-left corner (and
+               shrinks back into it), uncovering the white name and copy as it goes. The 4px border sits outside the fill
+               (Figma's outside stroke), off-screen past the top and left edges. It takes no pointer; the name below it
+               still does, and the guard below takes the rest of the open card off the coil. */
+            .site-wordmark-panel {
+                position: absolute;
+                top: -1px;
+                left: -1px;
+                z-index: 2;
+                box-sizing: content-box;
+                width: 0;
+                height: 0;
+                background-color: #000000;
+                border: 1px solid #ffffff;
+                overflow: hidden;
+                pointer-events: none;
+                visibility: hidden;
+                transition:
+                    width 420ms cubic-bezier(0.22, 1, 0.36, 1),
+                    height 420ms cubic-bezier(0.22, 1, 0.36, 1),
+                    visibility 0s linear 420ms;
+            }
+
+            .site-wordmark-corner[data-open="true"] .site-wordmark-panel {
+                /* Figma's 247 less the 27px tab row it no longer has, plus the site's 4px-taller name. */
+                width: 510px;
+                height: 224px;
+                visibility: visible;
+                transition:
+                    width 420ms cubic-bezier(0.22, 1, 0.36, 1),
+                    height 420ms cubic-bezier(0.22, 1, 0.36, 1);
+            }
+
+            /* The white name, exactly over the black one. */
+            .site-wordmark-ink {
+                position: absolute;
+                top: 24px;
+                left: 24px;
+                display: block;
+                width: 238.014px;
+                height: 40px;
+                overflow: visible;
+            }
+
+            .site-wordmark-ink path {
+                fill: #ffffff;
+            }
+
+            /* Under the name: the open card's whole area (border included), so the coil beneath it gets no pointer. */
+            .site-wordmark-guard {
+                position: absolute;
+                top: 0;
+                left: 0;
+                width: 511px;
+                height: 225px;
+                pointer-events: none;
+            }
+
+            .site-wordmark-corner[data-open="true"] .site-wordmark-guard {
+                pointer-events: auto;
+            }
+
+            .site-wordmark-about {
+                position: absolute;
+                top: 88px;
+                left: 24px;
+                width: 462px;
+                font-family:
+                    "Allo About",
+                    "Allo",
+                    -apple-system,
+                    BlinkMacSystemFont,
+                    sans-serif;
+                font-weight: 500;
+                line-height: normal;
+                -webkit-font-smoothing: antialiased;
+            }
+
+            .site-wordmark-bio {
+                margin: 0;
+                font-size: 20px;
+                color: #ffffff;
+                word-break: break-word;
+            }
+
+            /* Above the guard, so it keeps its click and cursor while the card is open; under the card's layer. */
+            .site-wordmark {
+                display: block;
+                position: absolute;
+                top: 24px;
+                left: 24px;
+                z-index: 1;
+                pointer-events: none;
+                opacity: 0;
+                /* As long as the banner's shrink (MORPH.durationMs). */
+                transition: opacity 850ms ease-out;
+            }
+
+            .site-wordmark[data-visible="true"] {
+                opacity: 1;
+            }
+
+            .site-wordmark svg {
+                display: block;
+                width: 238.014px;
+                height: 40px;
+                overflow: visible;
+            }
+
+            .site-wordmark-letter path {
+                pointer-events: none;
+                transition: transform 380ms cubic-bezier(0.34, 1.56, 0.64, 1);
+            }
+
+            /* The still box behind the letters takes the hover, click and cursor; the glyphs themselves take none. */
+            .site-wordmark-hit {
+                pointer-events: none;
+            }
+
+            .site-wordmark[data-visible="true"] .site-wordmark-hit {
+                pointer-events: all;
+            }
+
+            .site-wordmark[data-visible="true"] {
+                cursor: pointer;
+            }
+
+            .site-wordmark:focus-visible {
+                outline: 2px solid #000000;
+                outline-offset: 4px;
+                border-radius: 4px;
+            }
+
+            /* conical-helix sweeps this across the letters, left to right, each time the about card opens. */
+            .site-wordmark-letter.is-swept path {
+                transform: translateY(var(--lift));
+            }
+
+            /* Figma 166:2299: the All Projects list, revealed once the coil has turned out of the top of the screen. */
+            .projects-view {
+                position: fixed;
+                inset: 0;
+                z-index: 12;
+                overflow-y: auto;
+                overscroll-behavior: contain;
+                background: #ffffff;
+                opacity: 0;
+                visibility: hidden;
+                /* Back fades it out while the coil turns back in behind it. */
+                transition:
+                    opacity 320ms ease-out,
+                    visibility 0s linear 320ms;
+            }
+
+            /* Fades in once the coil has fully turned out of the picture. */
+            .projects-view[data-open="true"] {
+                opacity: 1;
+                visibility: visible;
+                transition: opacity 420ms ease-out;
+            }
+
+            .projects-title,
+            .projects-list {
+                width: min(1218px, calc(100% - 280px));
+                margin-inline: auto;
+                box-sizing: border-box;
+            }
+
+            .projects-title {
+                margin-block: 72px 20px;
+                padding-inline: 20px;
+                font:
+                    500 48px/58px "Allo Nav",
+                    "Allo",
+                    sans-serif;
+            }
+
+            .projects-list {
+                display: flex;
+                flex-direction: column;
+                gap: 20px;
+                margin-block: 0;
+                padding: 0 0 60px;
+                list-style: none;
+            }
+
+            .project-row {
+                display: grid;
+                grid-template-columns: minmax(0, 455.2fr) minmax(0, 702.8fr);
+                align-items: start;
+                padding: 20px;
+                gap: 20px;
+                border-radius: 18px;
+                background: #faf7f4;
+                font-family:
+                    "Allo Nav",
+                    "Allo",
+                    -apple-system,
+                    BlinkMacSystemFont,
+                    sans-serif;
+                font-weight: 500;
+                -webkit-font-smoothing: antialiased;
+            }
+
+            .project-row[data-project="midnight"] {
+                background: #faf5f5;
+            }
+
+            .project-row-copy {
+                display: flex;
+                box-sizing: border-box;
+                flex-direction: column;
+                gap: 10px;
+                min-width: 0;
+            }
+
+            .project-row-heading {
+                display: flex;
+                gap: 10px;
+                align-items: center;
+            }
+
+            .project-row-icon {
+                position: relative;
+                flex-shrink: 0;
+                display: block;
+                box-sizing: border-box;
+                width: 37.5px;
+                height: 37.5px;
+            }
+
+            .project-row-icon--midnight {
+                overflow: clip;
+                border-radius: 9px;
+                box-shadow: inset 0 0 0 1.25px #000;
+                background: #f24b4b;
+            }
+
+            .project-row-icon--midnight img {
+                position: absolute;
+                top: 6px;
+                left: 3px;
+                width: 31.3px;
+                height: auto;
+                display: block;
+                max-width: none;
+            }
+
+            .project-row-title {
+                flex: 1 0 0;
+                min-width: 0;
+                margin: 0;
+                font: inherit;
+                font-size: 30px;
+                line-height: normal;
+                color: #000000;
+            }
+
+            .project-row-blurb {
+                margin: 0;
+                font-size: 20px;
+                line-height: 25.14px;
+                color: #474747;
+            }
+
+            .project-row-media {
+                box-sizing: border-box;
+                width: 100%;
+                aspect-ratio: 702.8 / 420;
+                overflow: hidden;
+                border-radius: 8px;
+            }
+
+            .project-row-media img {
+                display: block;
+                width: 100%;
+                height: 100%;
+                object-fit: cover;
+            }
+
+            @media (max-width: 1000px) {
+                .project-row {
+                    grid-template-columns: minmax(0, 1fr);
+                }
+            }
+
+            @media (max-width: 720px) {
+                .projects-title,
+                .projects-list {
+                    width: calc(100% - 32px);
+                }
+                .projects-title {
+                    font-size: 36px;
+                    line-height: 1.2;
+                }
+            }
+
+            .projects-view[data-open="true"] ~ .site-wordmark-corner {
+                display: none;
+            }
+
+            body:has(.projects-view[data-open="true"]) .section-nav {
+                bottom: 0;
+                left: 20px;
+            }
+
+            .projects-back {
+                position: fixed;
+                top: 20px;
+                left: 20px;
+                z-index: 15;
+                margin: 0;
+                padding: 0;
+                border: 0;
+                background: none;
+                font-family:
+                    "Allo Nav",
+                    "Allo",
+                    -apple-system,
+                    BlinkMacSystemFont,
+                    sans-serif;
+                font-size: 16px;
+                font-weight: 500;
+                line-height: normal;
+                color: #7c7c7c;
+                -webkit-font-smoothing: antialiased;
+                text-box: trim-both cap alphabetic;
+                cursor: pointer;
+                opacity: 0;
+                visibility: hidden;
+                transition:
+                    color 200ms ease-out,
+                    opacity 220ms ease-out,
+                    visibility 0s linear 220ms;
+            }
+
+            .projects-back[data-visible="true"] {
+                opacity: 1;
+                visibility: visible;
+                transition:
+                    color 200ms ease-out,
+                    opacity 260ms ease-out;
+            }
+
+            .projects-back:hover {
+                color: #000000;
+            }
+
+            /* Figma 232:1160: centered 2-column vertical All Projects bento revealed inside the stretched spiral gap. */
+            .projects-shelf {
+                position: fixed;
+                inset: 0;
+                z-index: 12;
+                overflow-y: auto;
+                overflow-x: hidden;
+                overscroll-behavior: contain;
+                scrollbar-width: none;
+                pointer-events: none;
+                opacity: 0;
+                visibility: hidden;
+                transform: translateY(14px);
+                transition:
+                    opacity 220ms ease-out,
+                    transform 220ms ease-out,
+                    visibility 0s linear 220ms;
+            }
+
+            .projects-shelf::-webkit-scrollbar {
+                display: none;
+            }
+
+            .projects-shelf[data-open="true"] {
+                pointer-events: auto;
+                opacity: 1;
+                visibility: visible;
+                transform: translateY(0);
+                transition:
+                    opacity 360ms ease-out 140ms,
+                    transform 420ms cubic-bezier(0.22, 1, 0.36, 1) 140ms;
+            }
+
+            .projects-shelf-header {
+                display: flex;
+                flex-direction: column;
+                align-items: flex-start;
+                width: min(900px, calc(100% - 40px));
+                margin: 104px auto 16px;
+                padding: 0;
+            }
+
+            .projects-shelf-back {
+                margin: 0;
+                padding: 0;
+                border: 0;
+                background: none;
+                font-family:
+                    "Allo Nav",
+                    "Allo",
+                    -apple-system,
+                    BlinkMacSystemFont,
+                    sans-serif;
+                font-size: 16px;
+                font-weight: 400;
+                line-height: normal;
+                font-variation-settings:
+                    "opsz" 32,
+                    "ROND" 14;
+                color: #999999;
+                -webkit-font-smoothing: antialiased;
+                cursor: pointer;
+                transition: color 160ms ease-out;
+            }
+
+            .projects-shelf[data-open="true"] .projects-shelf-back {
+                pointer-events: auto;
+            }
+
+            .projects-shelf-back:hover {
+                color: #000000;
+            }
+
+            .projects-shelf-title {
+                margin: 0;
+                font-family:
+                    "Allo Nav",
+                    "Allo",
+                    -apple-system,
+                    BlinkMacSystemFont,
+                    sans-serif;
+                font-size: 36px;
+                font-weight: 500;
+                line-height: normal;
+                font-variation-settings:
+                    "opsz" 32,
+                    "ROND" 24;
+                color: #000000;
+                -webkit-font-smoothing: antialiased;
+                white-space: nowrap;
+            }
+
+            .projects-shelf-track {
+                display: grid;
+                grid-template-columns: repeat(2, 440.6px);
+                column-gap: 18.8px;
+                align-items: start;
+                width: 900px;
+                margin: 0 auto;
+                padding: 0 0 80px;
+                list-style: none;
+            }
+
+            .projects-shelf-col {
+                display: flex;
+                flex-direction: column;
+                gap: 22.3px;
+                margin: 0;
+                padding: 0;
+                list-style: none;
+            }
+
+            .projects-shelf-card {
+                position: relative;
+                box-sizing: border-box;
+                width: 440.6px;
+                height: 440.6px;
+                border: 1px solid #000000;
+                border-radius: 12px;
+                overflow: clip;
+                background: #141414;
+                font-family:
+                    "Allo Nav",
+                    "Allo",
+                    -apple-system,
+                    BlinkMacSystemFont,
+                    sans-serif;
+                -webkit-font-smoothing: antialiased;
+            }
+
+            .projects-shelf-card[data-size="tall"] {
+                height: 528.7px;
+            }
+
+            .projects-shelf-media {
+                position: absolute;
+                top: 52px;
+                right: 0;
+                bottom: 0;
+                left: 0;
+                overflow: hidden;
+                pointer-events: none;
+            }
+
+            .projects-shelf-media img {
+                display: block;
+                width: 100%;
+                height: 100%;
+                object-fit: cover;
+                object-position: left top;
+            }
+
+            .projects-shelf-bar {
+                position: absolute;
+                top: 0;
+                right: 0;
+                left: 0;
+                z-index: 2;
+                display: flex;
+                align-items: center;
+                gap: 5px;
+                height: 52px;
+                box-sizing: border-box;
+                padding: 16px;
+                background: rgba(0, 0, 0, 0.9);
+            }
+
+            .projects-shelf-icon {
+                position: relative;
+                display: block;
+                flex-shrink: 0;
+                width: 23.75px;
+                height: 23.75px;
+            }
+
+            .projects-shelf-icon--midnight {
+                overflow: clip;
+                border-radius: 5.7px;
+                box-shadow: inset 0 0 0 1px #000000;
+                background: #f24b4b;
+            }
+
+            .projects-shelf-icon--midnight img {
+                position: absolute;
+                top: 3.9px;
+                left: 2px;
+                width: 19.8px;
+                height: auto;
+                display: block;
+                max-width: none;
+            }
+
+            .projects-shelf-card-title {
+                flex: 1 0 0;
+                min-width: 0;
+                margin: 0;
+                font-size: 20px;
+                font-weight: 500;
+                line-height: normal;
+                font-variation-settings:
+                    "opsz" 32,
+                    "ROND" 24;
+                color: #ffffff;
+            }
+
+            .projects-shelf-drawer {
+                position: absolute;
+                top: 52px;
+                right: 0;
+                left: 0;
+                z-index: 1;
+                overflow: hidden;
+                pointer-events: none;
+            }
+
+            .projects-shelf-drawer-panel {
+                box-sizing: border-box;
+                padding: 12px 16px;
+                border-top: 1px solid #000000;
+                border-bottom: 1px solid #000000;
+                background: rgba(0, 0, 0, 0.8);
+                backdrop-filter: blur(8px);
+                -webkit-backdrop-filter: blur(8px);
+                transform: translateY(-100%);
+                transition: transform 240ms cubic-bezier(0.33, 1, 0.68, 1);
+            }
+
+            .projects-shelf-card:hover .projects-shelf-drawer-panel,
+            .projects-shelf-card:focus-within .projects-shelf-drawer-panel {
+                transform: translateY(0);
+            }
+
+            .projects-shelf-blurb {
+                margin: 0;
+                width: 100%;
+                font-size: 14px;
+                font-weight: 400;
+                line-height: 22px;
+                font-variation-settings:
+                    "opsz" 14,
+                    "ROND" 24;
+                color: #cccccc;
+            }
+
+            @media (max-width: 960px) {
+                .projects-shelf-header {
+                    margin: 88px auto 16px;
+                }
+                .projects-shelf-track {
+                    grid-template-columns: minmax(0, 1fr);
+                    width: calc(100% - 40px);
+                    row-gap: 18px;
+                }
+                .projects-shelf-col {
+                    gap: 18px;
+                }
+                .projects-shelf-card {
+                    width: 100%;
+                }
+            }
+
+            .cursor-pill {
+                position: fixed;
+                top: 0;
+                left: 0;
+                z-index: 20;
+                pointer-events: none;
+                transform: translate3d(-9999px, -9999px, 0);
+                transform-origin: top left;
+                will-change: transform;
+            }
+
+            .cursor-pill-badge {
+                display: inline-flex;
+                align-items: center;
+                justify-content: center;
+                box-sizing: border-box;
+                background: #000000;
+                border: 2px solid #ffffff;
+                border-radius: 10px;
+                padding: 6px 8px;
+                font-family:
+                    "Allo",
+                    -apple-system,
+                    BlinkMacSystemFont,
+                    sans-serif;
+                font-size: 20px;
+                font-weight: 500;
+                line-height: 1.2;
+                color: #ffffff;
+                white-space: nowrap;
+                opacity: 0;
+                transform: translateY(4px) scale(0.92);
+                transform-origin: top left;
+                transition:
+                    opacity 120ms ease-out,
+                    transform 170ms cubic-bezier(0.22, 1, 0.36, 1);
+            }
+
+            .cursor-pill[data-visible="true"] .cursor-pill-badge {
+                opacity: 1;
+                transform: translateY(0) scale(1);
+            }
+
+            .ph4-popover {
+                position: fixed;
+                top: 0;
+                left: 0;
+                z-index: 25;
+                pointer-events: none;
+                transform: translate3d(-9999px, -9999px, 0);
+                transform-origin: top left;
+                will-change: transform;
+            }
+
+            /* Matches .cursor-pill-badge, with a blurb line underneath (Figma 225:891). */
+            .ph4-popover-surface {
+                width: max-content;
+                max-width: min(440px, calc(100vw - 16px));
+                box-sizing: border-box;
+                background: #000000;
+                border: 2px solid #ffffff;
+                border-radius: 10px;
+                padding: 6px 8px;
+                opacity: 0;
+                transform: translateY(4px) scale(0.92);
+                transform-origin: top left;
+                transition:
+                    opacity 120ms ease-out,
+                    transform 170ms cubic-bezier(0.22, 1, 0.36, 1);
+            }
+
+            .ph4-popover[data-visible="true"] .ph4-popover-surface {
+                opacity: 1;
+                transform: translateY(0) scale(1);
+            }
+
+            .ph4-popover-copy {
+                display: flex;
+                flex-direction: column;
+                gap: 2px;
+                font-family:
+                    "Allo",
+                    -apple-system,
+                    BlinkMacSystemFont,
+                    sans-serif;
+                font-weight: 500;
+            }
+
+            .ph4-popover-title {
+                margin: 0;
+                font-size: 20px;
+                line-height: 1.2;
+                color: #ffffff;
+                white-space: nowrap;
+            }
+
+            .ph4-popover-desc {
+                margin: 0;
+                font-family:
+                    "Allo About Regular",
+                    "Allo",
+                    -apple-system,
+                    BlinkMacSystemFont,
+                    sans-serif;
+                font-size: 15px;
+                font-weight: 400;
+                line-height: 1.2;
+                color: #999999;
+            }
+
+            .card-popover {
+                position: fixed;
+                top: 0;
+                left: 0;
+                z-index: 25;
+                pointer-events: none;
+                transform: translate3d(-9999px, -9999px, 0);
+                will-change: transform;
+            }
+
+            .card-popover[data-position="viewport"] {
+                top: 50%;
+                left: 50%;
+                transform: translate(-50%, min(0px, calc(50dvh - 100% - 12px)));
+            }
+
+            .card-popover-surface {
+                width: 482px;
+                max-width: calc(100vw - 24px);
+                box-sizing: border-box;
+                background: #ffffff;
+                border: 2px solid #000000;
+                border-radius: 12px;
+                padding: 7px;
+                display: grid;
+                grid-template-columns: minmax(0, 1fr);
+                overflow: hidden;
+                opacity: 0;
+                transform: translateY(-6px) scale(0.97);
+                transform-origin: top center;
+                transition:
+                    opacity 150ms ease-out,
+                    transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+            }
+
+            .card-popover[data-visible="true"] .card-popover-surface {
+                opacity: 1;
+                transform: translateY(0) scale(1);
+            }
+
+            .card-popover-panel {
+                display: flex;
+                flex-direction: column;
+                gap: 8px;
+            }
+
+            .card-popover[data-position="viewport"] .card-popover-panel {
+                grid-area: 1 / 1;
+                opacity: 0;
+                transition: opacity 240ms ease-in-out;
+            }
+
+            .card-popover[data-position="viewport"]
+                .card-popover-panel[data-active="true"] {
+                opacity: 1;
+            }
+
+            @keyframes popover-content-swap {
+                0% {
+                    opacity: 0.5;
+                    transform: translateY(4px);
+                }
+                100% {
+                    opacity: 1;
+                    transform: translateY(0);
+                }
+            }
+
+            .card-popover-surface.is-swapping .card-popover-copy,
+            .card-popover-surface.is-swapping .card-popover-media {
+                animation: popover-content-swap 210ms
+                    cubic-bezier(0.22, 1, 0.36, 1);
+            }
+
+            .card-popover-copy {
+                display: flex;
+                flex-direction: column;
+                gap: 4px;
+                padding: 8px;
+                box-sizing: border-box;
+                width: 100%;
+                font-family:
+                    "Allo",
+                    -apple-system,
+                    BlinkMacSystemFont,
+                    sans-serif;
+                font-weight: 500;
+                overflow-wrap: break-word;
+            }
+
+            .card-popover-title {
+                margin: 0;
+                font-size: 24px;
+                font-weight: 500;
+                line-height: normal;
+                color: #000000;
+            }
+
+            .card-popover-desc {
+                margin: 0;
+                font-size: 16px;
+                font-weight: 500;
+                line-height: 20.114px;
+                color: #474747;
+            }
+
+            .card-popover-desc {
+                white-space: pre-line;
+            }
+
+            .card-popover-link {
+                margin: 0;
+                padding-top: 12px;
+                font-size: 16px;
+                font-weight: 500;
+                line-height: 20.114px;
+                color: #000000;
+            }
+
+            .card-popover-link u {
+                text-decoration: underline;
+                text-decoration-skip-ink: none;
+                text-underline-position: from-font;
+            }
+
+            .card-popover-media {
+                width: 100%;
+                aspect-ratio: 3356 / 2024;
+                border: 1px solid #000000;
+                border-radius: 4.47px;
+                overflow: hidden;
+                box-sizing: border-box;
+            }
+
+            .card-popover-media img {
+                display: block;
+                width: 100%;
+                height: 100%;
+                object-fit: cover;
+            }
+
+            .card-popover[data-layout="project"] .card-popover-surface {
+                width: 972px;
+                grid-template-columns: minmax(0, 420fr) minmax(0, 526fr);
+                align-items: start;
+                gap: 8px;
+            }
+
+            .card-popover[data-layout="project"] .card-popover-copy {
+                gap: 8px;
+            }
+
+            .card-popover-heading {
+                display: flex;
+                align-items: center;
+                gap: 8px;
+            }
+
+            .card-popover-badge {
+                flex: none;
+                box-sizing: border-box;
+                position: relative;
+                width: 30px;
+                height: 30px;
+            }
+
+            .card-popover-panel[data-card="midnight"] .card-popover-badge {
+                background: #f24b4b;
+                border: 0.833px solid #000;
+                border-radius: 7.2px;
+                overflow: hidden;
+            }
+
+            .card-popover-panel[data-card="midnight"] .card-popover-badge img {
+                position: absolute;
+                top: 4.9px;
+                left: 2.3px;
+                width: auto;
+                height: auto;
+            }
+
+            .project-popover-media {
+                position: relative;
+                grid-area: 1 / 2;
+                aspect-ratio: 526 / 317;
+                overflow: clip;
+                container-type: inline-size;
+            }
+
+            .project-popover-media .project-popover-still {
+                position: absolute;
+                inset: 0;
+                object-fit: contain;
+            }
+
+            .project-popover-media .project-popover-still[hidden] {
+                display: none;
+            }
+
+            .project-popover-media[data-flipping] .project-popover-still,
+            .project-popover-media:not([data-flipping])
+                .project-popover-billboard {
+                visibility: hidden;
+            }
+
+            .project-popover-billboard {
+                display: grid;
+                grid-template-columns: repeat(
+                    var(--prism-count),
+                    minmax(0, 1fr)
+                );
+                height: 100%;
+                --prism-width: calc(100cqw / var(--prism-count));
+                --prism-bleed: 1px;
+                --prism-depth: calc(
+                    var(--prism-width) * var(--prism-depth-factor)
+                );
+            }
+
+            .project-popover-column {
+                overflow: clip;
+                perspective: 900px;
+            }
+
+            .project-popover-prism {
+                height: 100%;
+                position: relative;
+                transform-style: preserve-3d;
+                translate: 0 0 calc(-1 * var(--prism-depth));
+            }
+
+            .project-popover-prism-face {
+                position: absolute;
+                /* Overlap face edges slightly as the prisms turn. */
+                inset: 0 calc(-1 * var(--prism-bleed));
+                overflow: hidden;
+                background: #fff;
+                backface-visibility: hidden;
+                transform: rotateY(var(--face-rotation))
+                    translateZ(var(--prism-depth));
+            }
+
+            .project-popover-prism-face img {
+                position: absolute;
+                top: 0;
+                left: calc(
+                    var(--prism-bleed) - var(--prism-width) *
+                        var(--prism-column)
+                );
+                width: 100cqw;
+                max-width: none;
+                object-fit: contain;
+            }
+
+            .project-popover-media
+                img:is(
+                    [data-card="midnight"],
+                    [data-card="bloom"],
+                    [data-card="warp"]
+                ) {
+                height: 100%;
+                object-fit: cover;
+            }
+
+            @media (max-width: 600px) {
+                .card-popover[data-layout="project"] .card-popover-surface {
+                    grid-template-columns: minmax(0, 1fr);
+                }
+
+                .project-popover-media {
+                    grid-area: 2 / 1;
+                }
+            }
+
+            @media (prefers-reduced-motion: reduce) {
+                .projects-view,
+                .projects-back,
+                .projects-shelf,
+                .site-wordmark,
+                .site-wordmark-letter path,
+                .site-wordmark-panel,
+                .site-wordmark-about,
+                .section-nav,
+                .section-nav-section,
+                .section-nav-item,
+                .section-nav-divider path,
+                .section-nav-footer-mark rect,
+                .section-nav-webring a,
+                .cursor-pill-badge,
+                .card-popover-surface,
+                .card-popover[data-position="viewport"] .card-popover-panel {
+                    transition: none;
+                }
+                .card-popover-surface.is-swapping .card-popover-copy,
+                .card-popover-surface.is-swapping .card-popover-media {
+                    animation: none;
+                }
+            }
+        </style>
+    </head>
+    <body>
+        <div class="band-staging">
+            <BandContent />
+        </div>
+        <canvas
+            id="helix-canvas"
+            aria-label="Downward conical helix rectangular prism"
+        ></canvas>
+        <canvas id="helix-front-canvas" aria-hidden="true"></canvas>
+        <div id="ending-contact" class="ending-contact" inert>
+            <p class="ending-contact-title">
+                Want to say hi? Reach out to me over
+            </p>
+            <p class="ending-contact-sub">
+                If you’re someone working on something passionate or amazing,
+                I’d love to hear from you.
+            </p>
+            <div class="ending-icons">
+                <a
+                    class="ending-icon ending-icon-mail"
+                    href={ENDING_EMAIL}
+                    aria-label="Email me"
+                    data-label="Email"
+                >
+                    <span
+                        class="ending-icon-tilt"
+                        set:html={inlineEndingSvg(
+                            endingMailSvg,
+                            "ending-icon-art",
+                        )}
+                    />
+                </a>
+                <a
+                    class="ending-icon ending-icon-x"
+                    href={ENDING_X}
+                    aria-label="X"
+                    data-label="X"
+                >
+                    <span
+                        class="ending-icon-tilt"
+                        set:html={
+                            inlineEndingSvg(
+                                endingXFrameSvg,
+                                "ending-icon-frame",
+                            ) +
+                            inlineEndingSvg(endingXLogoSvg, "ending-icon-logo")
+                        }
+                    />
+                </a>
+                <a
+                    class="ending-icon ending-icon-linkedin"
+                    href={ENDING_LINKEDIN}
+                    aria-label="LinkedIn"
+                    data-label="LinkedIn"
+                >
+                    <span
+                        class="ending-icon-tilt"
+                        set:html={inlineEndingSvg(
+                            endingLinkedinSvg,
+                            "ending-icon-art",
+                        )}
+                    />
+                </a>
+            </div>
+        </div>
+        <button id="more-projects" type="button" class="more-projects-link">
+            All Projects
+        </button>
+        <nav id="section-nav" class="section-nav" aria-label="Sections">
+            <ul class="section-nav-list">
+                {navSections.map(({ id, label, items }) => (
+                    <>
+                        <li class="section-nav-group">
+                            <button
+                                type="button"
+                                class="section-nav-section"
+                                data-nav-id={id}
+                            >
+                                <span>{label}</span>
+                            </button>
+                            {items.length > 0 && (
+                                <ul class="section-nav-sub">
+                                    {items.map((item) => (
+                                        <li>
+                                            <button
+                                                type="button"
+                                                class="section-nav-item"
+                                                data-nav-id={item.id}
+                                            >
+                                                {item.label}
+                                            </button>
+                                        </li>
+                                    ))}
+                                </ul>
+                            )}
+                        </li>
+                        <li
+                            class="section-nav-divider"
+                            data-nav-divider
+                            aria-hidden="true"
+                        >
+                            <svg
+                                width="31.5"
+                                height="12"
+                                viewBox="0 0 31.5 12"
+                                fill="none"
+                            >
+                                <path d="M2 0V12" />
+                                <path d="M7.5 0V12" />
+                                <path d="M13 0V12" />
+                                <path d="M18.5 0V12" />
+                                <path d="M24 0V12" />
+                                <path d="M29.5 0V12" />
+                            </svg>
+                        </li>
+                    </>
+                ))}
+                <li class="section-nav-footer">
+                    <button
+                        type="button"
+                        class="section-nav-footer-mark"
+                        data-nav-id="footer"
+                        aria-label="Footer"
+                    >
+                        <svg
+                            width="31.5"
+                            height="12"
+                            viewBox="0 0 31.5 12"
+                            aria-hidden="true"
+                        >
+                            <rect x="2" y="1" width="27.5" height="10" />
+                        </svg>
+                    </button>
+                </li>
+                <li class="section-nav-rule" aria-hidden="true"></li>
+                <li>
+                    <nav
+                        class="section-nav-webring"
+                        aria-label="Purdue Hackers webring"
+                    >
+                        <a
+                            href={`${WEBRING}/previous`}
+                            aria-label="Previous site in the Purdue Hackers webring"
+                        >
+                            ←
+                        </a>
+                        <a
+                            href={`${WEBRING}/`}
+                            class="section-nav-webring-logo"
+                            aria-label="Purdue Hackers webring"
+                        >
+                            <svg
+                                width="16"
+                                height="16"
+                                viewBox="0 0 16 16"
+                                aria-hidden="true"
+                            >
+                                <path
+                                    d="M5.33217 15.996H0.000895183V10.6642H5.33217V15.996ZM10.6634 5.33244H15.9947V15.996H10.6634V10.6642H5.33217V0.000651042H10.6634V5.33244Z"
+                                    fill="currentColor"
+                                    fill-rule="evenodd"
+                                />
+                            </svg>
+                        </a>
+                        <a
+                            href={`${WEBRING}/next`}
+                            aria-label="Next site in the Purdue Hackers webring"
+                        >
+                            →
+                        </a>
+                    </nav>
+                </li>
+            </ul>
+        </nav>
+        {SHOW_ALL_PROJECTS_PAGE ? (
+            <>
+                <section
+                    id="projects-view"
+                    class="projects-view"
+                    data-open="false"
+                    aria-labelledby="projects-title"
+                    inert
+                >
+                    <h1 id="projects-title" class="projects-title">
+                        All Projects
+                    </h1>
+                    <ul class="projects-list">
+                        {allProjects.map(
+                            ({ id, title, blurb, image, icon }) => (
+                                <li class="project-row" data-project={id}>
+                                    <div class="project-row-copy">
+                                        <div class="project-row-heading">
+                                            {icon === "horizons" && (
+                                                <img
+                                                    class="project-row-icon"
+                                                    src="/images/projects/horizons-icon.svg"
+                                                    alt=""
+                                                    width="30"
+                                                    height="30"
+                                                />
+                                            )}
+                                            {icon === "midnight" && (
+                                                <span class="project-row-icon project-row-icon--midnight">
+                                                    <img
+                                                        src="/images/projects/midnight-icon.svg"
+                                                        alt=""
+                                                        width="25.0174"
+                                                        height="19.3719"
+                                                    />
+                                                </span>
+                                            )}
+                                            <h2 class="project-row-title">
+                                                {title}
+                                            </h2>
+                                        </div>
+                                        <p class="project-row-blurb">{blurb}</p>
+                                    </div>
+                                    <div class="project-row-media">
+                                        <img
+                                            src={image}
+                                            alt={`${title} screenshots`}
+                                            width="1320"
+                                            height="796"
+                                            loading="lazy"
+                                        />
+                                    </div>
+                                </li>
+                            ),
+                        )}
+                    </ul>
+                </section>
+                <button
+                    id="projects-back"
+                    type="button"
+                    class="projects-back"
+                    data-visible="false"
+                    tabindex="-1"
+                >
+                    ← Back
+                </button>
+            </>
+        ) : (
+            <section
+                id="projects-shelf"
+                class="projects-shelf"
+                data-open="false"
+                aria-labelledby="projects-shelf-title"
+                inert
+            >
+                <div id="projects-shelf-content">
+                <div class="projects-shelf-header">
+                    <button
+                        id="projects-shelf-back"
+                        type="button"
+                        class="projects-shelf-back"
+                    >
+                        ← Back
+                    </button>
+                    <h1 id="projects-shelf-title" class="projects-shelf-title">
+                        All Projects
+                    </h1>
+                </div>
+                <div id="projects-shelf-track" class="projects-shelf-track">
+                    {shelfColumns.map((col) => (
+                        <ul class="projects-shelf-col">
+                            {col.map(({ id, title, blurb, image, icon, size }) => (
+                                <li
+                                    class="projects-shelf-card"
+                                    data-project={id}
+                                    data-size={size}
+                                >
+                                    <div class="projects-shelf-media">
+                                        <img
+                                            src={image}
+                                            alt={`${title} screenshots`}
+                                            width="1320"
+                                            height="796"
+                                            loading="lazy"
+                                        />
+                                    </div>
+                                    <div class="projects-shelf-bar">
+                                        {icon === "horizons" && (
+                                            <img
+                                                class="projects-shelf-icon"
+                                                src="/images/projects/horizons-icon.svg"
+                                                alt=""
+                                                width="22.5"
+                                                height="22.5"
+                                            />
+                                        )}
+                                        {icon === "midnight" && (
+                                            <span class="projects-shelf-icon projects-shelf-icon--midnight">
+                                                <img
+                                                    src="/images/projects/midnight-icon.svg"
+                                                    alt=""
+                                                    width="18.75"
+                                                    height="14.5"
+                                                />
+                                            </span>
+                                        )}
+                                        <h2 class="projects-shelf-card-title">
+                                            {title}
+                                        </h2>
+                                    </div>
+                                    <div class="projects-shelf-drawer">
+                                        <div class="projects-shelf-drawer-panel">
+                                            <p class="projects-shelf-blurb">
+                                                {blurb}
+                                            </p>
+                                        </div>
+                                    </div>
+                                </li>
+                            ))}
+                        </ul>
+                    ))}
+                </div>
+                </div>
+            </section>
+        )}
+        <div
+            id="site-wordmark-corner"
+            class="site-wordmark-corner"
+            data-open="false"
+        >
+            <a
+                id="site-wordmark"
+                class="site-wordmark"
+                href="/"
+                aria-label="Manitej Boorgu, home"
+                aria-hidden="true"
+                tabindex="-1"
+            >
+                <svg
+                    viewBox="0 0 238.014 40"
+                    width="238"
+                    height="40"
+                    aria-hidden="true"
+                >
+                    <rect
+                        class="site-wordmark-hit"
+                        {...wordmarkHit}
+                        fill="transparent"
+                    />
+                    {wordmarkLetters.map((l, i) => (
+                        <g
+                            class="site-wordmark-letter"
+                            style={`--lift: ${wordmarkLift(i)}px`}
+                            data-sweep-at={wordmarkSweepAt(i)}
+                        >
+                            <path d={l.d} />
+                        </g>
+                    ))}
+                </svg>
+            </a>
+            <div class="site-wordmark-guard" aria-hidden="true"></div>
+            <div class="site-wordmark-panel">
+                <svg
+                    class="site-wordmark-ink"
+                    viewBox="0 0 238.014 40"
+                    width="238"
+                    height="40"
+                    aria-hidden="true"
+                >
+                    {wordmarkLetters.map((l, i) => (
+                        <g
+                            class="site-wordmark-letter"
+                            style={`--lift: ${wordmarkLift(i)}px`}
+                        >
+                            <path d={l.d} />
+                        </g>
+                    ))}
+                </svg>
+                <div class="site-wordmark-about">
+                    <p class="site-wordmark-bio">{WORDMARK_BIO}</p>
+                </div>
+            </div>
+        </div>
+        <div
+            id="ph4-popover"
+            class="ph4-popover"
+            data-visible="false"
+            aria-hidden="true"
+        >
+            <div class="ph4-popover-surface">
+                <div class="ph4-popover-copy">
+                    <p class="ph4-popover-title"></p>
+                    <p class="ph4-popover-desc"></p>
+                </div>
+            </div>
+        </div>
+        <div id="cursor-pill" class="cursor-pill" aria-hidden="true">
+            <span class="cursor-pill-badge"></span>
+        </div>
+        {popovers.map(({ id, fixed, cards }) => (
+            <div
+                id={id}
+                class="card-popover"
+                data-position={fixed ? "viewport" : undefined}
+                data-layout={fixed ? "project" : undefined}
+                aria-hidden="true"
+            >
+                <div class="card-popover-surface">
+                    {cards.map(([cardId, card]) => (
+                        <div
+                            class="card-popover-panel"
+                            data-card={cardId}
+                            aria-hidden={fixed ? "true" : undefined}
+                        >
+                            <div class="card-popover-copy">
+                                <div class="card-popover-heading">
+                                    {card.badgeSrc && (
+                                        <span class="card-popover-badge">
+                                            <img
+                                                src={card.badgeSrc}
+                                                alt=""
+                                                width="30"
+                                                height="30"
+                                            />
+                                        </span>
+                                    )}
+                                    <p class="card-popover-title">
+                                        {card.title}
+                                    </p>
+                                </div>
+                                {card.description && (
+                                    <p class="card-popover-desc">
+                                        {card.description}
+                                    </p>
+                                )}
+                                {!fixed && (
+                                    <p class="card-popover-link">
+                                        Click to visit <u>{card.linkLabel}</u>
+                                    </p>
+                                )}
+                            </div>
+                            {!fixed && card.imageSrc && (
+                                <div class="card-popover-media">
+                                    <img
+                                        src={card.imageSrc}
+                                        alt={card.imageAlt}
+                                    />
+                                </div>
+                            )}
+                        </div>
+                    ))}
+                    {fixed && (
+                        <div
+                            class="card-popover-media project-popover-media"
+                            role="img"
+                            aria-label={cards[0][1].imageAlt}
+                        >
+                            {cards.map(([cardId, card], index) => (
+                                <img
+                                    class="project-popover-still"
+                                    data-card={cardId}
+                                    src={card.imageSrc}
+                                    alt=""
+                                    hidden={index !== 0}
+                                />
+                            ))}
+                            <div
+                                class="project-popover-billboard"
+                                aria-hidden="true"
+                                style={`--prism-count: ${projectPrismCount}; --prism-depth-factor: ${projectPrismDepth}`}
+                            >
+                                {Array.from(
+                                    { length: projectPrismCount },
+                                    (_, column) => (
+                                        <div
+                                            class="project-popover-column"
+                                            style={`--prism-column: ${column}`}
+                                        >
+                                            <div class="project-popover-prism">
+                                                {cards.map(
+                                                    ([cardId, card], face) => (
+                                                        <div
+                                                            class="project-popover-prism-face"
+                                                            style={`--face-rotation: ${face * PROJECT_FACE_ANGLE}deg`}
+                                                        >
+                                                            <img
+                                                                data-card={
+                                                                    cardId
+                                                                }
+                                                                src={
+                                                                    card.imageSrc
+                                                                }
+                                                                alt=""
+                                                            />
+                                                        </div>
+                                                    ),
+                                                )}
+                                            </div>
+                                        </div>
+                                    ),
+                                )}
+                            </div>
+                        </div>
+                    )}
+                </div>
+            </div>
+        ))}
+        <script>
+            import { mountConicalHelix } from "../scripts/conical-helix";
+
+            const canvas = document.getElementById("helix-canvas");
+            if (canvas instanceof HTMLCanvasElement) {
+                mountConicalHelix(canvas);
+            }
+        </script>
+    </body>
 </html>

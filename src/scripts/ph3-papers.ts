@@ -369,6 +369,7 @@ export class Ph3PapersOverlay {
 	private readonly papers = new Map<PaperSpec['id'], THREE.Mesh>();
 	private readonly tabs: Tab[] = [];
 	private flap: Flap | null = null;
+	private flapYOffset = 0;
 	private resumeHovered = false;
 	private resumeProgress = 0;
 	private repaintResume: ((progress: number) => void) | null = null;
@@ -535,13 +536,23 @@ export class Ph3PapersOverlay {
 		if (!flap) return;
 		const angle = this.flapAngle;
 		const tip = this.flapTip(flap, angle, new THREE.Vector3());
-		flap.position.setXYZ(flap.tipIndex, tip.x, tip.y, tip.z);
+		flap.position.setXYZ(flap.tipIndex, tip.x, tip.y + this.flapYOffset, tip.z);
 		flap.position.needsUpdate = true;
 
 		// One flat tone for the whole folded facet; it darkens as the fold opens.
 		const tone = 0.93 - 0.12 * smooth(Math.min(1, angle / 0.9));
 		for (let k = 0; k < 3; k++) flap.color.setXYZ(flap.tipIndex + k, tone, tone, tone);
 		flap.color.needsUpdate = true;
+	}
+
+	/** Keeps the animated folded corner aligned when the coil stretches vertically. */
+	setFlapYOffset(dy: number) {
+		this.flapYOffset = dy;
+		this.poseFlap();
+	}
+
+	getFlapTipPosition(): THREE.Vector3 | null {
+		return this.flap ? this.flap.tip : null;
 	}
 
 	private stepResumeHover(dt: number) {

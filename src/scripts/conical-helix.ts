@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import Lenis from 'lenis';
 import ghostPencilPathsUrl from '../assets/ghost-pencil-paths.png?url';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
@@ -42,6 +43,7 @@ import { DVD2_HOLES_GLSL, DVD2_SECTION_PX, Dvd2FlipDotsOverlay } from './dvd2-fl
 import { PH5_INTRO_WIDTH_PX, PH5_SECTION_PX, Ph5Overlay } from './ph5';
 import { PH6_ALBUM_FOCUS_PX, Ph6Overlay } from './ph6';
 import { Ph7Overlay } from './ph7';
+import { DVD3_SECTION_PX, createDvd3 } from './dvd3';
 import { SectionNav } from './section-nav';
 import { PostSpiralLabel } from './dot-pixel-label';
 import { CHAR_LIFT, CHAR_SWIPE, DotPixelLabelAnimator } from './dot-pixel-label-animation';
@@ -171,6 +173,8 @@ interface HelixMeshData {
 	otherFacesGeometry: THREE.BufferGeometry;
 	outwardSampler: OutwardSurfaceSampler;
 	staticEdgePositions: number[];
+	centerline: THREE.Vector3[];
+	segmentCenterY: Float32Array;
 	rings: THREE.Vector3[][];
 	segmentRings: THREE.Vector3[][];
 	quadNormals: THREE.Vector3[][];
@@ -324,6 +328,7 @@ function buildConicalHelixData(cfg: HelixConfig): HelixMeshData {
 	// 2: inner (-a*U + b*V)
 	// 3: inner (-a*U - b*V)
 	const rings: THREE.Vector3[][] = [];
+	const centerline: THREE.Vector3[] = [];
 	const outwardMidPts: THREE.Vector3[] = [];
 	const bounds = new THREE.Box3();
 
@@ -333,6 +338,7 @@ function buildConicalHelixData(cfg: HelixConfig): HelixMeshData {
 
 		const aU = frame.U.clone().multiplyScalar(halfA);
 		const bV = frame.V.clone().multiplyScalar(halfB);
+		centerline.push(frame.center.clone());
 		outwardMidPts.push(frame.center.clone().add(aU));
 
 		const ring = [
@@ -347,6 +353,7 @@ function buildConicalHelixData(cfg: HelixConfig): HelixMeshData {
 
 	// Center vertically only so the spiral's true symmetry axis stays strictly on (x=0, z=0)
 	const boxCenter = bounds.getCenter(new THREE.Vector3());
+	for (const pt of centerline) pt.y -= boxCenter.y;
 	for (const ring of rings) {
 		for (const pt of ring) pt.y -= boxCenter.y;
 	}
@@ -415,6 +422,7 @@ function buildConicalHelixData(cfg: HelixConfig): HelixMeshData {
 	interface SpanRing {
 		ring: THREE.Vector3[];
 		sPx: number;
+		centerY: number;
 		topOuterIdx: number;
 		topInnerIdx: number;
 		botOuterIdx: number;
@@ -450,7 +458,7 @@ function buildConicalHelixData(cfg: HelixConfig): HelixMeshData {
 			ring[botOuterIdx].add(drop);
 			ring[botInnerIdx].add(drop);
 		}
-		return { ring, sPx, topOuterIdx, topInnerIdx, botOuterIdx, botInnerIdx, tangent: frame.tangent };
+		return { ring, sPx, centerY: centerY.y, topOuterIdx, topInnerIdx, botOuterIdx, botInnerIdx, tangent: frame.tangent };
 	};
 
 	const collectSpanRings = (
@@ -511,6 +519,7 @@ function buildConicalHelixData(cfg: HelixConfig): HelixMeshData {
 	const outwardUv: number[] = [];
 	const otherPos: number[] = [];
 	const segmentRings: THREE.Vector3[][] = [];
+	const segmentCenterYList: number[] = [];
 	const staticEdgePositions: number[] = [];
 	const quadNormals: THREE.Vector3[][] = [[], [], [], []];
 	const quadCenters: THREE.Vector3[][] = [[], [], [], []];
@@ -556,6 +565,7 @@ function buildConicalHelixData(cfg: HelixConfig): HelixMeshData {
 			const r0 = sr0.ring;
 			const r1 = sr1.ring;
 			segmentRings.push(r0);
+			segmentCenterYList.push(sr0.centerY);
 
 			for (let f = 0; f < 4; f++) {
 				const k0 = f;
@@ -662,6 +672,7 @@ function buildConicalHelixData(cfg: HelixConfig): HelixMeshData {
 		new THREE.Float32BufferAttribute(otherPos, 3),
 	);
 	otherFacesGeometry.computeVertexNormals();
+	const segmentCenterY = Float32Array.from(segmentCenterYList);
 
 	// Each strip starts in the end-cap plane. The shader carries it down the coil by
 	// rotating around Y and translating by the same pitch as the solid ribbon.
@@ -774,6 +785,8 @@ function buildConicalHelixData(cfg: HelixConfig): HelixMeshData {
 		otherFacesGeometry,
 		outwardSampler,
 		staticEdgePositions,
+		centerline,
+		segmentCenterY,
 		rings,
 		segmentRings,
 		quadNormals,
@@ -793,14 +806,18 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 	const renderer = new THREE.WebGLRenderer({
 		canvas,
 		antialias: true,
-		alpha: false,
+		alpha: true,
 	});
 	renderer.setPixelRatio(renderPixelRatio(initialSize.width, initialSize.height));
 	renderer.setSize(initialSize.width, initialSize.height, false);
 	renderer.setClearColor(0xffffff, 1);
 
+	const frontCanvas = document.getElementById('helix-front-canvas') as HTMLCanvasElement | null;
+	const frontCtx = frontCanvas?.getContext('2d') ?? null;
+
 	const scene = new THREE.Scene();
-	scene.background = new THREE.Color(0xffffff);
+	const whiteBg = new THREE.Color(0xffffff);
+	scene.background = whiteBg;
 
 	const initialAspect = initialSize.width / initialSize.height;
 	const camera = new THREE.PerspectiveCamera(66, initialAspect, 0.1, 100);
@@ -1493,7 +1510,8 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		projectMaskUniforms,
 		requestRender,
 	);
-	helixGroup.add(ph5.mesh, ph6.group, ph7.group);
+	const dvd3 = createDvd3(data.outwardSampler, COIL_CONFIG.radialThickness, COIL_CONFIG.faceHeight, projectMaskUniforms, requestRender);
+	helixGroup.add(ph5.mesh, ph6.group, ph7.group, dvd3);
 	const projectsHeader = new SectionHeaderOverlay(
 		{
 			label: 'PROJECTS',
@@ -1523,6 +1541,9 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 	const moreProjectsLink = document.querySelector<HTMLElement>('#more-projects');
 	const projectsViewEl = document.getElementById('projects-view');
 	const projectsBackEl = document.getElementById('projects-back');
+	const projectsShelfEl = document.getElementById('projects-shelf');
+	const projectsShelfContentEl = document.getElementById('projects-shelf-content');
+	const projectsShelfBackEl = document.getElementById('projects-shelf-back');
 	const ph4Footer = moreProjectsLink
 		? new Ph4FooterOverlay(
 			data.outwardSampler,
@@ -1916,6 +1937,9 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 	const flipDotsBlackoutSpan = 1.3 * flipDotsSectionSpan;
 	const flipDotsBlackoutStartAngle = flipDotsCenterAngle - flipDotsBlackoutSpan / 2;
 	const ph5CenterAngle = angleAtRibbonPosition(PH5_SECTION_PX.left + PH5_SECTION_PX.width / 2);
+	// Start the reveal while PH7's photos are still facing the camera.
+	const dvd3Start = angleAtRibbonPosition(DVD3_SECTION_PX.left - 740);
+	const dvd3End = angleAtRibbonPosition(DVD3_SECTION_PX.left + DVD3_SECTION_PX.width);
 	const ph5CenterPx = PH5_SECTION_PX.left + PH5_SECTION_PX.width / 2;
 	// The bars show the album cover while the stretch from their second half to the album panel faces the camera.
 	const ph6AlbumFocusAngles = [PH6_ALBUM_FOCUS_PX.from, PH6_ALBUM_FOCUS_PX.to].map((px) => angleAtRibbonPosition(PH5_SECTION_PX.left + px));
@@ -1931,9 +1955,12 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		...projectPortals.map(({ portal }) => projectMaskUniform(portal.maskUniforms)),
 		...ph4Portal.maskUniforms.map(projectMaskUniform),
 	];
+	let spiralStretch = 0;
+	let spiralGapOpen = false;
 	const syncProjectPortals = (): FixedProjectId | null => {
 		let active = projectPortals[0];
-		const betweenProjects = currentScrollAngle >= firstProjectAngle && currentScrollAngle <= lastProjectAngle;
+		const portalsSuppressed = spiralGapOpen || spiralStretch > 1e-3;
+		const betweenProjects = !portalsSuppressed && currentScrollAngle >= firstProjectAngle && currentScrollAngle <= lastProjectAngle;
 		const focused = projectPortals.reduce((nearest, project) =>
 			Math.abs(project.centerAngle - currentScrollAngle) <=
 			Math.abs(nearest.centerAngle - currentScrollAngle) ? project : nearest,
@@ -1942,21 +1969,23 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			const previous = projectPortals[index - 1];
 			const next = projectPortals[index + 1];
 			let transitionReveal = 0;
-			if (betweenProjects) {
-				if (currentScrollAngle <= project.centerAngle && previous) {
-					transitionReveal = handoffProgress(previous.centerAngle, project.centerAngle);
-				} else if (currentScrollAngle >= project.centerAngle && next) {
-					transitionReveal = 1 - handoffProgress(project.centerAngle, next.centerAngle);
+			if (!portalsSuppressed) {
+				if (betweenProjects) {
+					if (currentScrollAngle <= project.centerAngle && previous) {
+						transitionReveal = handoffProgress(previous.centerAngle, project.centerAngle);
+					} else if (currentScrollAngle >= project.centerAngle && next) {
+						transitionReveal = 1 - handoffProgress(project.centerAngle, next.centerAngle);
+					}
+				} else if (index === 0 && currentScrollAngle < firstProjectAngle) {
+					transitionReveal = morphProgress(firstProjectStartAngle);
 				}
-			} else if (index === 0 && currentScrollAngle < firstProjectAngle) {
-				transitionReveal = morphProgress(firstProjectStartAngle);
 			}
 			project.portal.syncCamera(
 				camera,
 				renderer,
 				transitionReveal,
 				// Past either end, a turn on, the nearest window faces the camera again but is not the one in focus.
-				project === focused && Math.abs(project.centerAngle - currentScrollAngle) < Math.PI,
+				!portalsSuppressed && project === focused && Math.abs(project.centerAngle - currentScrollAngle) < Math.PI,
 			);
 			if (
 				project.portal.maskUniforms.uMaskReveal.value >
@@ -1965,6 +1994,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 				active = project;
 			}
 		}
+		if (portalsSuppressed) return null;
 		if (betweenProjects) {
 			return focused.id;
 		}
@@ -2074,6 +2104,144 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 	const lastSilCamPos = new THREE.Vector3(Infinity, Infinity, Infinity);
 	const viewVec = new THREE.Vector3();
 
+	// Uniform slinky stretch across the entire coil: scales every turn's centerline Y by (1 + stretch) while keeping
+	// the ribbon's face height and section arc lengths unchanged, so the vertical gap between every turn grows equally.
+	const centerline = data.centerline;
+	const topCenterY = centerline[0].y;
+	const endCapCenterY = centerline[centerline.length - 1].y;
+	const nearestCenterlineY = (x: number, y: number, z: number): number => {
+		let bestDistSq = Infinity;
+		let bestY = y;
+		for (let i = 0; i < centerline.length - 1; i++) {
+			const a = centerline[i];
+			const b = centerline[i + 1];
+			// Consecutive turns are 4 units apart in Y; skip far turns to keep init fast.
+			if (Math.abs(a.y - y) > 2.8 && Math.abs(b.y - y) > 2.8) continue;
+			const abx = b.x - a.x;
+			const aby = b.y - a.y;
+			const abz = b.z - a.z;
+			const lenSq = abx * abx + aby * aby + abz * abz;
+			const t = lenSq > 1e-12
+				? THREE.MathUtils.clamp(((x - a.x) * abx + (y - a.y) * aby + (z - a.z) * abz) / lenSq, 0, 1)
+				: 0;
+			const px = a.x + abx * t;
+			const py = a.y + aby * t;
+			const pz = a.z + abz * t;
+			const dx = x - px;
+			const dy = y - py;
+			const dz = z - pz;
+			const dSq = dx * dx + dy * dy + dz * dz;
+			if (dSq < bestDistSq) {
+				bestDistSq = dSq;
+				bestY = py;
+			}
+		}
+		return bestY;
+	};
+
+	interface StretchGeoEntry {
+		geometry: THREE.BufferGeometry;
+		posAttr: THREE.BufferAttribute;
+		baseY: Float32Array;
+		centerY: Float32Array;
+	}
+	interface StretchInstancedEntry {
+		mesh: THREE.InstancedMesh;
+		baseY: Float32Array;
+		centerY: Float32Array;
+	}
+	interface StretchNodeEntry {
+		obj: THREE.Object3D;
+		baseY: number;
+		centerY: number;
+	}
+	const stretchGeos: StretchGeoEntry[] = [];
+	const stretchInstanced: StretchInstancedEntry[] = [];
+	const stretchNodes: StretchNodeEntry[] = [];
+	const seenGeos = new Set<THREE.BufferGeometry>();
+	const seenStretchNodes = new WeakSet<THREE.Object3D>();
+	const tmpMat4 = new THREE.Matrix4();
+	const tmpVec3 = new THREE.Vector3();
+	const skipStretchObjs = new Set<THREE.Object3D>([ghost, ghostEdges, silhouetteEdges, staticEdges]);
+
+	const collectStretchables = (node: THREE.Object3D) => {
+		if (skipStretchObjs.has(node)) return;
+		if (seenStretchNodes.has(node)) {
+			// Still traverse children of identity-positioned groups in case async overlays (like ph3Papers) added new meshes.
+			if (node === helixGroup || node.position.lengthSq() <= 1e-6) {
+				for (const child of node.children) collectStretchables(child);
+			}
+			return;
+		}
+		if (node instanceof THREE.InstancedMesh) {
+			seenStretchNodes.add(node);
+			const count = node.count;
+			const baseY = new Float32Array(count);
+			const centerY = new Float32Array(count);
+			for (let i = 0; i < count; i++) {
+				node.getMatrixAt(i, tmpMat4);
+				const x = tmpMat4.elements[12];
+				const y = tmpMat4.elements[13];
+				const z = tmpMat4.elements[14];
+				baseY[i] = y;
+				centerY[i] = nearestCenterlineY(x, y, z);
+			}
+			stretchInstanced.push({ mesh: node, baseY, centerY });
+			return;
+		}
+		if (node !== helixGroup && node.position.lengthSq() > 1e-6) {
+			seenStretchNodes.add(node);
+			tmpVec3.setFromMatrixPosition(node.matrixWorld);
+			helixGroup.worldToLocal(tmpVec3);
+			stretchNodes.push({
+				obj: node,
+				baseY: node.position.y,
+				centerY: nearestCenterlineY(tmpVec3.x, tmpVec3.y, tmpVec3.z),
+			});
+			// Don't recurse into positioned sub-groups (sticky notes, flipping panels, paper tabs) so their
+			// local animations stay completely intact.
+			return;
+		}
+		seenStretchNodes.add(node);
+		if (node instanceof THREE.Mesh) {
+			const geo = node.geometry;
+			const posAttr = geo.getAttribute('position');
+			if (posAttr instanceof THREE.BufferAttribute && !seenGeos.has(geo)) {
+				seenGeos.add(geo);
+				const count = posAttr.count;
+				const baseY = new Float32Array(count);
+				const centerY = new Float32Array(count);
+				for (let i = 0; i < count; i++) {
+					const x = posAttr.getX(i);
+					const y = posAttr.getY(i);
+					const z = posAttr.getZ(i);
+					baseY[i] = y;
+					centerY[i] = nearestCenterlineY(x, y, z);
+				}
+				stretchGeos.push({ geometry: geo, posAttr, baseY, centerY });
+			}
+		}
+		for (const child of node.children) {
+			collectStretchables(child);
+		}
+	};
+	helixGroup.updateMatrixWorld(true);
+	collectStretchables(helixGroup);
+
+	const staticEdgeBuf = (staticEdgeGeo.getAttribute('instanceStart') as THREE.InterleavedBufferAttribute).data;
+	const baseStaticEdgeArr = Float32Array.from(staticEdgeBuf.array);
+	const staticEdgeCenterY = new Float32Array(baseStaticEdgeArr.length / 3);
+	for (let i = 0, p = 0; i < baseStaticEdgeArr.length; i += 3, p++) {
+		staticEdgeCenterY[p] = nearestCenterlineY(
+			baseStaticEdgeArr[i],
+			baseStaticEdgeArr[i + 1],
+			baseStaticEdgeArr[i + 2],
+		);
+	}
+
+	const silE1 = new THREE.Vector3();
+	const silE2 = new THREE.Vector3();
+	const silNorm = new THREE.Vector3();
 	const silCamLocal = new THREE.Vector3();
 	const updateSilhouetteEdges = () => {
 		// The camera in the coil's own frame, which the All Projects turn moves.
@@ -2086,6 +2254,8 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 
 		let segCount = 0;
 		let hash = 17;
+		const segCenterY = data.segmentCenterY;
+		const stretched = spiralStretch > 1e-5;
 
 		for (let f = 0; f < 4; f++) {
 			const normals = data.quadNormals[f];
@@ -2093,12 +2263,26 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			const k0 = f;
 			const k1 = (f + 1) & 3;
 
+			const faceNormal = (i: number) => {
+				if (!stretched || i + 1 >= data.segments) return normals[i];
+				const r0 = data.segmentRings[i];
+				const r1 = data.segmentRings[i + 1];
+				const ddy = stretchOffsetY(segCenterY[i + 1], spiralStretch) - stretchOffsetY(segCenterY[i], spiralStretch);
+				silE1.subVectors(r0[k1], r0[k0]);
+				silE2.subVectors(r1[k0], r0[k0]);
+				silE2.y += ddy;
+				return silNorm.crossVectors(silE1, silE2);
+			};
+
 			viewVec.subVectors(camPos, centers[0]);
-			let prevFront = viewVec.dot(normals[0]) > 0;
+			viewVec.y -= stretchOffsetY(segCenterY[0], spiralStretch);
+			let prevFront = viewVec.dot(faceNormal(0)) > 0;
 
 			for (let i = 1; i < data.segments; i++) {
+				const dy = stretchOffsetY(segCenterY[i], spiralStretch);
 				viewVec.subVectors(camPos, centers[i]);
-				const currFront = viewVec.dot(normals[i]) > 0;
+				viewVec.y -= dy;
+				const currFront = viewVec.dot(faceNormal(i)) > 0;
 				if (currFront !== prevFront) {
 					hash = (hash * 31 + (f << 12) + i) | 0;
 					if (segCount < MAX_SIL_SEGMENTS) {
@@ -2106,10 +2290,10 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 						const b = data.segmentRings[i][k1];
 						const off = segCount * 6;
 						silPositions[off] = a.x;
-						silPositions[off + 1] = a.y;
+						silPositions[off + 1] = a.y + dy;
 						silPositions[off + 2] = a.z;
 						silPositions[off + 3] = b.x;
-						silPositions[off + 4] = b.y;
+						silPositions[off + 4] = b.y + dy;
 						silPositions[off + 5] = b.z;
 						segCount++;
 					}
@@ -2178,6 +2362,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			CAMERA_CONFIG.offsetY,
 		);
 		camera.updateMatrixWorld();
+		projectsShelfLenis?.resize();
 		syncProjectPortals();
 		stripeDivider.setScrollAngle(currentScrollAngle, camera, arrowsScrollActive);
 		placeEndingLabel();
@@ -2242,7 +2427,16 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		],
 		scrollToAngle,
 		maxScrollAngle,
-		{ onAllProjects: projectsViewEl ? openAllProjects : undefined, beforeJump: closeAllProjects },
+		{
+			onAllProjects: () => {
+				if (projectsViewEl) openAllProjects();
+				else setSpiralGapOpen(!spiralGapOpen);
+			},
+			beforeJump: () => {
+				closeAllProjects();
+				setSpiralGapOpen(false, false);
+			},
+		},
 	);
 	const updateSectionNav = () => sectionNav.update(currentScrollAngle);
 	updateSectionNav();
@@ -2256,8 +2450,12 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 	siteWordmarkEl?.addEventListener('click', onWordmarkClick);
 
 	const onWheel = (e: WheelEvent) => {
-		// The All Projects list scrolls natively; the coil isn't there to turn.
+		// The All Projects views scroll on their own (Lenis handles the shelf); the coil isn't there to turn.
 		if (allProjectsOpen) return;
+		if (spiralGapOpen) {
+			scheduleFrame();
+			return;
+		}
 		e.preventDefault();
 		let delta = e.deltaY;
 		if (e.deltaMode === WheelEvent.DOM_DELTA_LINE) delta *= 16;
@@ -2273,6 +2471,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			lastWheelTime = performance.now();
 			scrollHint.acknowledgeScroll(lastWheelTime);
 			sectionNav.cancelJump();
+			if (spiralGapTween) spiralGapTween.toAngle = null;
 		}
 		targetScrollAngle = nextAngle;
 		scheduleFrame();
@@ -2283,6 +2482,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 
 	let pointerDownPos: { x: number; y: number } | null = null;
 	let lastPointerPos: { x: number; y: number } | null = null;
+	let suppressHoverUntilMove: { x: number; y: number } | null = null;
 
 	const cursorPillEl = document.getElementById('cursor-pill');
 	const cursorBadgeEl =
@@ -2601,6 +2801,16 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			return;
 		}
 		if (e.buttons === 0) {
+			if (suppressHoverUntilMove) {
+				if (Number.isNaN(suppressHoverUntilMove.x)) {
+					suppressHoverUntilMove = { x: e.clientX, y: e.clientY };
+					return;
+				}
+				if (Math.hypot(e.clientX - suppressHoverUntilMove.x, e.clientY - suppressHoverUntilMove.y) <= 4) {
+					return;
+				}
+				suppressHoverUntilMove = null;
+			}
 			endingAnim.hover(e.clientX, e.clientY);
 			lastPointerPos = { x: e.clientX, y: e.clientY };
 			pendingHover = lastPointerPos;
@@ -2635,9 +2845,10 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			const clickArgs = [e.clientX, e.clientY, canvas, camera, occluders] as const;
 			if (e.button === 0 && fixedProjectId === null && ph4Footer?.hitTest(...clickArgs)) {
 				if (projectsViewEl) openAllProjects();
-				else ph4Footer.open();
+				else setSpiralGapOpen(!spiralGapOpen);
 				return;
 			}
+			if (spiralGapOpen || spiralStretch > 1e-3) return;
 			if (
 				!socialStickers.handleClick(...clickArgs) &&
 				!projectPortals.some(({ portal }) => portal.handleClick(...clickArgs)) &&
@@ -2719,6 +2930,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 	/** How far past the point where the coil clears the screen the turn carries on (its ease-out finishes off screen). */
 	const SCREW_OVERSHOOT = 1.04;
 	const easeInOutCubic = (u: number) => u < 0.5 ? 4 * u ** 3 : 1 - (-2 * u + 2) ** 3 / 2;
+	const easeOutCubic = (u: number) => 1 - (1 - u) ** 3;
 	// CSS cubic-bezier(0.32, 0, 0.18, 1): eases off the mark, then spends its back half slowing into place so the coil
 	// glides to rest rather than braking.
 	const easeSettle = (u: number) => {
@@ -2761,14 +2973,31 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 	let screwAngle = 0;
 	/** The turn under way: from one angle to another over a duration on its own easing; null when still. */
 	let screwTween: { from: number; to: number; start: number; ms: number; ease: (u: number) => number } | null = null;
-	const coilAway = () => screwAngle !== 0 || screwTween !== null;
+	const coilAway = () => screwAngle !== 0 || screwTween !== null || spiralGapOpen || spiralStretch > 1e-3;
+	const SPIRAL_STRETCH_OPEN = 1.16;
+	const SPIRAL_LIFT_TURNS = 1.02;
+	const SPIRAL_ANGLE_OFFSET = -0.40;
+	const SPIRAL_DOWN_BEND = 1.88;
+	const SPIRAL_GAP_MS = 650;
+	const turnPitch = COIL_CONFIG.height / COIL_CONFIG.turns;
+	const ph4BendStartY = topCenterY - (dvd2CenterAngle + SPIRAL_ANGLE_OFFSET) * pitchPerRad;
+	function stretchOffsetY(cy: number, stretch: number) {
+		if (stretch === 0) return 0;
+		const downTurns = Math.max(0, (ph4BendStartY - cy) / turnPitch);
+		return stretch * (cy - SPIRAL_DOWN_BEND * downTurns * downTurns);
+	}
+	function syncHelixY() {
+		const focusCenterY = topCenterY - currentScrollAngle * pitchPerRad;
+		// Lift as the coil stretches so the opened gap between the front turns sits centered in the viewport.
+		helixGroup.position.y = screwAngle * pitchPerRad - spiralStretch * (focusCenterY - turnPitch * SPIRAL_LIFT_TURNS);
+		helixGroup.updateMatrixWorld();
+	}
 	function setScrewAngle(angle: number) {
 		screwAngle = angle;
 		// The inverse of a camera scroll step: the camera turns by +angle about the axis and drops by angle * pitch, so the
 		// coil turns by -angle and rises.
 		helixGroup.rotation.y = -angle * scrollDirSign;
-		helixGroup.position.y = angle * pitchPerRad;
-		helixGroup.updateMatrixWorld();
+		syncHelixY();
 	}
 	/** The smallest forward turn that takes the coil's last turn off the top of the screen, found by bisection. */
 	function exitAngle() {
@@ -2831,12 +3060,196 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		updateSectionNav();
 		requestRender();
 	}
+	// Clicking "All Projects" while the in-page All Projects view is disabled stretches the entire coil's height
+	// uniformly (keeping ribbon height and length unchanged), widening the vertical gap between every turn equally.
+	let spiralGapTween: {
+		from: number;
+		to: number;
+		fromAngle: number;
+		toAngle: number | null;
+		start: number;
+		ms: number;
+		ease: (u: number) => number;
+	} | null = null;
+	function stepScrollAngleDirect(nextAngle: number) {
+		const step = nextAngle - currentScrollAngle;
+		if (Math.abs(step) <= 1e-7) return;
+		currentScrollAngle = nextAngle;
+		targetScrollAngle = nextAngle;
+		ghostClock += step * GHOST_SCROLL_SPEED;
+		const dyScroll = -step * pitchPerRad;
+		scrollOffset.subVectors(camera.position, controls.target);
+		scrollOffset.applyAxisAngle(Y_AXIS, step * scrollDirSign);
+		controls.target.y += dyScroll;
+		camera.position.copy(controls.target).add(scrollOffset);
+		camera.lookAt(controls.target);
+		updateSectionNav();
+		const workCardMorph = (center: number) => THREE.MathUtils.smoothstep(currentScrollAngle, center - 0.9, center + 0.06);
+		wordmarkWave.setScrollAngle(currentScrollAngle);
+		headlineDotMatrix.setScrollAngle(currentScrollAngle);
+		ph2Arrows.setJoinProgress(headlineDotMatrix.joinProgress);
+		if (headlineDotMatrix.showsArrows) {
+			headlineDotMatrix.syncMarquee(marqueeClock);
+		}
+		ph3Cards.setMorphs(workCardMorph(hackClubNav.angle), workCardMorph(purdueHackersNav.angle));
+	}
+	function setSpiralStretch(stretch: number) {
+		spiralStretch = stretch;
+		helixGroup.updateMatrixWorld(true);
+		collectStretchables(helixGroup);
+		for (const entry of stretchGeos) {
+			const { posAttr, baseY, centerY, geometry } = entry;
+			for (let i = 0; i < baseY.length; i++) {
+				posAttr.setY(i, baseY[i] + stretchOffsetY(centerY[i], stretch));
+			}
+			posAttr.needsUpdate = true;
+			geometry.computeBoundingSphere();
+		}
+		for (const entry of stretchInstanced) {
+			const { mesh, baseY, centerY } = entry;
+			const matArr = mesh.instanceMatrix.array as Float32Array;
+			for (let i = 0; i < baseY.length; i++) {
+				matArr[i * 16 + 13] = baseY[i] + stretchOffsetY(centerY[i], stretch);
+			}
+			mesh.instanceMatrix.needsUpdate = true;
+		}
+		for (const entry of stretchNodes) {
+			entry.obj.position.y = entry.baseY + stretchOffsetY(entry.centerY, stretch);
+		}
+		const flapTip = ph3Papers.getFlapTipPosition();
+		if (flapTip) {
+			ph3Papers.setFlapYOffset(stretchOffsetY(nearestCenterlineY(flapTip.x, flapTip.y, flapTip.z), stretch));
+		}
+		const edgeArr = staticEdgeBuf.array as Float32Array;
+		for (let i = 0, p = 0; i < edgeArr.length; i += 3, p++) {
+			edgeArr[i + 1] = baseStaticEdgeArr[i + 1] + stretchOffsetY(staticEdgeCenterY[p], stretch);
+		}
+		staticEdgeBuf.needsUpdate = true;
+		const endDownTurns = Math.max(0, (ph4BendStartY - endCapCenterY) / turnPitch);
+		const endSlopeScale = 1 + stretch * (1 + (2 * SPIRAL_DOWN_BEND * endDownTurns) / turnPitch);
+		ghostMaterial.uniforms.pitch.value = pitchPerRad * endSlopeScale;
+		const endOffsetY = stretchOffsetY(endCapCenterY, stretch);
+		ghost.position.y = endOffsetY;
+		ghostEdges.position.y = endOffsetY;
+		syncHelixY();
+		lastSilHash = -1;
+	}
+	let spiralReturnAngle: number | null = null;
+	const projectsShelfLenis =
+		projectsShelfEl && projectsShelfContentEl && !reducedMotion
+			? new Lenis({
+				wrapper: projectsShelfEl,
+				content: projectsShelfContentEl,
+				lerp: 0.16,
+				smoothWheel: true,
+				wheelMultiplier: 0.9,
+				autoRaf: false,
+			})
+			: null;
+	projectsShelfLenis?.stop();
+	function setSpiralGapOpen(open: boolean, restoreAngle = true) {
+		if (spiralGapOpen === open) return;
+		spiralGapOpen = open;
+		const target = open ? SPIRAL_STRETCH_OPEN : 0;
+		let targetAngle: number | null = null;
+		if (open) {
+			spiralReturnAngle = currentScrollAngle;
+			targetAngle = THREE.MathUtils.clamp(dvd2CenterAngle + SPIRAL_ANGLE_OFFSET, 0, maxScrollAngle);
+			targetScrollAngle = currentScrollAngle;
+		} else if (restoreAngle && spiralReturnAngle !== null) {
+			targetAngle = spiralReturnAngle;
+			spiralReturnAngle = null;
+			targetScrollAngle = currentScrollAngle;
+		} else {
+			spiralReturnAngle = null;
+		}
+		const angleDelta = targetAngle !== null ? Math.abs(targetAngle - currentScrollAngle) : 0;
+		const durationMs = THREE.MathUtils.clamp(SPIRAL_GAP_MS + angleDelta * 140, SPIRAL_GAP_MS, 1400);
+		if (reducedMotion) {
+			if (targetAngle !== null) stepScrollAngleDirect(targetAngle);
+			setSpiralStretch(target);
+			spiralGapTween = null;
+		} else {
+			spiralGapTween = {
+				from: spiralStretch,
+				to: target,
+				fromAngle: currentScrollAngle,
+				toAngle: targetAngle,
+				start: performance.now(),
+				ms: open ? durationMs : durationMs * 1.2,
+				ease: open ? easeSettle : easeOutCubic,
+			};
+		}
+		if (open) {
+			suppressHoverUntilMove = null;
+			updateCardPopover(null, true);
+			updateFixedProjectPopover(null);
+			ph4Portal.setHover(null);
+			updateCursorPill(null, 0, 0);
+			dvd2?.clearHover();
+			ph3Papers.clearHover();
+			ph6.clearHover();
+			ph4Footer?.setHover(false);
+			sectionNav.hold('projects', 'more');
+		} else {
+			// Require actual pointer movement before triggering bento/wordmark hovers after closing All Projects.
+			suppressHoverUntilMove = lastPointerPos ? { ...lastPointerPos } : { x: NaN, y: NaN };
+			pendingHover = null;
+			ph4Portal.setHover(null);
+			dvd2?.clearHover();
+			wordmarkWave.clearHover();
+			ph4Footer?.setHover(false);
+			updateCardPopover(null, true);
+			updateCursorPill(null, 0, 0);
+			sectionNav.release();
+		}
+		if (projectsShelfEl) {
+			projectsShelfEl.dataset.open = open ? 'true' : 'false';
+			projectsShelfEl.inert = !open;
+			if (open) {
+				projectsShelfEl.scrollTop = 0;
+				projectsShelfLenis?.resize();
+				projectsShelfLenis?.scrollTo(0, { immediate: true });
+				projectsShelfLenis?.start();
+			} else {
+				projectsShelfLenis?.stop();
+			}
+		}
+		ph4Footer?.setViewing(open);
+		updateSectionNav();
+		requestRender();
+	}
+	function updateSpiralGap(now: number) {
+		if (!spiralGapTween) return false;
+		const { from, to, fromAngle, toAngle, start, ms, ease } = spiralGapTween;
+		const u = ms > 0 ? THREE.MathUtils.clamp((now - start) / ms, 0, 1) : 1;
+		const eased = u >= 1 ? 1 : ease(u);
+		if (toAngle !== null) {
+			stepScrollAngleDirect(u >= 1 ? toAngle : fromAngle + (toAngle - fromAngle) * eased);
+		}
+		setSpiralStretch(u >= 1 ? to : from + (to - from) * eased);
+		if (lastPointerPos && !suppressHoverUntilMove) pendingHover = lastPointerPos;
+		if (u >= 1) spiralGapTween = null;
+		return true;
+	}
+	const onMoreProjectsClick = () => {
+		if (projectsViewEl) openAllProjects();
+		else setSpiralGapOpen(!spiralGapOpen);
+	};
 	if (projectsViewEl) {
 		projectsBackEl?.addEventListener('click', closeAllProjects);
-		moreProjectsLink?.addEventListener('click', openAllProjects);
 	}
+	const onProjectsShelfBackClick = (e: MouseEvent) => {
+		lastPointerPos = { x: e.clientX, y: e.clientY };
+		setSpiralGapOpen(false);
+	};
+	projectsShelfBackEl?.addEventListener('click', onProjectsShelfBackClick);
+	moreProjectsLink?.addEventListener('click', onMoreProjectsClick);
 	const onProjectsKey = (e: KeyboardEvent) => {
-		if (e.key === 'Escape' && allProjectsOpen) closeAllProjects();
+		if (e.key === 'Escape') {
+			if (allProjectsOpen) closeAllProjects();
+			if (spiralGapOpen) setSpiralGapOpen(false);
+		}
 	};
 	window.addEventListener('keydown', onProjectsKey);
 	function updateCoilScrew(now: number) {
@@ -2862,7 +3275,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			? 1 / 60
 			: Math.min((now - lastFrameTime) / 1000, 0.05);
 		lastFrameTime = now;
-		const diff = targetScrollAngle - currentScrollAngle;
+		const diff = spiralGapTween?.toAngle !== null && spiralGapTween !== null ? 0 : targetScrollAngle - currentScrollAngle;
 		let scrolledThisFrame = false;
 		let scrollRadPerSec = 0;
 		if (Math.abs(diff) > 1e-6) {
@@ -2888,6 +3301,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			controls.target.y += dyScroll;
 			camera.position.copy(controls.target).add(scrollOffset);
 			camera.lookAt(controls.target);
+			if (spiralStretch > 0) syncHelixY();
 			if (lastPointerPos) {
 				pendingHover = lastPointerPos;
 			}
@@ -2899,6 +3313,10 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			needsRender = true;
 		}
 		if (updateCoilScrew(now)) needsRender = true;
+		if (updateSpiralGap(now)) needsRender = true;
+		if (spiralGapOpen && projectsShelfLenis) {
+			projectsShelfLenis.raf(now);
+		}
 
 		if (needsRender) {
 			camera.updateMatrixWorld();
@@ -2959,6 +3377,8 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		ph6.setAlbumScroll((currentScrollAngle - (ph6AlbumFocusAngles[0] + ph6AlbumFocusAngles[1]) / 2) * RIBBON_PX_PER_RAD);
 		ph6.setWind(scrollRadPerSec);
 		if (ph6.update(dt)) needsRender = true;
+		dvd3.material.uniforms.uProgress.value = reducedMotion ? 1 :
+			THREE.MathUtils.inverseLerp(dvd3Start, dvd3End, currentScrollAngle);
 		ph7.setOnScreen(ph5OnScreen);
 		if (ph7.update(dt)) needsRender = true;
 		if (wordmarkWave.update(now, waveVisible)) needsRender = true;
@@ -2972,6 +3392,13 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		}
 		if (pendingHover && !stripeDivider.isHeld && !ph6.isBlockHeld) {
 			const hoverArgs = [pendingHover.x, pendingHover.y, canvas, camera, occluders] as const;
+			if (spiralGapOpen || spiralStretch > 1e-3) {
+				const footerHovered = ph4Footer?.hitTest(...hoverArgs) === true;
+				ph4Footer?.setHover(footerHovered);
+				updateCursorPill(null, pendingHover.x, pendingHover.y);
+				canvas.style.cursor = footerHovered ? 'pointer' : '';
+				pendingHover = null;
+			} else {
 			const stickerLabel = socialStickers.handlePointerMove(...hoverArgs);
 			const hoveredProject = stickerLabel === null
 				? projectPortals.find(({ portal }) => portal.hitTest(...hoverArgs)) ?? null
@@ -3030,6 +3457,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 					? 'pointer'
 					: '';
 			pendingHover = null;
+			}
 		}
 		if (popoverGliding && popoverVisible && cardPopoverEl) {
 			const dx = popoverTargetX - popoverCurrentX;
@@ -3216,11 +3644,37 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 				document.body.style.backgroundColor = '';
 			}
 			updateSilhouetteEdges();
+			if (frontCanvas && frontCtx && (spiralGapOpen || spiralStretch > 1e-3)) {
+				// Render only the near/front half of the coil (closer than the cylinder axis) onto the overlay canvas
+				// so the All Projects cards scroll inside the spiral: in front of the back half, behind the front half.
+				if (frontCanvas.width !== canvas.width || frontCanvas.height !== canvas.height) {
+					frontCanvas.width = canvas.width;
+					frontCanvas.height = canvas.height;
+				}
+				if (frontCanvas.style.display !== 'block') frontCanvas.style.display = 'block';
+				const savedFar = camera.far;
+				const savedBg = scene.background;
+				camera.far = Math.max(camera.near + 0.5, camera.position.distanceTo(controls.target) - 0.5);
+				camera.updateProjectionMatrix();
+				scene.background = null;
+				renderer.setClearColor(0x000000, 0);
+				renderer.render(scene, camera);
+				frontCtx.clearRect(0, 0, frontCanvas.width, frontCanvas.height);
+				frontCtx.drawImage(canvas, 0, 0);
+				camera.far = savedFar;
+				camera.updateProjectionMatrix();
+				scene.background = savedBg;
+				renderer.setClearColor(0xffffff, 1);
+			} else if (frontCanvas && frontCanvas.style.display !== 'none') {
+				frontCanvas.style.display = 'none';
+			}
 			renderer.render(scene, camera);
 		}
 		if (
 			controls.autoRotate ||
 			screwTween !== null ||
+			spiralGapTween !== null ||
+			(spiralGapOpen && projectsShelfLenis !== null && (projectsShelfLenis.isScrolling || Math.abs(projectsShelfLenis.velocity) > 0.01)) ||
 			arrowsScrollActive ||
 			Math.abs(targetScrollAngle - currentScrollAngle) > 1e-6 ||
 			popoverGliding ||
@@ -3317,11 +3771,18 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		ph5.dispose();
 		ph6.dispose();
 		ph7.dispose();
+		dvd3.geometry.dispose();
+		dvd3.material.uniforms.uTile.value.dispose();
+		dvd3.material.dispose();
 		ph4Portal.dispose();
 		ph4Popover.hide();
 		for (const { portal } of projectPortals) portal.dispose();
 		backsideOverlay.dispose();
 		staticEdges.geometry.dispose();
+		moreProjectsLink?.removeEventListener('click', onMoreProjectsClick);
+		projectsShelfBackEl?.removeEventListener('click', onProjectsShelfBackClick);
+		projectsShelfLenis?.destroy();
+		if (frontCanvas) frontCanvas.style.display = 'none';
 		silGeo.dispose();
 		outwardMaterial.dispose();
 		otherFacesMaterial.dispose();

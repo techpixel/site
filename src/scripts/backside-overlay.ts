@@ -234,7 +234,7 @@ function strokeInsetCard(
 // Builds a curved strip flush with the inner (-U) face of the spiral.
 // UV x=0 is the viewer's LEFT on the inner face (sEnd) and x=1 is the viewer's RIGHT (sStart),
 // matching the horizontal orientation of the Figma backside frames directly.
-function buildInnerRibbonStripGeometry(
+function buildRibbonStripGeometry(
 	sampler: OutwardSurfaceSampler,
 	startPx: number,
 	widthPx: number,
@@ -243,6 +243,7 @@ function buildInnerRibbonStripGeometry(
 	yBotWorld = -faceHeight * 0.5,
 	yTopWorld = faceHeight * 0.5,
 	surfaceEps = INNER_SURFACE_OFFSET_EPS,
+	outward = false,
 ): THREE.BufferGeometry {
 	const worldPerPx = faceHeight / RIBBON_HEIGHT_PX;
 	const sStart = startPx * worldPerPx;
@@ -263,7 +264,7 @@ function buildInnerRibbonStripGeometry(
 
 	if (span > 1e-4) {
 		const halfA = radialThickness * 0.5;
-		const innerOffset = -(halfA + surfaceEps);
+		const radialOffset = outward ? halfA + surfaceEps : -(halfA + surfaceEps);
 
 		const topPts: THREE.Vector3[] = [];
 		const botPts: THREE.Vector3[] = [];
@@ -278,10 +279,10 @@ function buildInnerRibbonStripGeometry(
 			const sample = sampler.sampleAtOutwardArc(s);
 			const base = sample.center
 				.clone()
-				.addScaledVector(sample.U, innerOffset);
+				.addScaledVector(sample.U, radialOffset);
 			topPts.push(base.clone().addScaledVector(sample.upDir, yTopWorld));
 			botPts.push(base.clone().addScaledVector(sample.upDir, yBotWorld));
-			// On the inner face, increasing s moves from viewer's right to viewer's left when forwardIsRight is true
+			// Keeping the same u direction on the outward face un-mirrors the horizontally flipped backside art so it reads forward.
 			uVals.push(forwardIsRight ? 1 - frac * uMax : frac * uMax);
 		}
 
@@ -300,6 +301,7 @@ function buildInnerRibbonStripGeometry(
 			uvs.push(ua, va, ub, vb, uc, vc);
 		};
 
+		const flipWinding = outward ? !forwardIsRight : forwardIsRight;
 		for (let i = 0; i < subdivisions; i++) {
 			const bl = botPts[i];
 			const br = botPts[i + 1];
@@ -308,8 +310,7 @@ function buildInnerRibbonStripGeometry(
 			const u0 = uVals[i];
 			const u1 = uVals[i + 1];
 
-			// Winding order opposite of outward face so FrontSide normals point inward (-U)
-			if (forwardIsRight) {
+			if (flipWinding) {
 				pushTri(br, u1, 0, bl, u0, 0, tl, u0, 1);
 				pushTri(br, u1, 0, tl, u0, 1, tr, u1, 1);
 			} else {
@@ -415,7 +416,7 @@ export class BacksideOverlay {
 				polygonOffsetUnits: 1,
 			});
 
-			const geometry = buildInnerRibbonStripGeometry(
+			const geometry = buildRibbonStripGeometry(
 				sampler,
 				startPx,
 				widthPx,
@@ -424,6 +425,7 @@ export class BacksideOverlay {
 				yBotWorld,
 				yTopWorld,
 				surfaceEps,
+				false,
 			);
 			const mesh = new THREE.Mesh(geometry, material);
 			this.group.add(mesh);
