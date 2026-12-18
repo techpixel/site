@@ -3,12 +3,11 @@ import { DVD2_SECTION_PX } from './dvd2-flipdots';
 import { PROJECT_MOSAIC_MASKS_GLSL, type ProjectMaskUniforms } from './horizons-mask';
 import { buildRibbonStripGeometry, RIBBON_HEIGHT_PX, type OutwardSurfaceSampler } from './ribbon-content';
 
-// One 4710px black ground strip holding Figma's PH5 (51:8078: a photo and a short bio), PH6 (165:1311: "Random
-// Favorite Things", sticky notes and the favourite album, in ph6.ts) and PH7 (165:1368: photo carousel, in ph7.ts),
-// end to end. Backside 91:9978 is painted by the backside overlay from the constants exported by ph5, ph6 and ph7.
+// Shared black strip for the bio, favourite things, photos and essays (PH5–PH8).
+export const PH8_FRAME = { x: 4710, width: 684 } as const;
 /** PH5 starts this far past the end of DVD2. */
 const GAP_AFTER_DVD2_PX = 8;
-export const PH5_SECTION_PX = { left: DVD2_SECTION_PX.left + DVD2_SECTION_PX.width + GAP_AFTER_DVD2_PX, width: 4710 } as const;
+export const PH5_SECTION_PX = { left: DVD2_SECTION_PX.left + DVD2_SECTION_PX.width + GAP_AFTER_DVD2_PX, width: PH8_FRAME.x + PH8_FRAME.width } as const;
 /** Figma's PH5 frame (51:8078): the photo and bio. The favourite things after it are Figma's PH6 (165:1311). */
 export const PH5_INTRO_WIDTH_PX = 853;
 
@@ -205,6 +204,28 @@ function drawPhoto(ctx: CanvasRenderingContext2D, photo: HTMLImageElement) {
 	ctx.restore();
 }
 
+// Figma 248:2481. The reverse follows PH7's outlined slots on white.
+export function paintPh8(ctx: CanvasRenderingContext2D, backside = false) {
+	ctx.save();
+	ctx.translate(PH8_FRAME.x + 16, 16);
+	const color = backside ? BLACK : '#fff';
+	drawTextBlock(ctx, { x: 0, top: 0, width: 320, color, paras: [line(20, 'Essays')] });
+	ctx.fillStyle = '#1c1c1c';
+	ctx.strokeStyle = BLACK;
+	ctx.lineWidth = 4;
+	for (const x of [0, 332]) {
+		for (const y of [35, 84, 133]) {
+			if (backside) ctx.strokeRect(x + 2, y + 2, 316, 31);
+			else ctx.fillRect(x, y, 320, 35);
+		}
+	}
+	drawTextBlock(ctx, {
+		x: 8, middle: 35 + 35 / 2, width: 304, color,
+		paras: [{ ...line(16, 'Coming soon'), family: '"Luminator 4X7"', weight: 400 }],
+	});
+	ctx.restore();
+}
+
 export class Ph5Overlay {
 	readonly mesh: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
 	private readonly canvas = document.createElement('canvas');
@@ -259,6 +280,7 @@ export class Ph5Overlay {
 				this.photo = image;
 			}),
 			document.fonts.load(`500 14px "${FONT_FAMILY}"`).catch(() => []),
+			document.fonts.load('16px "Luminator 4X7"').catch(() => []),
 		]).then(() => {
 			if (this.disposed) return;
 			this.paintStrip();
@@ -266,7 +288,7 @@ export class Ph5Overlay {
 		});
 	}
 
-	/** The black ground strip for PH5–PH7, with PH5's photo and bio painted onto it. */
+	/** The black ground strip for PH5–PH8, with the bio and essays painted onto it. */
 	private paintStrip() {
 		const { ctx } = this;
 		ctx.setTransform(TEXTURE_SCALE, 0, 0, TEXTURE_SCALE, 0, 0);
@@ -274,6 +296,7 @@ export class Ph5Overlay {
 		ctx.fillRect(0, 0, PH5_SECTION_PX.width, RIBBON_HEIGHT_PX);
 		if (this.photo) drawPhoto(ctx, this.photo);
 		drawTextBlock(ctx, PH5_BIO);
+		paintPh8(ctx);
 		this.texture.needsUpdate = true;
 	}
 

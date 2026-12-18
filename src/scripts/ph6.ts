@@ -10,6 +10,7 @@ import {
 	line,
 	loadImage,
 	PH5_SECTION_PX,
+	PH8_FRAME,
 	type TextBlock,
 } from './ph5';
 import { buildRibbonStripGeometry, RIBBON_HEIGHT_PX, type OutwardSurfaceSampler } from './ribbon-content';
@@ -85,7 +86,7 @@ const TITLE_BARS_END = PH6_LEFT_PX + 2155;
  * cover) crossed by moving stripes of unlit LEDs. */
 const TITLE_BLOCK = { x: PH6_LEFT_PX + 2766, w: 101 } as const;
 // PH7's 101 × 184 stripe block (Figma 234:1312) uses the same LEDs with 8px vertical margins.
-const PH7_BLOCK_X = PH5_SECTION_PX.width - 16 - TITLE_BLOCK.w;
+const PH7_BLOCK_X = PH8_FRAME.x - 16 - TITLE_BLOCK.w;
 const PH7_BLOCK_SCALE_Y = TITLE_BOX.h / (RIBBON_HEIGHT_PX - 2 * TITLE_GRID_TOP);
 // The block's stripes are the main site's sidebar stripes (Sidebar.astro): 45° bands on a 43.5px tile, lit where
 // (x + y - phase) mod TILE falls under LIT, drifting a tile every 2.5s. They can be grabbed and flung with the same heavy

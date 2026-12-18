@@ -17,8 +17,8 @@ import { PJ3_LEFT_PX, PJ3_WIDTH_PX } from './pj3-bloom';
 import { PH4_SECTION_PX } from './ph4-bento';
 import { PH4_FOOTER_PX } from './ph4-footer';
 import { DVD2_BACKSIDE_SWATCHES, DVD2_GRID, DVD2_SECTION_PX, DVD2_SWATCH_X } from './dvd2-flipdots';
-import { DVD3_SECTION_PX, paintDvd3Backside } from './dvd3';
-import { drawTextBlock, loadImage as loadPh5Image, PH5_BIO, PH5_INTRO_WIDTH_PX, PH5_PHOTO, PH5_SECTION_PX } from './ph5';
+import { dvd3SectionPx, paintDvd3Backside } from './dvd3';
+import { drawTextBlock, loadImage as loadPh5Image, paintPh8, PH5_BIO, PH5_INTRO_WIDTH_PX, PH5_PHOTO, PH5_SECTION_PX } from './ph5';
 import { paintPh6Backside, PH6_BACKSIDE_CODE_URL } from './ph6';
 import { paintPh7Backside } from './ph7';
 import { PJ4_LEFT_PX, PJ4_WIDTH_PX } from './pj4-warp';
@@ -448,7 +448,8 @@ export class BacksideOverlay {
 		this.ph4 = makeSection(PH4_SECTION_PX.left, PH4_SECTION_PX.width);
 		this.dvd2 = makeSection(DVD2_SECTION_PX.left, DVD2_SECTION_PX.width);
 		this.ph5 = makeSection(PH5_SECTION_PX.left, PH5_SECTION_PX.width);
-		this.dvd3 = makeSection(DVD3_SECTION_PX.left, DVD3_SECTION_PX.width);
+		const dvd3 = dvd3SectionPx(sampler, faceHeight);
+		this.dvd3 = makeSection(dvd3.left, dvd3.width);
 		this.workHeader = makeSection(
 			PH3_SECTION_PX.left,
 			PH3_SECTION_PX.right - PH3_SECTION_PX.left,
@@ -612,13 +613,14 @@ export class BacksideOverlay {
 		if (fontsReady) paintPh6Backside(ctx, code);
 		// PH7 (Figma 205:153): the three headings and the slots' outlines.
 		if (fontsReady) paintPh7Backside(ctx);
+		paintPh8(ctx, true);
 		ctx.restore();
 		strokeInsetCard(ctx, widthPx - PH5_PHOTO.x - PH5_PHOTO.size, PH5_PHOTO.y, PH5_PHOTO.size, PH5_PHOTO.size, PH5_PHOTO.radius, 4);
 		ctx.restore();
 		texture.needsUpdate = true;
 	}
 
-	// Figma 244:1985 (DVD3 backside): mirrored quote and monochrome chevron stripes.
+	// Figma 244:1985 (DVD3 backside): mirrored monochrome chevron stripes.
 	private paintDvd3() {
 		const { canvas, texture, widthPx, heightPx } = this.dvd3;
 		const ctx = canvas.getContext('2d');
@@ -630,7 +632,7 @@ export class BacksideOverlay {
 		ctx.save();
 		ctx.translate(widthPx, 0);
 		ctx.scale(-1, 1);
-		paintDvd3Backside(ctx);
+		paintDvd3Backside(ctx, widthPx);
 		ctx.restore();
 		ctx.restore();
 		texture.needsUpdate = true;
@@ -641,12 +643,11 @@ export class BacksideOverlay {
 			loadPh5Image(PH6_BACKSIDE_CODE_URL),
 			document.fonts.load(`48px "${LUMINATOR_FONT_FAMILY}"`, 'RANDOM').catch(() => []),
 			document.fonts.load('16px "Luminator 4X7"').catch(() => []),
-			// PH5's bio and DVD3's backside text draw in the "Allo About" cut.
+			// PH5's bio and PH8's heading draw in the "Allo About" cut.
 			document.fonts.load('500 14px "Allo About"').catch(() => []),
 		]);
 		if (this.disposed) return;
 		this.paintPh5(code, true);
-		this.paintDvd3();
 		this.onUpdate?.();
 	}
 

@@ -3,27 +3,30 @@ import gapUrl from '../assets/dvd3-gap.png?url';
 import tipUrl from '../assets/dvd3-tip.png?url';
 import { TRICOLOR_CHEVRON } from './dot-matrix';
 import { PROJECT_MOSAIC_MASKS_GLSL, type ProjectMaskUniforms } from './horizons-mask';
-import { FONT_FAMILY, PH5_SECTION_PX } from './ph5';
+import { PH5_SECTION_PX } from './ph5';
 import { buildRibbonStripGeometry, RIBBON_HEIGHT_PX, type OutwardSurfaceSampler } from './ribbon-content';
 import { WORDMARK_PALETTE } from './wordmark-wave';
 
-// PH5's strip includes PH6 and PH7. DVD3 (Figma 241:1853) follows its trailing LEDs.
-export const DVD3_SECTION_PX = {
-	left: PH5_SECTION_PX.left + PH5_SECTION_PX.width,
-	width: 2558,
-} as const;
+// DVD3 (Figma 241:1853) fills the remaining arc after PH8.
+export function dvd3SectionPx(sampler: OutwardSurfaceSampler, faceHeight: number) {
+	const left = PH5_SECTION_PX.left + PH5_SECTION_PX.width;
+	const end = sampler.totalOutwardLength * RIBBON_HEIGHT_PX / faceHeight;
+	return { left, width: end - left };
+}
 
 export interface Dvd3ColorSource {
 	uDrift: THREE.IUniform<number>;
 	uPalette: THREE.IUniform<THREE.Vector3[]>;
 }
 
-const STRIPE_PITCH_PX = 176 / (8 + 10 / 16);
+const STRIPE_MARGIN_PX = 12;
+const STRIPE_HEIGHT_PX = RIBBON_HEIGHT_PX - 2 * STRIPE_MARGIN_PX;
+const STRIPE_PITCH_PX = STRIPE_HEIGHT_PX / (8 + 10 / 16);
 const STRIPE = {
-	left: 330,
-	top: 12,
-	width: 2212,
-	height: 176,
+	left: 16,
+	top: STRIPE_MARGIN_PX,
+	rightMargin: STRIPE_MARGIN_PX,
+	height: STRIPE_HEIGHT_PX,
 	rows: 9,
 	pitch: STRIPE_PITCH_PX,
 	barHeight: (STRIPE_PITCH_PX * 10) / 16,
@@ -34,70 +37,13 @@ const STRIPE = {
 	backsideDepth: 115,
 } as const;
 
-// Figma 244:1963: 24px/0.8 Allo Variable Bold (opsz 32, ROND 14), x=16, y=44..156 (112px tall).
-const QUOTE_FONT = `700 24px "${FONT_FAMILY}", "Allo", sans-serif`;
-const QUOTE_FONT_LOAD = `500 24px "${FONT_FAMILY}"`;
-const QUOTE_LINE_HEIGHT_PX = 24 * 0.8;
-const QUOTE_MUTED = '#999999';
-const QUOTE_LINES: readonly { text: string; accent?: boolean }[] = [
-	{ text: 'random' },
-	{ text: 'thoughtful things' },
-	{ text: 'in text form' },
-	{ text: 'blogs', accent: true },
-	{ text: '' },
-	{ text: 'coming 2027', accent: true },
-];
-const QUOTE_BOX = { width: 235, top: 24, height: 152, scale: 4 } as const;
-
-function drawQuote(ctx: CanvasRenderingContext2D, centerY: number, accentColor: string) {
-	ctx.font = QUOTE_FONT;
-	ctx.textAlign = 'left';
-	ctx.textBaseline = 'alphabetic';
-	const cap = ctx.measureText('H').actualBoundingBoxAscent;
-	const totalSpan = (QUOTE_LINES.length - 1) * QUOTE_LINE_HEIGHT_PX + cap;
-	const firstBaseline = centerY - totalSpan * 0.5 + cap;
-	for (let i = 0; i < QUOTE_LINES.length; i++) {
-		const { text, accent } = QUOTE_LINES[i];
-		if (!text) continue;
-		ctx.fillStyle = accent ? accentColor : QUOTE_MUTED;
-		ctx.fillText(text, 16, firstBaseline + i * QUOTE_LINE_HEIGHT_PX);
-	}
-}
-
-function createQuoteTexture(requestRender: () => void): THREE.CanvasTexture {
-	const canvas = document.createElement('canvas');
-	canvas.width = QUOTE_BOX.width * QUOTE_BOX.scale;
-	canvas.height = QUOTE_BOX.height * QUOTE_BOX.scale;
-	const texture = new THREE.CanvasTexture(canvas);
-	texture.anisotropy = 8;
-
-	const paint = () => {
-		const ctx = canvas.getContext('2d');
-		if (!ctx) return;
-		ctx.setTransform(QUOTE_BOX.scale, 0, 0, QUOTE_BOX.scale, 0, 0);
-		ctx.fillStyle = '#000000';
-		ctx.fillRect(0, 0, QUOTE_BOX.width, QUOTE_BOX.height);
-		drawQuote(ctx, RIBBON_HEIGHT_PX / 2 - QUOTE_BOX.top, '#ffffff');
-		texture.needsUpdate = true;
-	};
-
-	paint();
-	void document.fonts.load(QUOTE_FONT_LOAD).catch(() => []).then(() => {
-		paint();
-		requestRender();
-	});
-	return texture;
-}
-
 /**
  * Figma 244:1985 ("DVD3 Backside"): monochrome counterpart of DVD3, drawn in front coordinates
  * (caller mirrors horizontally onto the white backside strip).
  */
-export function paintDvd3Backside(ctx: CanvasRenderingContext2D) {
-	// Text block (244:1990): #999999 intro, #000000 "blogs" + "coming 2027".
-	drawQuote(ctx, RIBBON_HEIGHT_PX / 2, '#000000');
-
-	// 9 black horizontal stripes (Group 67: x=329..2004, y=12..188) with soft white/grey chevron borders.
+export function paintDvd3Backside(ctx: CanvasRenderingContext2D, width: number) {
+	const stripeWidth = width - STRIPE.left - STRIPE.rightMargin;
+	// 9 black horizontal stripes with soft white/grey chevron borders.
 	for (let row = 0; row < STRIPE.rows; row++) {
 		const y = STRIPE.top + row * STRIPE.pitch;
 		const wing = Math.abs(row - 4) / 4;
@@ -105,15 +51,15 @@ export function paintDvd3Backside(ctx: CanvasRenderingContext2D) {
 
 		ctx.save();
 		ctx.beginPath();
-		ctx.rect(STRIPE.left, y, STRIPE.width, STRIPE.barHeight);
+		ctx.rect(STRIPE.left, y, stripeWidth, STRIPE.barHeight);
 		ctx.clip();
 
 		ctx.fillStyle = '#000000';
-		ctx.fillRect(STRIPE.left, y, STRIPE.width, STRIPE.barHeight);
+		ctx.fillRect(STRIPE.left, y, stripeWidth, STRIPE.barHeight);
 
 		// Repeat the soft monochrome chevron borders along the stripe.
 		const firstCenter = -setback + STRIPE.arrowPitch * 0.5;
-		for (let k = -1; k <= Math.ceil(STRIPE.width / STRIPE.arrowPitch) + 1; k++) {
+		for (let k = -1; k <= Math.ceil(stripeWidth / STRIPE.arrowPitch) + 1; k++) {
 			const cx = STRIPE.left + firstCenter + k * STRIPE.arrowPitch;
 			// Leading (nose) border: crisper light grey/white; trailing border: softer mid-grey.
 			for (const [offset, halfW, alpha] of [
@@ -121,7 +67,7 @@ export function paintDvd3Backside(ctx: CanvasRenderingContext2D) {
 				[STRIPE.chevronHalfWidth, 16, 0.84],
 			] as const) {
 				const bx = cx + offset;
-				if (bx + halfW < STRIPE.left || bx - halfW > STRIPE.left + STRIPE.width) continue;
+				if (bx + halfW < STRIPE.left || bx - halfW > STRIPE.left + stripeWidth) continue;
 				const grad = ctx.createLinearGradient(bx - halfW, 0, bx + halfW, 0);
 				grad.addColorStop(0, 'rgba(255, 255, 255, 0)');
 				grad.addColorStop(0.5, `rgba(255, 255, 255, ${alpha})`);
@@ -142,10 +88,10 @@ export function createDvd3(
 	masks: ProjectMaskUniforms,
 	requestRender: () => void,
 ) {
-	const { left, width } = DVD3_SECTION_PX;
+	const { left, width } = dvd3SectionPx(sampler, height);
+	const stripeWidth = width - STRIPE.left - STRIPE.rightMargin;
 	const geometry = buildRibbonStripGeometry(sampler, left, width, thickness, height);
 	const loader = new THREE.TextureLoader();
-	const quoteTexture = createQuoteTexture(requestRender);
 	const material = new THREE.ShaderMaterial({
 		uniforms: {
 			...masks,
@@ -162,7 +108,6 @@ export function createDvd3(
 			uChevron: { value: TRICOLOR_CHEVRON.colors },
 			uTip: { value: loader.load(tipUrl, requestRender) },
 			uGap: { value: loader.load(gapUrl, requestRender) },
-			uQuote: { value: quoteTexture },
 		},
 		vertexShader: /* glsl */ `
 			varying vec2 vUv;
@@ -181,7 +126,6 @@ export function createDvd3(
 			uniform vec3 uChevron[3];
 			uniform sampler2D uTip;
 			uniform sampler2D uGap;
-			uniform sampler2D uQuote;
 			${PROJECT_MOSAIC_MASKS_GLSL}
 
 			// Figma 243:1874 is opaque. Recover the mask from the blue channel
@@ -198,13 +142,7 @@ export function createDvd3(
 				gl_FragColor = vec4(0., 0., 0., 1.);
 				vec2 px = vec2(vUv.x, 1. - vUv.y) * vec2(${width.toFixed(1)}, ${RIBBON_HEIGHT_PX.toFixed(1)});
 				vec2 p = px - vec2(${STRIPE.left.toFixed(1)}, ${STRIPE.top.toFixed(1)});
-				// Take derivatives before the quote branch so fwidth stays defined along the stripe's left edge.
 				vec2 dP = max(fwidth(p), vec2(0.001));
-				vec2 qUv = vec2(px.x / ${QUOTE_BOX.width.toFixed(1)}, 1. - (px.y - ${QUOTE_BOX.top.toFixed(1)}) / ${QUOTE_BOX.height.toFixed(1)});
-				if (qUv.x >= 0. && qUv.x <= 1. && qUv.y >= 0. && qUv.y <= 1.) {
-					gl_FragColor.rgb = texture2D(uQuote, qUv).rgb;
-					return;
-				}
 				const float pitch = ${STRIPE.height.toFixed(1)} / (8. + 10. / 16.);
 				const float halfStripe = pitch * 5. / 16.;
 				float row = clamp(floor((p.y - halfStripe) / pitch + 0.5), 0., ${(STRIPE.rows - 1).toFixed(1)});
@@ -216,7 +154,7 @@ export function createDvd3(
 				float wing = abs(row - 4.) / 4.;
 				float depth = mix(${STRIPE.depthStart.toFixed(1)}, ${STRIPE.depthEnd.toFixed(1)}, uScrollProgress);
 				float setback = (${STRIPE.depthStart.toFixed(1)} - depth * (1. - wing)) * pitch / 20.;
-				const float halfWidth = ${(STRIPE.width / 2).toFixed(1)};
+				const float halfWidth = ${(stripeWidth / 2).toFixed(1)};
 				vec2 edge = vec2(abs(p.x - halfWidth) - halfWidth, abs(dy) - halfStripe);
 				vec2 coverage = clamp(0.5 - edge / dP, 0., 1.);
 				// Each row advances one arrow spacing, starting 80 ms after the preceding row.

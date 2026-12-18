@@ -43,8 +43,7 @@ import { DVD2_HOLES_GLSL, DVD2_SECTION_PX, Dvd2FlipDotsOverlay } from './dvd2-fl
 import { PH5_INTRO_WIDTH_PX, PH5_SECTION_PX, Ph5Overlay } from './ph5';
 import { PH6_ALBUM_FOCUS_PX, Ph6Overlay } from './ph6';
 import { Ph7Overlay } from './ph7';
-import { createDvd3, DVD3_SECTION_PX } from './dvd3';
-import { createPhf } from './phf';
+import { createDvd3, dvd3SectionPx } from './dvd3';
 import { SectionNav } from './section-nav';
 import { PostSpiralLabel } from './dot-pixel-label';
 import { CHAR_LIFT, CHAR_SWIPE, DotPixelLabelAnimator } from './dot-pixel-label-animation';
@@ -1512,9 +1511,8 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		requestRender,
 	);
 	const dvd3 = createDvd3(data.outwardSampler, COIL_CONFIG.radialThickness, COIL_CONFIG.faceHeight, projectMaskUniforms, requestRender);
-	const phf = createPhf(data.outwardSampler, COIL_CONFIG.radialThickness, COIL_CONFIG.faceHeight, projectMaskUniforms, requestRender);
 	ph6.setDvd3Source({ uDrift: dvd3.material.uniforms.uDrift, uPalette: dvd3.material.uniforms.uPalette });
-	helixGroup.add(ph5.mesh, ph6.group, ph7.group, dvd3, phf.mesh);
+	helixGroup.add(ph5.mesh, ph6.group, ph7.group, dvd3);
 	const projectsHeader = new SectionHeaderOverlay(
 		{
 			label: 'PROJECTS',
@@ -2411,9 +2409,10 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		end: angleAtRibbonPosition(leftPx + widthPx),
 	});
 	// At the two reference views the near end of DVD3 is about 245 ribbon px from centre.
+	const dvd3Section = dvd3SectionPx(data.outwardSampler, COIL_CONFIG.faceHeight);
 	const dvd3LeadPx = 245;
-	const dvd3Span = ribbonSpan(DVD3_SECTION_PX.left - dvd3LeadPx, DVD3_SECTION_PX.width + 2 * dvd3LeadPx);
-	const dvd3RecolorEnd = angleAtRibbonPosition(DVD3_SECTION_PX.left + 120);
+	const dvd3Span = ribbonSpan(dvd3Section.left - dvd3LeadPx, dvd3Section.width + 2 * dvd3LeadPx);
+	const dvd3RecolorEnd = angleAtRibbonPosition(dvd3Section.left + 120);
 	const ph3Card = (id: string, leftInPh3: number) => ({
 		id,
 		angle: angleAtRibbonPosition(PH3_SECTION_PX.left + leftInPh3 + PH3_CARD_WIDTH_PX / 2),
@@ -2946,7 +2945,6 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 	let flipDotsVisible = false;
 	let ph5OnScreen = false;
 	let dvd3Visible = false;
-	let phfVisible = false;
 	// "View all projects" turns the coil the way scrolling forward does until its last turn has climbed out of the top of
 	// the screen; then the All Projects list (Figma 125:2) fades in. Scrolling orbits the camera and lowers it along the
 	// thread; here the coil itself turns and rises by the same pitch, so the spiral holds its shape while its ribbon runs
@@ -3378,7 +3376,6 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 				if (currentScrollAngle < flipDotsCenterAngle) flipDots.rearm();
 			}
 			dvd3Visible = frustum.intersectsObject(dvd3);
-			phfVisible = frustum.intersectsObject(phf.mesh);
 			ph5OnScreen = frustum.intersectsObject(ph5.mesh)
 				&& Math.abs(currentScrollAngle - ph5CenterAngle) < Math.PI / 2 + PH5_SECTION_PX.width / 2 / RIBBON_PX_PER_RAD;
 		}
@@ -3416,8 +3413,6 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			uCycle.value = (uCycle.value + elapsedSeconds / 4.5) % 6;
 			needsRender = true;
 		}
-		const animatePhf = phfVisible && !reducedMotion;
-		if (phf.update(dt, animatePhf)) needsRender = true;
 		ph7.setOnScreen(ph5OnScreen);
 		if (ph7.update(dt)) needsRender = true;
 		if (wordmarkWave.update(now, waveVisible)) needsRender = true;
@@ -3721,7 +3716,6 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			ph6.isAnimating ||
 			ph7.isAnimating ||
 			animateDvd3 ||
-			animatePhf ||
 			wordmarkWave.needsAnimation(waveVisible) ||
 			headlineDotMatrix.isAnimating ||
 			scrollHint.needsAnimation(waveVisible) ||
@@ -3816,9 +3810,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		dvd3.geometry.dispose();
 		dvd3.material.uniforms.uTip.value.dispose();
 		dvd3.material.uniforms.uGap.value.dispose();
-		dvd3.material.uniforms.uQuote.value.dispose();
 		dvd3.material.dispose();
-		phf.dispose();
 		ph4Portal.dispose();
 		ph4Popover.hide();
 		for (const { portal } of projectPortals) portal.dispose();
