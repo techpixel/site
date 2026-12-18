@@ -162,13 +162,14 @@ const FRAGMENT_SHADER = /* glsl */ `
 	}
 
 	vec3 thirdColor(float idx) {
-		if (idx < -0.5) return uBgColor;
+		if (idx < -0.5) return vec3(0.0);
 		if (idx < 0.5) return uColor1;
 		if (idx < 1.5) return uColor2;
 		return uColor3;
 	}
 
 	vec2 thirdOffset(float idx) {
+		if (idx < -0.5) return vec2(101.3, 89.7);
 		if (idx < 0.5) return vec2(0.0);
 		if (idx < 1.5) return vec2(31.7, 17.3);
 		return vec2(67.1, 53.9);
@@ -337,30 +338,22 @@ const FRAGMENT_SHADER = /* glsl */ `
 					backColor = thirdColor(uColorToIdx);
 					frontOff = thirdOffset(uColorFromIdx);
 					backOff = thirdOffset(uColorToIdx);
-					frontIsWhite = uColorFromIdx < -0.5;
-					backIsWhite = uColorToIdx < -0.5;
 				} else if (p <= 0.0001) {
 					frontColor = thirdColor(uColorFromIdx);
 					backColor = frontColor;
 					frontOff = thirdOffset(uColorFromIdx);
 					backOff = frontOff;
-					frontIsWhite = uColorFromIdx < -0.5;
-					backIsWhite = frontIsWhite;
 				} else {
 					frontColor = thirdColor(uColorToIdx);
 					backColor = frontColor;
 					frontOff = thirdOffset(uColorToIdx);
 					backOff = frontOff;
-					frontIsWhite = uColorToIdx < -0.5;
-					backIsWhite = frontIsWhite;
 				}
 			} else {
 				frontColor = thirdColor(uColorToIdx);
 				backColor = frontColor;
 				frontOff = thirdOffset(uColorToIdx);
 				backOff = frontOff;
-				frontIsWhite = uColorToIdx < -0.5;
-				backIsWhite = frontIsWhite;
 			}
 		}
 
@@ -368,11 +361,8 @@ const FRAGMENT_SHADER = /* glsl */ `
 		float frontShade;
 		float backShade;
 		if (inColorFlip) {
-			frontShade = frontIsWhite ? 0.0 : shadeForState(cellId, frontOff, totalState, edgeWeight);
-			backShade = backIsWhite ? 0.0 : shadeForState(cellId, backOff, totalState, edgeWeight);
-		} else if (frontIsWhite) {
-			frontShade = 0.0;
-			backShade = 0.0;
+			frontShade = shadeForState(cellId, frontOff, totalState, edgeWeight);
+			backShade = shadeForState(cellId, backOff, totalState, edgeWeight);
 		} else if (inGlimmerFlip || ambientTheta > 0.001) {
 			frontShade = shadeForState(cellId, frontOff, totalState - 1.0, edgeWeight);
 			backShade = shadeForState(cellId, backOff, totalState, edgeWeight);
@@ -527,8 +517,8 @@ export class CurvedBackground {
 	private glimmerClock = 0;
 	private glimmerTarget = 0;
 	private lastScrollProgress: number | null = null;
-	private colorFromIdx = 0;
-	private colorToIdx = 0;
+	private colorFromIdx = -1;
+	private colorToIdx = -1;
 	private colorFlipProgress = 1;
 	private colorSweepMode = 1;
 	private colorInitialized = false;
@@ -568,8 +558,8 @@ export class CurvedBackground {
 				uVariation: { value: 1 },
 				uContrast: { value: 1 },
 				uSeed: { value: 42 },
-				uColorFromIdx: { value: 0 },
-				uColorToIdx: { value: 0 },
+				uColorFromIdx: { value: -1 },
+				uColorToIdx: { value: -1 },
 				uColorFlip: { value: 1 },
 				uColorSweepMode: { value: 1 },
 				uHandBands: { value: new Float32Array(HAND_BANDS) },
@@ -759,7 +749,7 @@ export class CurvedBackground {
 		this.lastScrollProgress = clampedScroll;
 
 		// Split scroll into 4ths:
-		//   1st fourth (0..0.25): tied live to PH1 wordmark animation (-1 white, 0 Pink, 1 Peach -> slot 2, 2 Slate Blue -> slot 1)
+		//   1st fourth (0..0.25): tied live to PH1 wordmark animation (-1 black, 0 Pink, 1 Peach -> slot 2, 2 Slate Blue -> slot 1)
 		//   2nd fourth (0.25..0.50): fixed Color 1 (Pink)
 		//   3rd fourth (0.50..0.75): fixed Color 2 (Slate Blue)
 		//   4th fourth (0.75..1.00): fixed Color 3 (Peach)
