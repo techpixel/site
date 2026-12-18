@@ -23,13 +23,13 @@ export const PH7_LEFT_PX = PH6_LEFT_PX + PH6_WIDTH_PX;
 const PH7_FRAME = { x: PH7_LEFT_PX + 24, y: 16, w: 856, h: 168 } as const;
 const PH7_HEADING_TEXT = 'Random Photos of';
 const PH7_WORDS = ['Friends', 'Food', 'Cities'] as const;
-/** The heading, with the word one space after "of". */
-const ph7Heading = (word: string): TextBlock => ({
+/** The heading, with an optional word one space after "of". */
+const ph7Heading = (word?: string): TextBlock => ({
 	x: PH7_FRAME.x,
 	top: PH7_FRAME.y,
 	width: 400,
 	color: '#fff',
-	paras: [line(20, `${PH7_HEADING_TEXT} ${word}`)],
+	paras: [line(20, word ? `${PH7_HEADING_TEXT} ${word}` : PH7_HEADING_TEXT)],
 });
 // The slots hang 32px under the heading's top and fill the frame's width, 8px apart.
 const PH7_SLOTS = { x: PH7_FRAME.x, y: PH7_FRAME.y + 32, size: 136, pitch: 144, count: 6, radius: 9.739 } as const;
@@ -78,13 +78,17 @@ function drawPh7Tile(ctx: CanvasRenderingContext2D, x: number, y: number, set: n
 	ctx.restore();
 }
 
-// PH7's backside (Figma 205:153): all three headings stacked in black, 42px apart, and the six slots outlined in 4px
-// black, on white.
-const PH7_BACK_LINE_PITCH = 42;
+// PH7's backside (Figma 205:153): "Random Photos of" in black followed by a #999 block where the cycling word sits,
+// and the six slots outlined in 4px black, on white.
+const PH7_BACK_WORD_BAR = { gap: 6, width: 100, height: 24, color: '#999999' } as const;
 const PH7_BACK_BORDER = 4;
 /** Paints PH7's backside, in section px and unmirrored, over a white ground. */
 export function paintPh7Backside(ctx: CanvasRenderingContext2D) {
-	PH7_WORDS.forEach((word, i) => drawTextBlock(ctx, { ...ph7Heading(word), top: PH7_FRAME.y + i * PH7_BACK_LINE_PITCH }, '#000000'));
+	drawTextBlock(ctx, ph7Heading(), '#000000');
+	ctx.font = PH7_FONT;
+	const barX = PH7_FRAME.x + ctx.measureText(PH7_HEADING_TEXT).width + PH7_BACK_WORD_BAR.gap;
+	ctx.fillStyle = PH7_BACK_WORD_BAR.color;
+	ctx.fillRect(barX, PH7_FRAME.y, PH7_BACK_WORD_BAR.width, PH7_BACK_WORD_BAR.height);
 	const { x, y, size, pitch, count, radius } = PH7_SLOTS;
 	const inset = PH7_BACK_BORDER / 2;
 	ctx.strokeStyle = '#000000';

@@ -611,7 +611,7 @@ export class BacksideOverlay {
 		drawTextBlock(ctx, PH5_BIO, '#000000');
 		// PH6 (Figma 166:1544): the favourite things frozen mid-morph and the album panel, in black.
 		if (fontsReady) paintPh6Backside(ctx, code);
-		// PH7 (Figma 205:153): the three headings and the slots' outlines.
+		// PH7 (Figma 205:153): "Random Photos of" with the grey word block, and the slots' outlines.
 		if (fontsReady) paintPh7Backside(ctx);
 		paintPh8(ctx, true);
 		ctx.restore();
