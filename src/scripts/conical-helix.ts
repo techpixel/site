@@ -47,6 +47,7 @@ import { createDvd3, dvd3SectionPx } from './dvd3';
 import { SectionNav } from './section-nav';
 import { PostSpiralLabel } from './dot-pixel-label';
 import { CHAR_LIFT, CHAR_SWIPE, DotPixelLabelAnimator } from './dot-pixel-label-animation';
+import { CurvedBackground } from './curved-background';
 
 // The section nav's "About" lands with this much of PH5 (its photo and bio) past the front of the coil.
 const PH5_INTRO_FOCUS_PX = 650;
@@ -1142,6 +1143,9 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 	helixGroup.add(ghostEdges);
 	let ghostVisible = false;
 	let ghostClock = 0;
+	const curvedBackground = new CurvedBackground();
+	curvedBackground.syncCamera(camera, controls.target);
+	scene.add(curvedBackground.mesh);
 
 	// All visible project masks cut through the spiral and preserve its wireframe.
 	const projectMaskUniforms = createProjectMaskUniforms();
@@ -2341,6 +2345,13 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 	const handSlideStartAngle = flipDotsSectionStartAngle - 0.6;
 	const handSnapStartAngle = spiralEndAngle - 0.25;
 	const handSlideEndAngle = handSnapStartAngle;
+	// Leave the upper rows for the first quarter of the scroll after the spiral.
+	const dotClearEndAngle = spiralEndAngle + POST_SPIRAL_SCROLL * 0.25;
+	const dotClearAtAngle = (angle: number) => {
+		const rise = THREE.MathUtils.clamp(THREE.MathUtils.inverseLerp(handSlideStartAngle, spiralEndAngle, angle), 0, 1);
+		const tail = THREE.MathUtils.clamp(THREE.MathUtils.inverseLerp(spiralEndAngle, dotClearEndAngle, angle), 0, 1);
+		return 0.8 * rise * (1.5 - 0.5 * rise) + 0.2 * tail;
+	};
 	// Scroll angle -> hand frame, linear between these keys. The turn runs almost to the spiral's end: the hand comes
 	// round to face you, two fingers up and apart (frame 22), just before it; the rest of it and the close-in on the
 	// snap (28 -> 34) play out past the spiral.
@@ -3416,6 +3427,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		ph7.setOnScreen(ph5OnScreen);
 		if (ph7.update(dt)) needsRender = true;
 		if (wordmarkWave.update(now, waveVisible)) needsRender = true;
+		if (curvedBackground.update(dt)) needsRender = true;
 		syncWordmarkClip();
 
 		const scrollActive = scrolledThisFrame && now - lastWheelTime < 150;
@@ -3679,6 +3691,13 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 				document.body.style.backgroundColor = '';
 			}
 			updateSilhouetteEdges();
+			curvedBackground.syncCamera(
+				camera,
+				controls.target,
+				currentScrollAngle / Math.max(0.001, spiralEndAngle),
+				dotClearAtAngle(currentScrollAngle),
+				wordmarkWave.activePaletteIndex,
+			);
 			if (frontCanvas && frontCtx && (spiralGapOpen || spiralStretch > 1e-3)) {
 				// Render only the near/front half of the coil (closer than the cylinder axis) onto the overlay canvas
 				// so the All Projects cards scroll inside the spiral: in front of the back half, behind the front half.
@@ -3689,9 +3708,11 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 				if (frontCanvas.style.display !== 'block') frontCanvas.style.display = 'block';
 				const savedFar = camera.far;
 				const savedBg = scene.background;
+				const savedCurvedBgVisible = curvedBackground.mesh.visible;
 				camera.far = Math.max(camera.near + 0.5, camera.position.distanceTo(controls.target) - 0.5);
 				camera.updateProjectionMatrix();
 				scene.background = null;
+				curvedBackground.mesh.visible = false;
 				renderer.setClearColor(0x000000, 0);
 				renderer.render(scene, camera);
 				frontCtx.clearRect(0, 0, frontCanvas.width, frontCanvas.height);
@@ -3699,6 +3720,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 				camera.far = savedFar;
 				camera.updateProjectionMatrix();
 				scene.background = savedBg;
+				curvedBackground.mesh.visible = savedCurvedBgVisible;
 				renderer.setClearColor(0xffffff, 1);
 			} else if (frontCanvas && frontCanvas.style.display !== 'none') {
 				frontCanvas.style.display = 'none';
@@ -3731,7 +3753,8 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			stripeDivider.needsAnimation(stripesVisible) ||
 			animateDvd2Button ||
 			flipDots.isAnimating ||
-			pj1Horizons.needsAnimation()
+			pj1Horizons.needsAnimation() ||
+			curvedBackground.isAnimating
 		) {
 			scheduleFrame();
 		} else {
@@ -3825,6 +3848,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		otherFacesMaterial.dispose();
 		wireframeDepthMaterial.dispose();
 		edgeMaterial.dispose();
+		curvedBackground.dispose();
 		renderer.dispose();
 	};
 }

@@ -627,6 +627,24 @@ export class WordmarkWaveOverlay {
 		return this.colorState;
 	}
 
+	/**
+	 * Active palette index for syncing external visuals to PH1's wordmark animation:
+	 * -1 during the initial white intro hold, then 0 (Pink) -> 1 (Peach) -> 2 (Slate Blue).
+	 */
+	get activePaletteIndex(): number {
+		const progress = this.material.uniforms.uDotProgress.value as number;
+		if (!this.introColorDone) {
+			return progress > 0.001 ? 0 : -1;
+		}
+		if (!this.scrollDrivingDots && this.dotPhase === 'morph' && progress > 0.001) {
+			return (this.colorIdx + 1) % PALETTE.length;
+		}
+		if (progress > 0.08) {
+			return (this.colorIdx + 1) % PALETTE.length;
+		}
+		return this.colorIdx;
+	}
+
 	private applyLayout() {
 		const targetCardWidth = THREE.MathUtils.lerp(
 			MORPH.endCardWidth,
