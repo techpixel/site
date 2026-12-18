@@ -1,6 +1,5 @@
 import * as THREE from 'three';
 import Lenis from 'lenis';
-import ghostPencilPathsUrl from '../assets/ghost-pencil-paths.png?url';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
@@ -68,75 +67,6 @@ const COIL_CONFIG: HelixConfig = {
 };
 
 const EDGE_WIDTH = 2;
-const GHOST_TURNS = 6;
-const GHOST_FPS = 8;
-/** The ghost's lines are drawn as square pixels this many CSS px across, on a fixed screen grid. */
-const GHOST_PIXEL_PX = 5;
-/** How thick the ghost's lines are, in those pixels; under 1, the line is mostly the quarter pixels. */
-const GHOST_LINE_PIXELS = 0.70;
-/** Grey of the ghost's pixels on the white page (1 = white). */
-const GHOST_INK = 0.95;
-/**
- * Shared by the ghost's marks and corner lines: the vertex shader passes down the stroke's centreline where the
- * fragment is (`vCenter`, `vNormal`) and its two ends with the way it runs there, all in device pixels. The fragment
- * shader draws a whole pixel when its centre sits on the line; one the line only clips splits into quarters and draws
- * just the quarters on the line (Figma PdAVebRef47ubEgGalRoZO 20:5309), so curves step in half pixels.
- */
-const GHOST_PIXEL_VARYINGS = 'varying vec2 vCenter, vNormal, vStart, vStartDir, vEnd, vEndDir;';
-const GHOST_PIXEL_VERTEX = /* glsl */ `
-	uniform vec2 viewport;
-	uniform float pixelRatio, pixelSize;
-	${GHOST_PIXEL_VARYINGS}
-
-	vec2 toPx(vec4 clip) {
-		return (clip.xy / clip.w * 0.5 + 0.5) * viewport * pixelRatio;
-	}
-
-	vec2 safeNormalize(vec2 v) {
-		return v / max(length(v), 0.000001);
-	}
-
-	// Places this vertex, widened past the line and its ends by a pixel-block so every block the line claims is
-	// fully covered, and hands the fragment shader the line's centre, normal and ends.
-	void placePixelStroke(vec4 clip, vec2 px, vec2 dir, vec2 startPx, vec2 startDir, vec2 endPx, vec2 endDir) {
-		float block = pixelSize * pixelRatio;
-		vCenter = px;
-		vNormal = vec2(-dir.y, dir.x);
-		vStart = startPx;
-		vStartDir = startDir;
-		vEnd = endPx;
-		vEndDir = endDir;
-		vec2 offset = vNormal * position.y * 1.5 * block + dir * block * (step(0.999, position.x) - step(position.x, 0.001));
-		gl_Position = clip;
-		gl_Position.xy += offset / (viewport * pixelRatio) * 2.0 * clip.w;
-	}
-`;
-const GHOST_PIXEL_FRAGMENT = /* glsl */ `
-	uniform float ink, opacity, pixelRatio, pixelSize, lineThickness;
-	${GHOST_PIXEL_VARYINGS}
-
-	void main() {
-		float block = pixelSize * pixelRatio;
-		float halfWidth = 0.5 * lineThickness * block;
-		vec2 c = (floor(gl_FragCoord.xy / block) + 0.5) * block;
-		// Whole pixel when a quarter pixel's reach from its centre stays inside the line; otherwise quarters.
-		if (abs(dot(c - vCenter, vNormal)) > halfWidth - 0.25 * block) {
-			float quarter = 0.5 * block;
-			c = (floor(gl_FragCoord.xy / quarter) + 0.5) * quarter;
-			if (abs(dot(c - vCenter, vNormal)) > halfWidth) discard;
-		}
-		if (dot(c - vStart, vStartDir) < 0.0 || dot(c - vEnd, vEndDir) > 0.0) discard;
-		gl_FragColor = vec4(vec3(ink), opacity);
-	}
-`;
-/** How far the pencil lines travel per radian scrolled; they only move while the coil scrolls. */
-const GHOST_SCROLL_SPEED = 1;
-/**
- * The ghost's corner lines are pencil strokes laid end to end, each this many radians long. GHOST_EDGE_PAD is the
- * off-screen run-up a stroke wraps through, so it must exceed the longest stroke.
- */
-const GHOST_EDGE_STROKE = [0.25, 0.5] as const;
-const GHOST_EDGE_PAD = 0.6;
 /** The coil draws at most this often (ms), and less often while another app has focus, so the tab doesn't hog the GPU. */
 const FRAME_MS = 1000 / 60;
 const UNFOCUSED_FRAME_MS = 1000 / 30;
@@ -168,8 +98,6 @@ export interface HelixConfig {
 }
 
 interface HelixMeshData {
-	ghostGeometry: THREE.BufferGeometry;
-	edgeGeometry: THREE.BufferGeometry;
 	outwardGeometry: THREE.BufferGeometry;
 	otherFacesGeometry: THREE.BufferGeometry;
 	outwardSampler: OutwardSurfaceSampler;
@@ -675,113 +603,7 @@ function buildConicalHelixData(cfg: HelixConfig): HelixMeshData {
 	otherFacesGeometry.computeVertexNormals();
 	const segmentCenterY = Float32Array.from(segmentCenterYList);
 
-	// Each strip starts in the end-cap plane. The shader carries it down the coil by
-	// rotating around Y and translating by the same pitch as the solid ribbon.
-	const travel = GHOST_TURNS * 2 * Math.PI;
-	const strokeStarts: number[] = [];
-	const strokeAxes: number[] = [];
-	const strokeMotions: number[] = [];
-	const strokeGaps: number[] = [];
-	// Every corner trails a pencil line (edgeGeometry below) pieced together from pencil strokes laid end to end.
-	// Only the outward face (corners 0–1) carries loose marks through its interior.
-	const edgeStarts: number[] = [];
-	const edgeAxes: number[] = [];
-	const edgeSpans: number[] = [];
-	const edgeCycle = travel + GHOST_EDGE_PAD;
-	for (let face = 0; face < 4; face++) {
-		const start = endRing[face];
-		const across = endRing[(face + 1) % 4].clone().sub(start);
-		const previousSide = endRing[(face + 3) % 4].clone().sub(start).normalize();
-		const nextSide = across.clone().normalize();
-		// Stroke lengths fill one wrap cycle exactly, so the chain stays seamless as it scrolls round.
-		const slots: number[] = [];
-		let filled = 0;
-		while (filled < edgeCycle) {
-			const slot = THREE.MathUtils.randFloat(...GHOST_EDGE_STROKE);
-			slots.push(slot);
-			filled += slot;
-		}
-		let slotStart = 0;
-		for (const slot of slots) {
-			const scaled = slot * edgeCycle / filled;
-			edgeStarts.push(start.x, start.y, start.z);
-			edgeAxes.push(nextSide.x, nextSide.y, nextSide.z);
-			// Where in the cycle it starts, its length (a hair over its slot, so the joins never gap), which of the
-			// straight pencil paths it draws, and a seed that staggers its boil.
-			edgeSpans.push(slotStart / edgeCycle, scaled * 1.02, Math.floor(Math.random() * 3), Math.floor(Math.random() * 2));
-			slotStart += scaled;
-		}
-		const rows = face === 0 ? 9 : 1;
-		for (let row = 1; row < rows; row++) {
-			const point = start.clone().addScaledVector(across, row / rows);
-			const radius = Math.hypot(point.x, point.z);
-			const count = Math.ceil(travel * radius / (faceHeight * 4.7));
-			const stride = travel / count;
-			const phase = Math.random();
-			const speed = THREE.MathUtils.randFloat(0.45, 1.25);
-			for (let bar = 0; bar < count; bar++) {
-				// Scatter in the ring's local coordinates so the loose bands follow the helix.
-				const alongFace = THREE.MathUtils.randFloat(-1, 1) * faceHeight * 0.17;
-				const inDepth = THREE.MathUtils.randFloat(-1, 1) * radialThickness * 0.16;
-				const origin = point.clone()
-					.addScaledVector(nextSide, alongFace)
-					.addScaledVector(previousSide, inDepth);
-				const offset = (bar + phase + THREE.MathUtils.randFloatSpread(0.6)) / count;
-				const length = stride * THREE.MathUtils.randFloat(0.16, 0.42);
-				strokeStarts.push(origin.x, origin.y, origin.z);
-				strokeAxes.push(nextSide.x, nextSide.y, nextSide.z);
-				strokeMotions.push(offset, speed, length, Math.floor(Math.random() * 10));
-				// Each bar starts a little past the ribbon's end cap; sqrt skews the gaps long, so few marks start close.
-				strokeGaps.push(faceHeight * (0.08 + 0.4 * Math.sqrt(Math.random())) / Math.hypot(origin.x, origin.z));
-			}
-		}
-	}
-	// A shared subdivided strip bends each bar around the coil in one instanced draw.
-	const ghostGeometry = new THREE.InstancedBufferGeometry();
-	const strip: number[] = [];
-	const indices: number[] = [];
-	for (let step = 0; step <= 32; step++) {
-		strip.push(step / 32, -1, 0, step / 32, 1, 0);
-		const n = step * 2;
-		if (step > 0) indices.push(n - 2, n - 1, n, n, n - 1, n + 1);
-	}
-	ghostGeometry.setAttribute('position', new THREE.Float32BufferAttribute(strip, 3));
-	ghostGeometry.setAttribute('strokeStart', new THREE.InstancedBufferAttribute(new Float32Array(strokeStarts), 3));
-	ghostGeometry.setAttribute('strokeAxis', new THREE.InstancedBufferAttribute(new Float32Array(strokeAxes), 3));
-	ghostGeometry.setAttribute('barMotion', new THREE.InstancedBufferAttribute(new Float32Array(strokeMotions), 4));
-	ghostGeometry.setAttribute('strokeGap', new THREE.InstancedBufferAttribute(new Float32Array(strokeGaps), 1));
-	ghostGeometry.setIndex(indices);
-	ghostGeometry.instanceCount = strokeStarts.length / 3;
-	const ghostDrop = height * GHOST_TURNS / turns;
-	const boundRadius = bottomRadius + halfA + halfB;
-	ghostGeometry.boundingBox = new THREE.Box3(
-		new THREE.Vector3(-boundRadius, bounds.min.y - boxCenter.y - ghostDrop, -boundRadius),
-		new THREE.Vector3(boundRadius, Math.max(...endRing.map(p => p.y)), boundRadius),
-	);
-	ghostGeometry.boundingSphere = ghostGeometry.boundingBox.getBoundingSphere(new THREE.Sphere());
-
-	// One strip per corner stroke, stepped finely enough to keep its curve round.
-	const edgeGeometry = new THREE.InstancedBufferGeometry();
-	const edgeSteps = 47;
-	const edgeStrip: number[] = [];
-	const edgeIndices: number[] = [];
-	for (let step = 0; step <= edgeSteps; step++) {
-		edgeStrip.push(step / edgeSteps, -1, 0, step / edgeSteps, 1, 0);
-		const n = step * 2;
-		if (step > 0) edgeIndices.push(n - 2, n - 1, n, n, n - 1, n + 1);
-	}
-	edgeGeometry.setAttribute('position', new THREE.Float32BufferAttribute(edgeStrip, 3));
-	edgeGeometry.setAttribute('strokeStart', new THREE.InstancedBufferAttribute(new Float32Array(edgeStarts), 3));
-	edgeGeometry.setAttribute('strokeAxis', new THREE.InstancedBufferAttribute(new Float32Array(edgeAxes), 3));
-	edgeGeometry.setAttribute('edgeSpan', new THREE.InstancedBufferAttribute(new Float32Array(edgeSpans), 4));
-	edgeGeometry.setIndex(edgeIndices);
-	edgeGeometry.instanceCount = edgeStarts.length / 3;
-	edgeGeometry.boundingBox = ghostGeometry.boundingBox.clone();
-	edgeGeometry.boundingSphere = ghostGeometry.boundingSphere.clone();
-
 	return {
-		ghostGeometry,
-		edgeGeometry,
 		outwardGeometry,
 		otherFacesGeometry,
 		outwardSampler,
@@ -997,152 +819,6 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 
 	const helixGroup = new THREE.Group();
 	scene.add(helixGroup);
-	// Each texture row stores a sampled centerline from Figma 170:2854.
-	const pencilPaths = new THREE.TextureLoader().load(ghostPencilPathsUrl, requestRender);
-	pencilPaths.flipY = false;
-	pencilPaths.generateMipmaps = false;
-	pencilPaths.minFilter = THREE.LinearFilter;
-	const ghostMaterial = new THREE.ShaderMaterial({
-		side: THREE.DoubleSide,
-		uniforms: {
-			paths: { value: pencilPaths },
-			ink: { value: GHOST_INK },
-			opacity: { value: 1 },
-			drawingFrame: { value: 0 },
-			viewport: { value: new THREE.Vector2(initialSize.width, initialSize.height) },
-			pixelRatio: { value: renderer.getPixelRatio() },
-			pixelSize: { value: GHOST_PIXEL_PX },
-			lineThickness: { value: GHOST_LINE_PIXELS },
-			time: { value: 0 },
-			travel: { value: GHOST_TURNS * 2 * Math.PI },
-			wrapPadding: { value: 3 * COIL_CONFIG.faceHeight / (COIL_CONFIG.radius - COIL_CONFIG.radialThickness / 2) },
-			direction: { value: COIL_CONFIG.reverse ? -1 : 1 },
-			pitch: { value: COIL_CONFIG.height / (2 * Math.PI * COIL_CONFIG.turns) },
-		},
-		vertexShader: `
-			attribute vec4 barMotion;
-			attribute float strokeGap;
-			attribute vec3 strokeStart, strokeAxis;
-			uniform sampler2D paths;
-			uniform float time, drawingFrame, travel, wrapPadding, direction, pitch;
-			${GHOST_PIXEL_VERTEX}
-
-			vec4 projectPoint(vec3 base, float along) {
-				float c = cos(direction * along), s = sin(direction * along);
-				vec3 p = vec3(c * base.x - s * base.z, base.y - pitch * along,
-				              s * base.x + c * base.z);
-				return projectionMatrix * modelViewMatrix * vec4(p, 1.0);
-			}
-
-			vec4 projectStroke(float u, float along, float path) {
-				vec2 uv = vec2((0.5 + 47.0 * u) / 48.0, (0.5 + path) / 10.0);
-				float bend = (texture2D(paths, uv).r - 0.5) * 0.16;
-				return projectPoint(strokeStart + strokeAxis * bend * barMotion.z * length(strokeStart.xz), along);
-			}
-
-			// The point t (0–1) along the mark, and the way the mark runs there, in device pixels.
-			void markAt(float t, float start, float path, out vec4 clip, out vec2 px, out vec2 dir) {
-				float lengthRad = barMotion.z;
-				float along = clamp(start + t * lengthRad, strokeGap, travel);
-				float u = (along - start) / lengthRad;
-				float du = u > 0.99 ? -0.01 : 0.01;
-				clip = projectStroke(u, along, path);
-				px = toPx(clip);
-				dir = safeNormalize(toPx(projectStroke(u + du, along + du * lengthRad, path)) - px) * sign(du);
-			}
-
-			void main() {
-				// A common wrap period preserves each row's spacing over time.
-				float cycle = travel + wrapPadding;
-				float start = mod(barMotion.x * cycle + time * barMotion.y, cycle) - wrapPadding;
-				// Wholly outside the drawn run (squashed to nothing by the clamps): skip it.
-				if (clamp(start + barMotion.z, strokeGap, travel) - clamp(start, strokeGap, travel) < 0.00001) {
-					gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
-					return;
-				}
-				float seed = fract((drawingFrame + barMotion.x) * 0.618034 + barMotion.y);
-				float pick = floor(5.0 * fract(seed * (seed + 17.17)));
-				float path = mod(drawingFrame + barMotion.w, 2.0) + 2.0 * pick;
-				vec4 clip, ignored;
-				vec2 px, dir, startPx, startDir, endPx, endDir;
-				markAt(position.x, start, path, clip, px, dir);
-				markAt(0.0, start, path, ignored, startPx, startDir);
-				markAt(1.0, start, path, ignored, endPx, endDir);
-				placePixelStroke(clip, px, dir, startPx, startDir, endPx, endDir);
-			}`,
-		fragmentShader: GHOST_PIXEL_FRAGMENT,
-		transparent: true,
-		depthWrite: false,
-	});
-	const ghost = new THREE.Mesh(data.ghostGeometry, ghostMaterial);
-	helixGroup.add(ghost);
-	// The four corner lines share the marks' uniforms (so they scroll and boil with them). Each is pencil strokes laid
-	// end to end, drawn from only the near-straight paths in the texture (rows 0, 1 and 8), each straightened so it
-	// starts and ends on the corner and the pieces join up into one continuous line.
-	const ghostEdgeMaterial = new THREE.ShaderMaterial({
-		side: THREE.DoubleSide,
-		uniforms: {
-			...ghostMaterial.uniforms,
-			faceHeight: { value: COIL_CONFIG.faceHeight },
-			edgeCycle: { value: GHOST_TURNS * 2 * Math.PI + GHOST_EDGE_PAD },
-		},
-		vertexShader: `
-			attribute vec3 strokeStart, strokeAxis;
-			attribute vec4 edgeSpan;
-			uniform sampler2D paths;
-			uniform float time, drawingFrame, travel, direction, pitch, faceHeight, edgeCycle;
-			${GHOST_PIXEL_VERTEX}
-
-			float pathAt(float u, float row) {
-				return texture2D(paths, vec2((0.5 + 47.0 * u) / 48.0, (0.5 + row) / 10.0)).r;
-			}
-
-			vec4 projectEdge(float along, float u, float row) {
-				// The path's chord is taken out so both ends sit on the corner, where the neighbouring strokes meet it.
-				float bend = pathAt(u, row) - mix(pathAt(0.0, row), pathAt(1.0, row), u);
-				vec3 base = strokeStart + strokeAxis * bend * 0.16 * edgeSpan.y * length(strokeStart.xz);
-				float c = cos(direction * along), s = sin(direction * along);
-				vec3 p = vec3(c * base.x - s * base.z, base.y - pitch * along, s * base.x + c * base.z);
-				return projectionMatrix * modelViewMatrix * vec4(p, 1.0);
-			}
-
-			// The point t (0–1) along the stroke, and the way the stroke runs there, in device pixels.
-			void strokeAt(float t, float start, float gap, float row, out vec4 clip, out vec2 px, out vec2 dir) {
-				float along = clamp(start + t * edgeSpan.y, gap, travel);
-				float u = (along - start) / edgeSpan.y;
-				float du = u > 0.99 ? -0.01 : 0.01;
-				clip = projectEdge(along, u, row);
-				px = toPx(clip);
-				dir = safeNormalize(toPx(projectEdge(along + du * edgeSpan.y, u + du, row)) - px) * sign(du);
-			}
-
-			void main() {
-				float gap = 0.1 * faceHeight / length(strokeStart.xz);
-				// The strokes ride down the coil as it scrolls, wrapping through an off-screen run-up before the end cap.
-				float start = mod(edgeSpan.x * edgeCycle + time * 0.85, edgeCycle) - (edgeCycle - travel);
-				// Wholly outside the drawn run (squashed to nothing by the clamps): skip it.
-				if (clamp(start + edgeSpan.y, gap, travel) - clamp(start, gap, travel) < 0.00001) {
-					gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
-					return;
-				}
-				// Each drawing frame steps to the next straight path, so the line boils like the marks.
-				float k = mod(edgeSpan.z + mod(drawingFrame + edgeSpan.w, 2.0), 3.0);
-				float row = k < 0.5 ? 0.0 : k < 1.5 ? 1.0 : 8.0;
-				vec4 clip, ignored;
-				vec2 px, dir, startPx, startDir, endPx, endDir;
-				strokeAt(position.x, start, gap, row, clip, px, dir);
-				strokeAt(0.0, start, gap, row, ignored, startPx, startDir);
-				strokeAt(1.0, start, gap, row, ignored, endPx, endDir);
-				placePixelStroke(clip, px, dir, startPx, startDir, endPx, endDir);
-			}`,
-		fragmentShader: ghostMaterial.fragmentShader,
-		transparent: true,
-		depthWrite: false,
-	});
-	const ghostEdges = new THREE.Mesh(data.edgeGeometry, ghostEdgeMaterial);
-	helixGroup.add(ghostEdges);
-	let ghostVisible = false;
-	let ghostClock = 0;
 	const curvedBackground = new CurvedBackground();
 	curvedBackground.syncCamera(camera, controls.target);
 	scene.add(curvedBackground.mesh);
@@ -1652,7 +1328,6 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		depthWrite: false,
 		uniforms: {
 			uCutoutMap: { value: handCutoutTex },
-			uPixelRatio: ghostMaterial.uniforms.pixelRatio,
 			// Two neighbouring sheet frames and the blend between them, so scrubbing glides instead of stepping.
 			uFrameA: { value: 0 },
 			uFrameB: { value: 0 },
@@ -1687,34 +1362,32 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			${HAND_SAMPLE_GLSL}
 			${SNAP_PIXEL_GLSL}
 
-			uniform float uPixelRatio;
-
-			float silhouette(vec2 uv) {
-				return smoothstep(0.32, 0.62, sampleHand(uv).a);
+			float cellOn(vec2 cell) {
+				if (cell.x < 0.0 || cell.y < 0.0 || cell.x >= uGrid.x || cell.y >= uGrid.y) return 0.0;
+				return step(0.36, sampleHand((cell + 0.5) / uGrid).a);
 			}
 
 			void main() {
 				vec2 gridPos = vUv * uGrid;
-				vec2 cellCenter = (floor(gridPos) + 0.5) / uGrid;
+				vec2 cell = floor(gridPos);
+				vec2 cellCenter = (cell + 0.5) / uGrid;
 				float dotMask = ledDotMask(gridPos, uMaxRadius);
 
-				// Trace the continuous cutout between dots. Expand it by 2 CSS pixels in screen space.
-				vec2 dx = dFdx(vUv) * (2.0 * uPixelRatio);
-				vec2 dy = dFdy(vUv) * (2.0 * uPixelRatio);
-				float fill = silhouette(vUv);
-				float outer = fill;
-				if (fill < 1.0) {
-					vec2 diagA = (dx + dy) * 0.70710678;
-					vec2 diagB = (dx - dy) * 0.70710678;
-					outer = max(outer, max(silhouette(vUv + dx), silhouette(vUv - dx)));
-					outer = max(outer, max(silhouette(vUv + dy), silhouette(vUv - dy)));
-					outer = max(outer, max(silhouette(vUv + diagA), silhouette(vUv - diagA)));
-					outer = max(outer, max(silhouette(vUv + diagB), silhouette(vUv - diagB)));
-				}
 				vec4 cutout = sampleHand(cellCenter);
 				float coverage = smoothstep(0.32, 0.62, cutout.a);
 				float dotAlpha = dotMask * coverage;
 				if (dotAlpha < 0.05) dotAlpha = 0.0;
+
+				// Grid-stepped backing: each occupied dot cell stamps a crisp square extending 0.5 cells
+				// past its boundary (~0.6 cells past the outer dot edge) for 90-degree stair-stepped edges.
+				float outer = step(0.36, cutout.a);
+				if (outer < 0.5) {
+					vec2 stepDir = step(0.5, fract(gridPos)) * 2.0 - 1.0;
+					outer = max(
+						cellOn(cell + vec2(stepDir.x, 0.0)),
+						max(cellOn(cell + vec2(0.0, stepDir.y)), cellOn(cell + stepDir))
+					);
+				}
 				if (outer == 0.0 && dotAlpha == 0.0) discard;
 
 				// White once the wave's pixel under this dot's centre has turned black.
@@ -2132,7 +1805,6 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 	// the ribbon's face height and section arc lengths unchanged, so the vertical gap between every turn grows equally.
 	const centerline = data.centerline;
 	const topCenterY = centerline[0].y;
-	const endCapCenterY = centerline[centerline.length - 1].y;
 	const nearestCenterlineY = (x: number, y: number, z: number): number => {
 		let bestDistSq = Infinity;
 		let bestY = y;
@@ -2186,7 +1858,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 	const seenStretchNodes = new WeakSet<THREE.Object3D>();
 	const tmpMat4 = new THREE.Matrix4();
 	const tmpVec3 = new THREE.Vector3();
-	const skipStretchObjs = new Set<THREE.Object3D>([ghost, ghostEdges, silhouetteEdges, staticEdges]);
+	const skipStretchObjs = new Set<THREE.Object3D>([silhouetteEdges, staticEdges]);
 
 	const collectStretchables = (node: THREE.Object3D) => {
 		if (skipStretchObjs.has(node)) return;
@@ -2384,8 +2056,6 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		renderer.setPixelRatio(renderPixelRatio(width, height));
 		renderer.setSize(width, height, false);
 		edgeMaterial.resolution.set(width, height);
-		ghostMaterial.uniforms.viewport.value.set(width, height);
-		ghostMaterial.uniforms.pixelRatio.value = renderer.getPixelRatio();
 		setCameraSpherical(
 			CAMERA_CONFIG.distance,
 			CAMERA_CONFIG.elevation,
@@ -2995,8 +2665,6 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		point.y -= COIL_CONFIG.faceHeight;
 		return point;
 	});
-	// Whole additional turns end at the same azimuth, displaced by their pitch.
-	for (const point of ribbonEndTurn) point.y -= GHOST_TURNS * COIL_CONFIG.height / COIL_CONFIG.turns;
 	const ribbonEndY = Math.min(...ribbonEndTurn.map((point) => point.y));
 	const ribbonEdgeOnScreen = new THREE.Vector3();
 	// Just short of the edge: the list's fade covers the last sliver on its way out. A point that has risen behind the
@@ -3113,7 +2781,6 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		if (Math.abs(step) <= 1e-7) return;
 		currentScrollAngle = nextAngle;
 		targetScrollAngle = nextAngle;
-		ghostClock += step * GHOST_SCROLL_SPEED;
 		const dyScroll = -step * pitchPerRad;
 		scrollOffset.subVectors(camera.position, controls.target);
 		scrollOffset.applyAxisAngle(Y_AXIS, step * scrollDirSign);
@@ -3162,12 +2829,6 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			edgeArr[i + 1] = baseStaticEdgeArr[i + 1] + stretchOffsetY(staticEdgeCenterY[p], stretch);
 		}
 		staticEdgeBuf.needsUpdate = true;
-		const endDownTurns = Math.max(0, (ph4BendStartY - endCapCenterY) / turnPitch);
-		const endSlopeScale = 1 + stretch * (1 + (2 * SPIRAL_DOWN_BEND * endDownTurns) / turnPitch);
-		ghostMaterial.uniforms.pitch.value = pitchPerRad * endSlopeScale;
-		const endOffsetY = stretchOffsetY(endCapCenterY, stretch);
-		ghost.position.y = endOffsetY;
-		ghostEdges.position.y = endOffsetY;
 		syncHelixY();
 		lastSilHash = -1;
 	}
@@ -3319,7 +2980,6 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			const step = Math.abs(diff) > 1e-4 ? diff * (1 - Math.pow(0.88, dt * 60)) : diff;
 			currentScrollAngle += step;
 			scrollRadPerSec = step / dt;
-			ghostClock += step * GHOST_SCROLL_SPEED;
 			updateSectionNav();
 			// Each Work card fills in as it approaches the camera.
 			const workCardMorph = (center: number) => THREE.MathUtils.smoothstep(currentScrollAngle, center - 0.9, center + 0.06);
@@ -3361,7 +3021,6 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			updateFixedProjectPopover(coilAway() ? null : projectId);
 			projScreenMatrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
 			frustum.setFromProjectionMatrix(projScreenMatrix);
-			ghostVisible = frustum.intersectsObject(ghost);
 			waveVisible = frustum.intersectsObject(wordmarkWave.mesh);
 			headlineVisible = frustum.intersectsObject(headlineDotMatrix.mesh);
 			arrowsVisible = frustum.intersectsObject(ph2Arrows.mesh);
@@ -3395,13 +3054,6 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		if (jumpKey && ph4Portal.revealFor(jumpKey) >= 0.98) dvd2?.completeJump();
 		if (dvd2) edgeMaterial.uniforms.uPh4AxisDepth.value = dvd2.axisDepth(camera);
 		if (ph4Portal.update(dt, (key) => dvd2?.tileBounds(key, canvas, camera) ?? null, (key) => dvd2?.tileIsSliding(key) ?? false)) needsRender = true;
-		const animateGhost = ghostVisible && !reducedMotion;
-		const ghostFrame = Math.floor(ghostClock * GHOST_FPS);
-		if (animateGhost && ghostMaterial.uniforms.time.value !== ghostFrame / GHOST_FPS) {
-			ghostMaterial.uniforms.time.value = ghostFrame / GHOST_FPS;
-			ghostMaterial.uniforms.drawingFrame.value = THREE.MathUtils.euclideanModulo(ghostFrame, 65536);
-			needsRender = true;
-		}
 		const animateDvd2Button = dvd2Visible && !reducedMotion;
 		if (animateDvd2Button && dvd2?.update(dt)) needsRender = true;
 		flipDots.setLooping(flipDotsVisible);
@@ -3798,11 +3450,6 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		resizeObserver.disconnect();
 		sectionNav.dispose();
 		controls.dispose();
-		ghost.geometry.dispose();
-		ghostMaterial.dispose();
-		ghostEdges.geometry.dispose();
-		ghostEdgeMaterial.dispose();
-		pencilPaths.dispose();
 		outwardMesh.geometry.dispose();
 		otherFacesMesh.geometry.dispose();
 		htmlRibbon?.dispose();
