@@ -1,8 +1,10 @@
 import * as THREE from 'three';
 import {
+	computePortalBgParallax,
 	createHorizonsMaskUniforms,
 	HORIZONS_MOSAIC_MASK_GLSL,
 	isPortalMaskInView,
+	PORTAL_BG_BLEED_PX,
 	type HorizonsMaskUniforms,
 } from './horizons-mask';
 import {
@@ -85,13 +87,16 @@ void main() {
 // Screen-parallel backdrop clipped by the mosaic mask
 const PORTAL_BG_FRAG_SHADER = /* glsl */ `
 uniform sampler2D uBgMap;
+uniform vec2 uBgParallax;
+uniform vec2 uBgUvScale;
 ${HORIZONS_MOSAIC_MASK_GLSL}
 
 void main() {
 	float mask = horizonsMosaicMask(gl_FragCoord.xy);
 	if (mask < 0.5) discard;
-	vec2 portalUv = (gl_FragCoord.xy - uMaskCenter) / (uMaskHalfSize * 2.0) + 0.5;
-	vec3 bg = texture2D(uBgMap, clamp(portalUv, 0.0, 1.0)).rgb;
+	vec2 portalUv = (gl_FragCoord.xy - uMaskCenter) / (uMaskHalfSize * 2.0) + 0.5 - uBgParallax;
+	vec2 bgUv = (portalUv - 0.5) * uBgUvScale + 0.5;
+	vec3 bg = texture2D(uBgMap, clamp(bgUv, 0.0, 1.0)).rgb;
 	gl_FragColor = vec4(bg, 1.0);
 }
 `;
@@ -262,6 +267,7 @@ export class RibbonProjectOverlay {
 	private readonly tmpBufSize = new THREE.Vector2();
 	private readonly anchorVec = new THREE.Vector3();
 
+	private readonly reducedMotion: boolean;
 	private readonly onUpdate?: () => void;
 	private lastFacing = -1;
 	private disposed = false;
@@ -275,6 +281,9 @@ export class RibbonProjectOverlay {
 		onUpdate?: () => void,
 	) {
 		this.onUpdate = onUpdate;
+		this.reducedMotion =
+			typeof matchMedia === 'function' &&
+			matchMedia('(prefers-reduced-motion: reduce)').matches;
 		this.maskUniforms = createHorizonsMaskUniforms();
 		this.maskUniforms.uMaskHeaderColor.value.set(spec.headerColor);
 		const windowLeft = spec.leftPx + PLAID_WINDOW.inset;
@@ -289,9 +298,11 @@ export class RibbonProjectOverlay {
 		this.windowCanvas.height = PLAID_WINDOW.height * PLAID_WINDOW.scale;
 		this.windowTexture = makeCanvasTexture(this.windowCanvas, maxAnisotropy);
 
+		const bgDesignW = PORTAL_DESIGN.width + PORTAL_BG_BLEED_PX * 2;
+		const bgDesignH = PORTAL_DESIGN.height + PORTAL_BG_BLEED_PX * 2;
 		this.bgCanvas = document.createElement('canvas');
-		this.bgCanvas.width = PORTAL_DESIGN.width * PORTAL_DESIGN.scale;
-		this.bgCanvas.height = PORTAL_DESIGN.height * PORTAL_DESIGN.scale;
+		this.bgCanvas.width = bgDesignW * PORTAL_DESIGN.scale;
+		this.bgCanvas.height = bgDesignH * PORTAL_DESIGN.scale;
 		this.bgTexture = makeCanvasTexture(this.bgCanvas, maxAnisotropy);
 
 		this.fgCanvas = document.createElement('canvas');
@@ -338,6 +349,13 @@ export class RibbonProjectOverlay {
 			depthWrite: true,
 			uniforms: {
 				uBgMap: { value: this.bgTexture },
+				uBgParallax: { value: new THREE.Vector2() },
+				uBgUvScale: {
+					value: new THREE.Vector2(
+						PORTAL_DESIGN.width / bgDesignW,
+						PORTAL_DESIGN.height / bgDesignH,
+					),
+				},
 				...this.maskUniforms,
 			},
 		});
@@ -439,9 +457,9 @@ export class RibbonProjectOverlay {
 	}
 
 	private paintTextures(images: ReadonlyMap<string, HTMLImageElement>) {
-		this.paintTexture(this.windowCanvas, this.windowTexture, this.spec.window, PLAID_WINDOW.scale, images);
-		this.paintTexture(this.bgCanvas, this.bgTexture, this.spec.backdrop, PORTAL_DESIGN.scale, images);
-		this.paintTexture(this.fgCanvas, this.fgTexture, this.spec.foreground, PORTAL_DESIGN.scale, images);
+		this.paintTexture(this.windowCanvas, this.windowTexture, this.spec.window, PLAID_WINDOW.scale, images, 0);
+		this.paintTexture(this.bgCanvas, this.bgTexture, this.spec.backdrop, PORTAL_DESIGN.scale, images, PORTAL_BG_BLEED_PX);
+		this.paintTexture(this.fgCanvas, this.fgTexture, this.spec.foreground, PORTAL_DESIGN.scale, images, 0);
 	}
 
 	private paintTexture(
@@ -450,6 +468,7 @@ export class RibbonProjectOverlay {
 		composition: ProjectTexture,
 		scale: number,
 		images: ReadonlyMap<string, HTMLImageElement>,
+		bleed: number,
 	) {
 		const ctx = canvas.getContext('2d');
 		if (!ctx) return;
@@ -459,6 +478,9 @@ export class RibbonProjectOverlay {
 		if (composition.color) {
 			ctx.fillStyle = composition.color;
 			ctx.fillRect(0, 0, canvas.width / scale, canvas.height / scale);
+		}
+		if (bleed !== 0) {
+			ctx.translate(bleed, bleed);
 		}
 		for (const { src, x, y, width, height } of composition.images) {
 			const image = images.get(src);
@@ -523,6 +545,13 @@ export class RibbonProjectOverlay {
 		this.portalBgMesh.visible = portalVisible;
 		this.portalFgMesh.visible = portalVisible;
 		if (!portalVisible) return;
+
+		computePortalBgParallax(
+			camera,
+			this.tmpWorldNormal,
+			this.portalBgMaterial.uniforms.uBgParallax.value,
+			this.reducedMotion,
+		);
 
 		renderer.getDrawingBufferSize(this.tmpBufSize);
 		const bufW = Math.max(1, this.tmpBufSize.x);

@@ -58,6 +58,30 @@ export function isPortalMaskInView(uniforms: HorizonsMaskUniforms, bufferSize: T
 		x > 0 && x < bufferSize.x && y > bufferSize.y * 0.5 && y < bufferSize.y;
 }
 
+/** Overscan bleed (in 950x562 portal design px) painted around project backdrops so parallax never exposes edges. */
+export const PORTAL_BG_BLEED_PX = 120;
+
+const _parallaxCamRight = new THREE.Vector3();
+/** Horizontal backdrop lag in portal-UV units per sin(azimuth) off dead-center (~10% slower than foreground). */
+const PORTAL_BG_PARALLAX_X = 0.12;
+/** Vertical lag ratio following the helix pitch slope so the backdrop drifts along the ribbon's scroll diagonal. */
+const PORTAL_BG_PARALLAX_Y_RATIO = -0.15;
+
+/** Computes scroll/camera-driven backdrop parallax in portal-UV units (zero when centered in front of the camera). */
+export function computePortalBgParallax(
+	camera: THREE.Camera,
+	worldNormal: THREE.Vector3,
+	out: THREE.Vector2,
+	reducedMotion = false,
+): THREE.Vector2 {
+	if (reducedMotion) return out.set(0, 0);
+	_parallaxCamRight.setFromMatrixColumn(camera.matrixWorld, 0).normalize();
+	// Positive while the project enters from the right, negative as it exits to the left.
+	const sinAzimuth = THREE.MathUtils.clamp(worldNormal.dot(_parallaxCamRight), -1, 1);
+	const shiftX = -sinAzimuth * PORTAL_BG_PARALLAX_X;
+	return out.set(shiftX, shiftX * PORTAL_BG_PARALLAX_Y_RATIO);
+}
+
 // The pixel mask's building blocks: hash, value noise and the 4x4 Bayer threshold. Also used on their own by the
 // snap wave in conical-helix.ts, which dithers on the hand's dot grid instead of screen pixels.
 export const MOSAIC_DITHER_GLSL = /* glsl */ `

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import {
+	computePortalBgParallax,
 	createHorizonsMaskUniforms,
 	HORIZONS_MOSAIC_MASK_GLSL,
 	isPortalMaskInView,
@@ -91,12 +92,13 @@ void main() {
 const PORTAL_BG_FRAG_SHADER = /* glsl */ `
 uniform sampler2D uCheckerMap;
 uniform float uBgScroll;
+uniform vec2 uBgParallax;
 ${HORIZONS_MOSAIC_MASK_GLSL}
 
 void main() {
 	float mask = horizonsMosaicMask(gl_FragCoord.xy);
 	if (mask < 0.5) discard;
-	vec2 rel = (gl_FragCoord.xy - uMaskCenter) / max(uMaskHalfSize.y * 2.0, 1.0);
+	vec2 rel = (gl_FragCoord.xy - uMaskCenter - uBgParallax * (uMaskHalfSize * 2.0)) / max(uMaskHalfSize.y * 2.0, 1.0);
 	float ca = 0.823237;  // cos(-34.59 deg)
 	float sa = -0.567698; // sin(-34.59 deg)
 	vec2 rotUv = vec2(rel.x * ca - rel.y * sa, rel.x * sa + rel.y * ca);
@@ -466,6 +468,7 @@ export class Pj1HorizonsOverlay {
 			uniforms: {
 				uCheckerMap: { value: this.checkerTexture },
 				uBgScroll: this.bgScrollUniform,
+				uBgParallax: { value: new THREE.Vector2() },
 				...this.maskUniforms,
 			},
 		});
@@ -747,6 +750,13 @@ export class Pj1HorizonsOverlay {
 		this.portalBgMesh.visible = portalVisible;
 		this.portalFgMesh.visible = portalVisible;
 		if (!portalVisible) return;
+
+		computePortalBgParallax(
+			camera,
+			this.tmpWorldNormal,
+			this.portalBgMaterial.uniforms.uBgParallax.value,
+			this.reducedMotion,
+		);
 
 		// Project PJ1 center, top, and bottom into drawing-buffer pixel coordinates (gl_FragCoord.xy)
 		this.tmpWorldTop.copy(this.topMidLocal);

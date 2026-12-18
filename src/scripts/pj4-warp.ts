@@ -16,7 +16,7 @@ export const WARP_PROJECT: RibbonProjectSpec = {
 	},
 	backdrop: {
 		color: '#1e1c2f',
-		images: [{ src: '/images/warp/expanded-backdrop.svg', x: 0, y: 0, width: 950, height: 562 }],
+		images: [{ src: '/images/warp/expanded-backdrop.svg', x: -120, y: -120, width: 1190, height: 802 }],
 	},
 	foreground: {
 		images: [{ src: '/images/warp/wordmark-expanded.svg', x: 132, y: 207, width: 685, height: 148 }],

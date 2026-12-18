@@ -1,8 +1,10 @@
 import * as THREE from 'three';
 import {
+	computePortalBgParallax,
 	createHorizonsMaskUniforms,
 	HORIZONS_MOSAIC_MASK_GLSL,
 	isPortalMaskInView,
+	PORTAL_BG_BLEED_PX,
 	type HorizonsMaskUniforms,
 } from './horizons-mask';
 import { PJ1_LEFT_PX, PJ1_WIDTH_PX } from './pj1-horizons';
@@ -74,13 +76,16 @@ void main() {
 // Flat screen-parallel Midnight backdrop (#f24b4b sky + #453b61 castle silhouette) clipped by mosaic mask
 const PORTAL_BG_FRAG_SHADER = /* glsl */ `
 uniform sampler2D uBgMap;
+uniform vec2 uBgParallax;
+uniform vec2 uBgUvScale;
 ${HORIZONS_MOSAIC_MASK_GLSL}
 
 void main() {
 	float mask = horizonsMosaicMask(gl_FragCoord.xy);
 	if (mask < 0.5) discard;
-	vec2 portalUv = (gl_FragCoord.xy - uMaskCenter) / (uMaskHalfSize * 2.0) + 0.5;
-	vec3 bg = texture2D(uBgMap, clamp(portalUv, 0.0, 1.0)).rgb;
+	vec2 portalUv = (gl_FragCoord.xy - uMaskCenter) / (uMaskHalfSize * 2.0) + 0.5 - uBgParallax;
+	vec2 bgUv = (portalUv - 0.5) * uBgUvScale + 0.5;
+	vec3 bg = texture2D(uBgMap, clamp(bgUv, 0.0, 1.0)).rgb;
 	gl_FragColor = vec4(bg, 1.0);
 }
 `;
@@ -251,6 +256,7 @@ export class Pj2MidnightOverlay {
 	private readonly tmpBufSize = new THREE.Vector2();
 	private readonly anchorVec = new THREE.Vector3();
 
+	private readonly reducedMotion: boolean;
 	private readonly onUpdate?: () => void;
 	private castleImg: HTMLImageElement | null = null;
 	private towerImg: HTMLImageElement | null = null;
@@ -268,6 +274,9 @@ export class Pj2MidnightOverlay {
 		onUpdate?: () => void,
 	) {
 		this.onUpdate = onUpdate;
+		this.reducedMotion =
+			typeof matchMedia === 'function' &&
+			matchMedia('(prefers-reduced-motion: reduce)').matches;
 		this.maskUniforms = createHorizonsMaskUniforms();
 		// Deep midnight navy-black for PROJECTS LEDs against the #f24b4b coral-red sky
 		this.maskUniforms.uMaskHeaderColor.value.set(0x1a1529);
@@ -282,9 +291,11 @@ export class Pj2MidnightOverlay {
 		this.windowCanvas.height = PLAID_WINDOW.height * PLAID_WINDOW.scale;
 		this.windowTexture = makeCanvasTexture(this.windowCanvas, maxAnisotropy);
 
+		const bgDesignW = PORTAL_DESIGN.width + PORTAL_BG_BLEED_PX * 2;
+		const bgDesignH = PORTAL_DESIGN.height + PORTAL_BG_BLEED_PX * 2;
 		this.bgCanvas = document.createElement('canvas');
-		this.bgCanvas.width = PORTAL_DESIGN.width * PORTAL_DESIGN.scale;
-		this.bgCanvas.height = PORTAL_DESIGN.height * PORTAL_DESIGN.scale;
+		this.bgCanvas.width = bgDesignW * PORTAL_DESIGN.scale;
+		this.bgCanvas.height = bgDesignH * PORTAL_DESIGN.scale;
 		this.bgTexture = makeCanvasTexture(this.bgCanvas, maxAnisotropy);
 
 		this.fgCanvas = document.createElement('canvas');
@@ -331,6 +342,13 @@ export class Pj2MidnightOverlay {
 			depthWrite: true,
 			uniforms: {
 				uBgMap: { value: this.bgTexture },
+				uBgParallax: { value: new THREE.Vector2() },
+				uBgUvScale: {
+					value: new THREE.Vector2(
+						PORTAL_DESIGN.width / bgDesignW,
+						PORTAL_DESIGN.height / bgDesignH,
+					),
+				},
 				...this.maskUniforms,
 			},
 		});
@@ -542,25 +560,28 @@ export class Pj2MidnightOverlay {
 		this.windowTexture.needsUpdate = true;
 	}
 
-	// Expanded 950x562 flat Midnight backdrop (Figma 49:6092)
+	// Expanded 950x562 flat Midnight backdrop (Figma 49:6092) with overscan bleed for parallax
 	private paintPortalBg() {
 		const ctx = this.bgCanvas.getContext('2d');
 		if (!ctx) return;
 		const w = PORTAL_DESIGN.width;
 		const h = PORTAL_DESIGN.height;
+		const bleed = PORTAL_BG_BLEED_PX;
 
 		ctx.save();
 		ctx.scale(PORTAL_DESIGN.scale, PORTAL_DESIGN.scale);
 
 		ctx.fillStyle = '#f24b4b';
-		ctx.fillRect(0, 0, w, h);
+		ctx.fillRect(0, 0, w + bleed * 2, h + bleed * 2);
+		ctx.translate(bleed, bleed);
 
-		// Ground (49:6094)
+		// Ground (49:6094, widened past the frame so horizontal parallax stays seamless)
+		const groundW = 966.461 + bleed * 4;
 		ctx.save();
 		ctx.translate(w * 0.5 - 3.17, h * 0.5 + 424.43);
 		ctx.rotate((0.89 * Math.PI) / 180);
 		ctx.fillStyle = '#453b61';
-		ctx.fillRect(-966.461 * 0.5, -402.086 * 0.5, 966.461, 402.086);
+		ctx.fillRect(-groundW * 0.5, -402.086 * 0.5, groundW, 402.086);
 		ctx.restore();
 
 		// Giant castle silhouette (49:6095)
@@ -714,6 +735,13 @@ export class Pj2MidnightOverlay {
 		this.portalBgMesh.visible = portalVisible;
 		this.portalFgMesh.visible = portalVisible;
 		if (!portalVisible) return;
+
+		computePortalBgParallax(
+			camera,
+			this.tmpWorldNormal,
+			this.portalBgMaterial.uniforms.uBgParallax.value,
+			this.reducedMotion,
+		);
 
 		renderer.getDrawingBufferSize(this.tmpBufSize);
 		const bufW = Math.max(1, this.tmpBufSize.x);
