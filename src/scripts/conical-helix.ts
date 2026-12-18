@@ -1552,11 +1552,9 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 	// As the dropping hand's fingertips pass below it, "this is manitej dot com" sweeps in, centred, in white on the black
 	// page: the saved LED line (dot-pixel-label.ts), each letter gliding in from the left 25 ms after the last.
 	const ENDING_TEXT = 'this is manitej dot com';
-	// Figma lLPGIMZ7pCCwwsWLF4vL7p 210:249, scaled from its 1498 x 895 frame: the 839px-wide line, and 82px below its
-	// top the note and contact icons (#ending-contact, 211:490), 143.38px from the line's top to the note's bottom,
-	// centred as one.
+	// Figma lLPGIMZ7pCCwwsWLF4vL7p 210:249, scaled from its 1498 x 895 frame: the 839px-wide line centred in the
+	// viewport, and the contact row (#ending-contact, 211:490, 38px tall at y=808) anchored 49px above the bottom.
 	const endingScale = (width: number, height: number) => Math.min(height / 895, Math.max(1, width - 32) / 839);
-	const endingBlockTop = (height: number, scale: number) => (height - 143.38 * scale) / 2;
 	const endingContact = document.getElementById('ending-contact')!;
 	const placeEndingLabel = () => {
 		const cols = endingLabel.columns;
@@ -1565,8 +1563,8 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		const scale = endingScale(width, height);
 		const pitch = 839 * scale / cols;
 		const left = (width - cols * pitch) / 2;
-		const top = endingBlockTop(height, scale);
-		endingContact.style.top = `${top + 82 * scale}px`;
+		const top = (height - PostSpiralLabel.rows * pitch) / 2;
+		endingContact.style.bottom = `${49 * scale}px`;
 		endingContact.style.setProperty('--contact-scale', String(scale));
 		endingLabel.place(
 			left,
@@ -1611,7 +1609,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		const tipY = ((1 - handTipScratch.y) * height) / 2;
 		const scale = endingScale(width, height);
 		const pitch = 839 * scale / Math.max(1, endingLabel.columns);
-		const labelBottomY = endingBlockTop(height, scale) + PostSpiralLabel.rows * pitch;
+		const labelBottomY = (height + PostSpiralLabel.rows * pitch) / 2;
 		return tipY >= labelBottomY + 4 * pitch;
 	};
 	let endingWasWanted = false;
@@ -2248,6 +2246,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		label: string | null,
 		clientX: number,
 		clientY: number,
+		scaleFactor = 1,
 	) => {
 		if (!cursorPillEl || !cursorBadgeEl) return;
 		if (label) {
@@ -2255,7 +2254,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 				cursorBadgeEl.textContent = label;
 				activeCursorLabel = label;
 			}
-			const scale = cursorPillScale();
+			const scale = cursorPillScale() * scaleFactor;
 			const pad = 8;
 			const pillW = (cursorBadgeEl.offsetWidth || 106) * scale;
 			const pillH = (cursorBadgeEl.offsetHeight || 36) * scale;
@@ -2269,12 +2268,19 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		}
 	};
 
-	// The ending's contact icons are HTML over the canvas, so they show PH2's sticker pill ("X ↗") themselves.
+	// The ending's contact icons are HTML over the canvas, so they show PH2's sticker pill ("X ↗") themselves,
+	// scaled down to sit proportionately beside the smaller footer icons.
+	const ENDING_PILL_SCALE = 0.7;
 	const endingIcons = endingContact.querySelectorAll<HTMLElement>('.ending-icon');
 	let endingIconHovered = false;
 	const onEndingIconMove = (e: PointerEvent) => {
 		endingIconHovered = true;
-		updateCursorPill(`${(e.currentTarget as HTMLElement).dataset.label} ↗`, e.clientX, e.clientY);
+		updateCursorPill(
+			`${(e.currentTarget as HTMLElement).dataset.label} ↗`,
+			e.clientX,
+			e.clientY,
+			ENDING_PILL_SCALE,
+		);
 	};
 	const onEndingIconLeave = () => {
 		endingIconHovered = false;
