@@ -3057,21 +3057,34 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			dvd3Visible = frustum.intersectsObject(dvd3);
 			ph5OnScreen = frustum.intersectsObject(ph5.mesh)
 				&& Math.abs(currentScrollAngle - ph5CenterAngle) < Math.PI / 2 + PH5_SECTION_PX.width / 2 / RIBBON_PX_PER_RAD;
+			// On a coil turn above or below, PH7 and PH8 just rest in place while they face the camera (rearming, out of
+			// sight round the back, before they come round to the front turn), so the entrances play only on the front turn.
+			const restOnOtherTurn = (overlay: { rest(): void; rearm(): void }, inFrustum: boolean, centerAngle: number, halfSpan: number) => {
+				const azimuth = THREE.MathUtils.euclideanModulo(currentScrollAngle - centerAngle + Math.PI, 2 * Math.PI) - Math.PI;
+				if (inFrustum && Math.abs(azimuth) < Math.PI / 2 + halfSpan) overlay.rest();
+				else overlay.rearm();
+			};
 			const ph7InFrustum = frustum.intersectsObject(ph7.mesh);
 			const ph7FromFront = Math.abs(currentScrollAngle - ph7CenterAngle);
-			if (!ph7Visible && ph7InFrustum && ph7FromFront < PH7_REVEAL_ANGLE) {
+			if (ph7FromFront > Math.PI) {
+				ph7Visible = false;
+				restOnOtherTurn(ph7, ph7InFrustum, ph7CenterAngle, ph7HalfSpan);
+			} else if (!ph7Visible && ph7InFrustum && ph7FromFront < PH7_REVEAL_ANGLE) {
 				ph7Visible = true;
 				ph7.reveal();
-			} else if (ph7Visible && (!ph7InFrustum || ph7FromFront > Math.PI / 2 + ph7HalfSpan)) {
+			} else if (!ph7InFrustum || ph7FromFront > Math.PI / 2 + ph7HalfSpan) {
 				ph7Visible = false;
 				ph7.rearm();
 			}
 			const ph8InFrustum = frustum.intersectsObject(ph8.mesh);
 			const ph8FromFront = Math.abs(currentScrollAngle - ph8CenterAngle);
-			if (!ph8Visible && ph8InFrustum && ph8FromFront < PH8_REVEAL_ANGLE) {
+			if (ph8FromFront > Math.PI) {
+				ph8Visible = false;
+				restOnOtherTurn(ph8, ph8InFrustum, ph8CenterAngle, ph8HalfSpan);
+			} else if (!ph8Visible && ph8InFrustum && ph8FromFront < PH8_REVEAL_ANGLE) {
 				ph8Visible = true;
 				ph8.reveal();
-			} else if (ph8Visible && (!ph8InFrustum || ph8FromFront > Math.PI / 2 + ph8HalfSpan)) {
+			} else if (!ph8InFrustum || ph8FromFront > Math.PI / 2 + ph8HalfSpan) {
 				ph8Visible = false;
 				ph8.rearm();
 			}

@@ -18,7 +18,8 @@ import { RIBBON_HEIGHT_PX, type OutwardSurfaceSampler } from './ribbon-content';
 // over the heading, as the next set's tile rises into its slot from below the frame. The heading fades to black as the
 // wave starts and fades back in with the next word ("Friends" -> "Food" -> "Cities") as the tiles over it clear.
 // When PH7 first scrolls into view, the initial six tiles slide up from below the frame in the same left-to-right wave
-// before the PERIOD_S carousel begins. It all sits on its own strip, repainted only while it moves.
+// before the PERIOD_S carousel begins. Seen on another coil turn, the first set just rests in place (no entrance, no
+// carousel). It all sits on its own strip, repainted only while it moves.
 export const PH7_LEFT_PX = PH6_LEFT_PX + PH6_WIDTH_PX;
 /** Figma's content frame (166:1469), which clips the tiles: 24px in from the sides, 16px from the top and bottom. */
 export const PH7_FRAME = { x: PH7_LEFT_PX + 24, y: 16, w: 856, h: 168 } as const;
@@ -115,7 +116,7 @@ export class Ph7Overlay {
 	private disposed = false;
 	private onScreen = false;
 	private ready = false;
-	private phase: 'armed' | 'entering' | 'carousel' = this.reducedMotion ? 'carousel' : 'armed';
+	private phase: 'armed' | 'resting' | 'entering' | 'carousel' = this.reducedMotion ? 'carousel' : 'armed';
 	private setIndex = 0;
 	private clock = 0;
 
@@ -155,7 +156,7 @@ export class Ph7Overlay {
 	}
 
 	get isAnimating() {
-		return this.onScreen && !this.reducedMotion && this.phase !== 'armed';
+		return this.onScreen && !this.reducedMotion && (this.phase === 'entering' || this.phase === 'carousel');
 	}
 
 	setOnScreen(onScreen: boolean) {
@@ -171,6 +172,15 @@ export class Ph7Overlay {
 		this.requestRender();
 	}
 
+	/** Shows the first set still in its slots, for PH7 seen on a coil turn above or below the one in front. */
+	rest() {
+		if (this.reducedMotion || this.phase === 'resting') return;
+		this.phase = 'resting';
+		this.clock = 0;
+		this.setIndex = 0;
+		if (this.ready) this.paint();
+	}
+
 	/** Parks the tiles back below the frame once PH7 has scrolled completely out of view. */
 	rearm() {
 		if (this.reducedMotion || this.phase === 'armed') return;
@@ -182,7 +192,7 @@ export class Ph7Overlay {
 
 	/** One frame of the entrance wave or carousel: true when it needs repainting. */
 	update(dt: number): boolean {
-		if (!this.onScreen || this.reducedMotion || !this.ready || this.phase === 'armed') return false;
+		if (!this.onScreen || this.reducedMotion || !this.ready || this.phase === 'armed' || this.phase === 'resting') return false;
 		if (this.phase === 'entering') {
 			this.clock += dt;
 			if (this.clock >= PH7_ENTRANCE_TOTAL_S) {

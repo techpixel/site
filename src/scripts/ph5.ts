@@ -297,6 +297,15 @@ export class Ph8Overlay {
 		this.requestRender();
 	}
 
+	/** Shows the label already in place, for PH8 seen on a coil turn above or below the one in front. */
+	rest() {
+		if (this.reducedMotion || this.phase === 'done') return;
+		this.phase = 'done';
+		this.clock = 0;
+		this.lastSteppedCols = -1;
+		if (this.ready) this.paint();
+	}
+
 	/** Hides the label back off the slot's left edge once PH8 has scrolled completely out of view. */
 	rearm() {
 		if (this.reducedMotion || this.phase === 'armed') return;
