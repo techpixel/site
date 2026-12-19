@@ -39,9 +39,9 @@ import { PH4_FOOTER_PX, Ph4FooterOverlay } from './ph4-footer';
 import { Ph4Popover } from './ph4-popover';
 import { Ph4Portal } from './ph4-portal';
 import { DVD2_HOLES_GLSL, DVD2_SECTION_PX, Dvd2FlipDotsOverlay } from './dvd2-flipdots';
-import { PH5_INTRO_WIDTH_PX, PH5_SECTION_PX, Ph5Overlay } from './ph5';
+import { PH5_INTRO_WIDTH_PX, PH5_SECTION_PX, PH8_FRAME, Ph5Overlay, Ph8Overlay } from './ph5';
 import { PH6_ALBUM_FOCUS_PX, Ph6Overlay } from './ph6';
-import { Ph7Overlay } from './ph7';
+import { PH7_FRAME, Ph7Overlay } from './ph7';
 import { createDvd3, dvd3SectionPx } from './dvd3';
 import { SectionNav } from './section-nav';
 import { PostSpiralLabel } from './dot-pixel-label';
@@ -1190,9 +1190,16 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		projectMaskUniforms,
 		requestRender,
 	);
+	const ph8 = new Ph8Overlay(
+		data.outwardSampler,
+		COIL_CONFIG.radialThickness,
+		COIL_CONFIG.faceHeight,
+		projectMaskUniforms,
+		requestRender,
+	);
 	const dvd3 = createDvd3(data.outwardSampler, COIL_CONFIG.radialThickness, COIL_CONFIG.faceHeight, projectMaskUniforms, requestRender);
 	ph6.setDvd3Source({ uDrift: dvd3.material.uniforms.uDrift, uPalette: dvd3.material.uniforms.uPalette });
-	helixGroup.add(ph5.mesh, ph6.group, ph7.group, dvd3);
+	helixGroup.add(ph5.mesh, ph6.group, ph7.group, ph8.mesh, dvd3);
 	const projectsHeader = new SectionHeaderOverlay(
 		{
 			label: 'PROJECTS',
@@ -1638,6 +1645,13 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 	const ph5CenterPx = PH5_SECTION_PX.left + PH5_SECTION_PX.width / 2;
 	// The bars show the album cover while the stretch from their second half to the album panel faces the camera.
 	const ph6AlbumFocusAngles = [PH6_ALBUM_FOCUS_PX.from, PH6_ALBUM_FOCUS_PX.to].map((px) => angleAtRibbonPosition(PH5_SECTION_PX.left + px));
+	const ph7CenterAngle = angleAtRibbonPosition(PH5_SECTION_PX.left + PH7_FRAME.x + PH7_FRAME.w / 2);
+	const ph7HalfSpan = PH7_FRAME.w / 2 / RIBBON_PX_PER_RAD;
+	// Trigger PH7's slide-up right as its leading slots enter the viewport (~38° from center on the front face).
+	const PH7_REVEAL_ANGLE = 1.05;
+	const ph8CenterAngle = angleAtRibbonPosition(PH5_SECTION_PX.left + PH8_FRAME.x + PH8_FRAME.width / 2);
+	const ph8HalfSpan = PH8_FRAME.width / 2 / RIBBON_PX_PER_RAD;
+	const PH8_REVEAL_ANGLE = 0.95;
 	// Scroll angle at which the very end of the ribbon faces the camera.
 	const ribbonEndAngle = ph5CenterAngle +
 		(data.outwardSampler.totalOutwardLength * RIBBON_HEIGHT_PX / COIL_CONFIG.faceHeight - ph5CenterPx) / RIBBON_PX_PER_RAD;
@@ -2631,6 +2645,8 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 	let dvd2Visible = false;
 	let flipDotsVisible = false;
 	let ph5OnScreen = false;
+	let ph7Visible = false;
+	let ph8Visible = false;
 	let dvd3Visible = false;
 	// "View all projects" turns the coil the way scrolling forward does until its last turn has climbed out of the top of
 	// the screen; then the All Projects list (Figma 125:2) fades in. Scrolling orbits the camera and lowers it along the
@@ -3054,6 +3070,24 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			dvd3Visible = frustum.intersectsObject(dvd3);
 			ph5OnScreen = frustum.intersectsObject(ph5.mesh)
 				&& Math.abs(currentScrollAngle - ph5CenterAngle) < Math.PI / 2 + PH5_SECTION_PX.width / 2 / RIBBON_PX_PER_RAD;
+			const ph7InFrustum = frustum.intersectsObject(ph7.mesh);
+			const ph7FromFront = Math.abs(currentScrollAngle - ph7CenterAngle);
+			if (!ph7Visible && ph7InFrustum && ph7FromFront < PH7_REVEAL_ANGLE) {
+				ph7Visible = true;
+				ph7.reveal();
+			} else if (ph7Visible && (!ph7InFrustum || ph7FromFront > Math.PI / 2 + ph7HalfSpan)) {
+				ph7Visible = false;
+				ph7.rearm();
+			}
+			const ph8InFrustum = frustum.intersectsObject(ph8.mesh);
+			const ph8FromFront = Math.abs(currentScrollAngle - ph8CenterAngle);
+			if (!ph8Visible && ph8InFrustum && ph8FromFront < PH8_REVEAL_ANGLE) {
+				ph8Visible = true;
+				ph8.reveal();
+			} else if (ph8Visible && (!ph8InFrustum || ph8FromFront > Math.PI / 2 + ph8HalfSpan)) {
+				ph8Visible = false;
+				ph8.rearm();
+			}
 		}
 		// A sliding column the pointer is over finishes its slide once the portal covers it, so the jump stays hidden.
 		const jumpKey = dvd2?.pendingJumpKey;
@@ -3082,8 +3116,10 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			uCycle.value = (uCycle.value + elapsedSeconds / 4.5) % 6;
 			needsRender = true;
 		}
-		ph7.setOnScreen(ph5OnScreen);
+		ph7.setOnScreen(ph7Visible);
 		if (ph7.update(dt)) needsRender = true;
+		ph8.setOnScreen(ph8Visible);
+		if (ph8.update(dt)) needsRender = true;
 		if (wordmarkWave.update(now, waveVisible)) needsRender = true;
 		if (curvedBackground.update(dt)) needsRender = true;
 		syncWordmarkClip();
@@ -3395,6 +3431,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			popoverGliding ||
 			ph6.isAnimating ||
 			ph7.isAnimating ||
+			ph8.isAnimating ||
 			animateDvd3 ||
 			wordmarkWave.needsAnimation(waveVisible) ||
 			headlineDotMatrix.isAnimating ||
@@ -3483,6 +3520,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		ph5.dispose();
 		ph6.dispose();
 		ph7.dispose();
+		ph8.dispose();
 		dvd3.geometry.dispose();
 		dvd3.material.uniforms.uTip.value.dispose();
 		dvd3.material.uniforms.uGap.value.dispose();

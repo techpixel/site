@@ -16,11 +16,12 @@ import { RIBBON_HEIGHT_PX, type OutwardSurfaceSampler } from './ribbon-content';
 // favourite things and the album) on the same strip. It's a carousel of three sets of six photos, one set per word.
 // Every PERIOD_S the row sweeps up in a continuous left-to-right wave: each tile rises out of the top of the frame,
 // over the heading, as the next set's tile rises into its slot from below the frame. The heading fades to black as the
-// wave starts and fades back in with the next word ("Friends" -> "Food" -> "Cities") as the tiles over it clear. It all
-// sits on its own strip, repainted only while it moves.
+// wave starts and fades back in with the next word ("Friends" -> "Food" -> "Cities") as the tiles over it clear.
+// When PH7 first scrolls into view, the initial six tiles slide up from below the frame in the same left-to-right wave
+// before the PERIOD_S carousel begins. It all sits on its own strip, repainted only while it moves.
 export const PH7_LEFT_PX = PH6_LEFT_PX + PH6_WIDTH_PX;
 /** Figma's content frame (166:1469), which clips the tiles: 24px in from the sides, 16px from the top and bottom. */
-const PH7_FRAME = { x: PH7_LEFT_PX + 24, y: 16, w: 856, h: 168 } as const;
+export const PH7_FRAME = { x: PH7_LEFT_PX + 24, y: 16, w: 856, h: 168 } as const;
 const PH7_HEADING_TEXT = 'Random Photos of';
 const PH7_WORDS = ['Friends', 'Food', 'Cities'] as const;
 /** The heading, with an optional word one space after "of". */
@@ -54,9 +55,17 @@ const PH7_CAROUSEL = {
 } as const;
 /** From the start of the wave to the last tile settling. */
 const PH7_MOVE_TOTAL_S = PH7_CAROUSEL.moveS + (PH7_SLOTS.count - 1) * PH7_CAROUSEL.staggerS;
+const PH7_ENTRANCE = {
+	moveS: 0.75,
+	staggerS: PH7_CAROUSEL.staggerS,
+	/** Resting slot top to the frame's bottom edge (`PH7_FRAME.y + PH7_FRAME.h`), so tiles start flush below the clip. */
+	travelPx: PH7_SLOTS.size,
+} as const;
+const PH7_ENTRANCE_TOTAL_S = PH7_ENTRANCE.moveS + (PH7_SLOTS.count - 1) * PH7_ENTRANCE.staggerS;
 const PH7_FONT = `500 20px "${FONT_FAMILY}", -apple-system, BlinkMacSystemFont, sans-serif`;
 const PH7_STRIP_SCALE = 2;
 const easeInOutCubic = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
+const easeOutCubic = (t: number) => 1 - (1 - t) ** 3;
 
 /** One tile: the set's photo for this slot, cropped to a square, or the set's placeholder grey. */
 function drawPh7Tile(ctx: CanvasRenderingContext2D, x: number, y: number, set: number, slot: number, images: Map<string, HTMLImageElement | null>) {
@@ -106,6 +115,7 @@ export class Ph7Overlay {
 	private disposed = false;
 	private onScreen = false;
 	private ready = false;
+	private phase: 'armed' | 'entering' | 'carousel' = this.reducedMotion ? 'carousel' : 'armed';
 	private setIndex = 0;
 	private clock = 0;
 
@@ -140,17 +150,48 @@ export class Ph7Overlay {
 		});
 	}
 
+	get mesh() {
+		return this.strip.mesh;
+	}
+
 	get isAnimating() {
-		return this.onScreen && !this.reducedMotion;
+		return this.onScreen && !this.reducedMotion && this.phase !== 'armed';
 	}
 
 	setOnScreen(onScreen: boolean) {
 		this.onScreen = onScreen;
 	}
 
-	/** One frame of the carousel: hold, then sweep the tiles up; true when it needs repainting. */
+	/** Triggers the scroll-in slide-up wave for the initial set of tiles before the carousel timer begins. */
+	reveal() {
+		if (this.reducedMotion || this.phase !== 'armed') return;
+		this.phase = 'entering';
+		this.clock = 0;
+		this.setIndex = 0;
+		this.requestRender();
+	}
+
+	/** Parks the tiles back below the frame once PH7 has scrolled completely out of view. */
+	rearm() {
+		if (this.reducedMotion || this.phase === 'armed') return;
+		this.phase = 'armed';
+		this.clock = 0;
+		this.setIndex = 0;
+		if (this.ready) this.paint();
+	}
+
+	/** One frame of the entrance wave or carousel: true when it needs repainting. */
 	update(dt: number): boolean {
-		if (!this.onScreen || this.reducedMotion || !this.ready) return false;
+		if (!this.onScreen || this.reducedMotion || !this.ready || this.phase === 'armed') return false;
+		if (this.phase === 'entering') {
+			this.clock += dt;
+			if (this.clock >= PH7_ENTRANCE_TOTAL_S) {
+				this.phase = 'carousel';
+				this.clock = 0;
+			}
+			this.paint();
+			return true;
+		}
 		this.clock += dt;
 		const hold = PH7_CAROUSEL.periodS - PH7_MOVE_TOTAL_S;
 		if (this.clock < hold) return false;
@@ -163,9 +204,9 @@ export class Ph7Overlay {
 	}
 
 	/**
-	 * PH7's frame: the heading, then the tiles over it, clipped to the frame. The heading fades to black as the wave
-	 * starts; each slot's tile from the current set rises out of the top as the next set's rises in from below; once the
-	 * last tile crossing the heading clears it, the heading fades back in with the next word.
+	 * PH7's frame: the heading, then the tiles over it, clipped to the frame. Before scrolling into view, tiles sit below
+	 * the clip; on reveal they sweep up left-to-right into place; thereafter each carousel wave lifts the current set out
+	 * of the top as the next rises from below while the heading fades to the next word.
 	 */
 	private paint() {
 		const { canvas, texture } = this.strip;
@@ -174,6 +215,27 @@ export class Ph7Overlay {
 		ctx.clearRect(0, 0, canvas.width, canvas.height);
 		if (!this.ready) return;
 		ctx.setTransform(PH7_STRIP_SCALE, 0, 0, PH7_STRIP_SCALE, -PH7_FRAME.x * PH7_STRIP_SCALE, 0);
+		if (this.phase === 'armed') {
+			drawTextBlock(ctx, ph7Heading(PH7_WORDS[0]));
+			texture.needsUpdate = true;
+			return;
+		}
+		if (this.phase === 'entering') {
+			drawTextBlock(ctx, ph7Heading(PH7_WORDS[0]));
+			ctx.save();
+			ctx.beginPath();
+			ctx.rect(PH7_FRAME.x, PH7_FRAME.y, PH7_FRAME.w, PH7_FRAME.h);
+			ctx.clip();
+			const { x, y, pitch, count } = PH7_SLOTS;
+			const { moveS, staggerS, travelPx } = PH7_ENTRANCE;
+			for (let slot = 0; slot < count; slot++) {
+				const lift = easeOutCubic(THREE.MathUtils.clamp((this.clock - slot * staggerS) / moveS, 0, 1)) * travelPx;
+				if (lift > 0) drawPh7Tile(ctx, x + slot * pitch, y + travelPx - lift, 0, slot, this.images);
+			}
+			ctx.restore();
+			texture.needsUpdate = true;
+			return;
+		}
 		const cur = this.setIndex;
 		const next = (cur + 1) % PH7_WORDS.length;
 		const { fadeOutS, fadeInS, fadeInClearFrac, moveS, staggerS } = PH7_CAROUSEL;

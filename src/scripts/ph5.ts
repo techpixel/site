@@ -204,6 +204,13 @@ function drawPhoto(ctx: CanvasRenderingContext2D, photo: HTMLImageElement) {
 	ctx.restore();
 }
 
+const PH8_COMING_SOON_SLOT = { x: 0, y: 35, w: 320, h: 35, textX: 8 } as const;
+const PH8_COMING_SOON_FONT = '400 16px "Luminator 4X7", -apple-system, BlinkMacSystemFont, sans-serif';
+/** Luminator 4X7 is 7 dots tall per em, so at 16px one dot column is 16/7 px wide. */
+const PH8_DOT_PITCH = 16 / 7;
+const PH8_SLIDE_S = 0.9;
+const easeOutCubic = (t: number) => 1 - (1 - t) ** 3;
+
 // Figma 248:2481. The reverse follows PH7's outlined slots on white.
 export function paintPh8(ctx: CanvasRenderingContext2D, backside = false) {
 	ctx.save();
@@ -219,11 +226,138 @@ export function paintPh8(ctx: CanvasRenderingContext2D, backside = false) {
 			else ctx.fillRect(x, y, 320, 35);
 		}
 	}
-	drawTextBlock(ctx, {
-		x: 8, middle: 35 + 35 / 2, width: 304, color,
-		paras: [{ ...line(16, 'Coming soon'), family: '"Luminator 4X7"', weight: 400 }],
-	});
+	// On the front face, Ph8Overlay animates "Coming soon" in from the left edge of the first slot.
+	if (backside) {
+		drawTextBlock(ctx, {
+			x: PH8_COMING_SOON_SLOT.textX,
+			middle: PH8_COMING_SOON_SLOT.y + PH8_COMING_SOON_SLOT.h / 2,
+			width: 304,
+			color,
+			paras: [{ ...line(16, 'Coming soon'), family: '"Luminator 4X7"', weight: 400 }],
+		});
+	}
 	ctx.restore();
+}
+
+/** PH8's animated "Coming soon" label, sliding in from the left edge of the first essay slot on scroll enter. */
+export class Ph8Overlay {
+	private readonly strip: { mesh: THREE.Mesh; canvas: HTMLCanvasElement; texture: THREE.CanvasTexture; dispose: () => void };
+	private readonly reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+	private disposed = false;
+	private onScreen = false;
+	private ready = false;
+	private phase: 'armed' | 'entering' | 'done' = this.reducedMotion ? 'done' : 'armed';
+	private clock = 0;
+	private lastSteppedCols = -1;
+
+	constructor(
+		sampler: OutwardSurfaceSampler,
+		radialThickness: number,
+		faceHeight: number,
+		maskUniforms: ProjectMaskUniforms,
+		private readonly requestRender: () => void,
+	) {
+		const forwardIsRight = sampler.sampleAtOutwardArc(PH5_SECTION_PX.left * (faceHeight / RIBBON_HEIGHT_PX)).forwardIsRight;
+		this.strip = buildRibbonCanvasStrip(
+			sampler,
+			PH5_SECTION_PX,
+			forwardIsRight,
+			{ x: PH8_FRAME.x + 16, w: PH8_COMING_SOON_SLOT.w },
+			TEXTURE_SCALE,
+			radialThickness,
+			faceHeight,
+			maskUniforms,
+		);
+		void document.fonts.load('16px "Luminator 4X7"').catch(() => []).then(() => {
+			if (this.disposed) return;
+			this.ready = true;
+			this.paint();
+			this.requestRender();
+		});
+	}
+
+	get mesh() {
+		return this.strip.mesh;
+	}
+
+	get isAnimating() {
+		return this.onScreen && !this.reducedMotion && this.phase === 'entering';
+	}
+
+	setOnScreen(onScreen: boolean) {
+		this.onScreen = onScreen;
+	}
+
+	/** Triggers the left-to-right dot-by-dot slide-in once PH8 scrolls into view. */
+	reveal() {
+		if (this.reducedMotion || this.phase !== 'armed') return;
+		this.phase = 'entering';
+		this.clock = 0;
+		this.lastSteppedCols = -1;
+		this.requestRender();
+	}
+
+	/** Hides the label back off the slot's left edge once PH8 has scrolled completely out of view. */
+	rearm() {
+		if (this.reducedMotion || this.phase === 'armed') return;
+		this.phase = 'armed';
+		this.clock = 0;
+		this.lastSteppedCols = -1;
+		if (this.ready) this.paint();
+	}
+
+	update(dt: number): boolean {
+		if (!this.onScreen || this.reducedMotion || !this.ready || this.phase !== 'entering') return false;
+		this.clock += dt;
+		if (this.clock >= PH8_SLIDE_S) this.phase = 'done';
+		return this.paint();
+	}
+
+	private paint(): boolean {
+		const { canvas, texture } = this.strip;
+		const ctx = canvas.getContext('2d')!;
+		if (!this.ready || this.phase === 'armed') {
+			ctx.setTransform(1, 0, 0, 1, 0, 0);
+			ctx.clearRect(0, 0, canvas.width, canvas.height);
+			texture.needsUpdate = true;
+			return true;
+		}
+		const { y: slotY, w: slotW, h: slotH, textX } = PH8_COMING_SOON_SLOT;
+		ctx.font = PH8_COMING_SOON_FONT;
+		const textW = ctx.measureText('Coming soon').width;
+		// Snap both the travel and left clip edge to whole Luminator 4X7 dot columns so dots step in whole.
+		const leadCols = Math.floor(textX / PH8_DOT_PITCH);
+		const clipLeft = textX - leadCols * PH8_DOT_PITCH;
+		const totalCols = leadCols + Math.ceil(textW / PH8_DOT_PITCH);
+		const progress = this.phase === 'done' ? 1 : easeOutCubic(THREE.MathUtils.clamp(this.clock / PH8_SLIDE_S, 0, 1));
+		const steppedCols = Math.round(progress * totalCols);
+		if (steppedCols === this.lastSteppedCols) return false;
+		this.lastSteppedCols = steppedCols;
+
+		ctx.setTransform(1, 0, 0, 1, 0, 0);
+		ctx.clearRect(0, 0, canvas.width, canvas.height);
+		ctx.setTransform(TEXTURE_SCALE, 0, 0, TEXTURE_SCALE, 0, 16 * TEXTURE_SCALE);
+		ctx.save();
+		ctx.beginPath();
+		ctx.rect(clipLeft, slotY, slotW - clipLeft, slotH);
+		ctx.clip();
+		const x = textX - (totalCols - steppedCols) * PH8_DOT_PITCH;
+		drawTextBlock(ctx, {
+			x,
+			middle: slotY + slotH / 2,
+			width: 304,
+			color: '#fff',
+			paras: [{ ...line(16, 'Coming soon'), family: '"Luminator 4X7"', weight: 400 }],
+		});
+		ctx.restore();
+		texture.needsUpdate = true;
+		return true;
+	}
+
+	dispose() {
+		this.disposed = true;
+		this.strip.dispose();
+	}
 }
 
 export class Ph5Overlay {
