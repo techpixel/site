@@ -1716,41 +1716,10 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 
 	const siteWordmarkEl = document.getElementById('site-wordmark');
 	const sectionNavEl = document.getElementById('section-nav');
-	// Each time the corner wordmark opens into its about card, a lift sweeps across the letters left to right, as if
-	// a cursor glided across at a steady speed: each starts by its centre's place along the name (data-sweep-at, 0-1),
-	// crossing it in ~1s (83ms a letter on average), and stays lifted for 200ms, so a few overlap. Opening again while a
-	// sweep is still running is ignored, so one sweep always plays out whole.
-	const WORDMARK_SWEEP = { perLetterMs: 83, hoverMs: 200 } as const;
-	const wordmarkSweepTimers: number[] = [];
-	let wordmarkSweepEndsAt = 0;
-	const playWordmarkSweep = () => {
-		if (!siteWordmarkEl || performance.now() < wordmarkSweepEndsAt) return;
-		const letters = [...siteWordmarkEl.querySelectorAll<HTMLElement>('.site-wordmark-letter')];
-		// The card's white copy of the name (wordmark-about) lifts letter for letter with the black one under it.
-		const inkLetters = [...document.querySelectorAll<HTMLElement>('.site-wordmark-ink .site-wordmark-letter')];
-		const crossMs = (letters.length - 1) * WORDMARK_SWEEP.perLetterMs;
-		wordmarkSweepEndsAt = performance.now() + crossMs + WORDMARK_SWEEP.hoverMs;
-		wordmarkSweepTimers.length = 0;
-		letters.forEach((letter, i) =>
-			wordmarkSweepTimers.push(
-				window.setTimeout(() => {
-					letter.classList.add('is-swept');
-					inkLetters[i]?.classList.add('is-swept');
-					wordmarkSweepTimers.push(
-						window.setTimeout(() => {
-							letter.classList.remove('is-swept');
-							inkLetters[i]?.classList.remove('is-swept');
-						}, WORDMARK_SWEEP.hoverMs),
-					);
-				}, Number(letter.dataset.sweepAt ?? i / (letters.length - 1)) * crossMs),
-			),
-		);
-	};
-	const sweepWordmark = !matchMedia('(prefers-reduced-motion: reduce)').matches;
 	const siteWordmarkCornerEl = document.getElementById('site-wordmark-corner');
 	const wordmarkAbout =
 		siteWordmarkCornerEl && siteWordmarkEl
-			? initWordmarkAbout(siteWordmarkCornerEl, siteWordmarkEl, sweepWordmark ? playWordmarkSweep : undefined)
+			? initWordmarkAbout(siteWordmarkCornerEl, siteWordmarkEl)
 			: null;
 	// The corner wordmark and section nav fade in from halfway through the banner's shrink, wherever the coil is scrolled.
 	const showSiteChrome = () => {
@@ -3353,6 +3322,8 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			const waveVisible = snapWaveProgress > 0.001;
 			if (snapWaveMesh.visible !== waveVisible) {
 				document.body.toggleAttribute('data-footer-wave', waveVisible);
+				if (siteWordmarkCornerEl) siteWordmarkCornerEl.inert = waveVisible;
+				if (waveVisible) wordmarkAbout?.close();
 			}
 			snapWaveMesh.visible = waveVisible;
 			if (waveVisible) {
@@ -3480,7 +3451,6 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		updateFixedProjectPopover(null);
 		wordmarkAbout?.dispose();
 		siteWordmarkEl?.removeEventListener('click', onWordmarkClick);
-		wordmarkSweepTimers.forEach((t) => window.clearTimeout(t));
 		if (siteWordmarkEl) {
 			siteWordmarkEl.dataset.visible = 'false';
 			siteWordmarkEl.setAttribute('aria-hidden', 'true');
@@ -3518,6 +3488,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		snapWaveGeo.dispose();
 		snapWaveMat.dispose();
 		document.body.removeAttribute('data-footer-wave');
+		if (siteWordmarkCornerEl) siteWordmarkCornerEl.inert = false;
 		document.body.style.backgroundColor = '';
 		stripeDivider.dispose();
 		dvd2?.dispose();

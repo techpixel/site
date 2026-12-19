@@ -7,12 +7,12 @@
 const CLOSE_DELAY_MS = 160;
 // The card's grow/shrink (index.astro's .site-wordmark-panel transition).
 const SHRINK_MS = 420;
-// 36px bounding box around the 238 x 40 wordmark (which sits at top: 24px, left: 24px).
-const TRIGGER = { width: 298, height: 100 } as const;
-// The open card: its 510 x 224 fill plus the 1px white border outside it on the right and bottom.
-const CARD = { width: 511, height: 225 } as const;
-// Originally designed for an XL monitor (1920x1080+); scale down proportionally on smaller screens.
-const DESIGN_VIEWPORT = { width: 1920, height: 1080 } as const;
+// 36px buffer around the ~194 x 38 corner wordmark (Figma 280:10146, flush at top: 0, left: 0).
+const TRIGGER = { width: 230, height: 74 } as const;
+// The open card: its 510 x 198 fill plus the 1px white border outside it on the right and bottom.
+const CARD = { width: 511, height: 199 } as const;
+// Designed against the 1498x895 Figma frame (166:2253); scale down proportionally on smaller screens.
+const DESIGN_VIEWPORT = { width: 1498, height: 895 } as const;
 const MIN_SCALE = 0.6;
 
 const computeScale = () => {
@@ -27,6 +27,7 @@ const within = (x: number, y: number, box: { width: number; height: number }, sc
 export interface WordmarkAbout {
 	/** Where the coil's own hover landed this frame, and whether it found something there to react to. */
 	coilHover(x: number, y: number, coilBusy: boolean): void;
+	close(): void;
 	dispose(): void;
 }
 
@@ -49,8 +50,8 @@ export function initWordmarkAbout(corner: HTMLElement, link: HTMLElement, onOpen
 	};
 	const setOpen = (open: boolean) => {
 		stayOpen();
-		// Only once the wordmark itself has faded in (and isn't hidden behind All Projects).
-		const next = open && link.dataset.visible === 'true';
+		// Only once the wordmark itself has faded in (and isn't hidden in the footer scene or behind All Projects).
+		const next = open && link.dataset.visible === 'true' && !document.body.hasAttribute('data-footer-wave');
 		if (next && !isOpen()) onOpen?.();
 		corner.dataset.open = String(next);
 		// data-active spans the shrink too, so the footer wave's colour flip waits until the card is fully away.
@@ -99,8 +100,11 @@ export function initWordmarkAbout(corner: HTMLElement, link: HTMLElement, onOpen
 
 	return {
 		coilHover(x, y, coilBusy) {
-			if (!hover || isOpen() || coilBusy) return;
+			if (!hover || isOpen() || coilBusy || document.body.hasAttribute('data-footer-wave')) return;
 			if (within(x, y, TRIGGER, scale)) setOpen(true);
+		},
+		close() {
+			setOpen(false);
 		},
 		dispose() {
 			stayOpen();

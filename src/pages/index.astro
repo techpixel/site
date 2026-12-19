@@ -1,7 +1,6 @@
 ---
 import CursorPill from "../components/CursorPill.astro";
 import BandContent from "../components/BandContent.astro";
-import wordmarkSvg from "../assets/manitej-wordmark.svg?raw";
 import endingMailSvg from "../assets/ending/mail.svg?raw";
 import endingXFrameSvg from "../assets/ending/x-frame.svg?raw";
 import endingXLogoSvg from "../assets/ending/x-logo.svg?raw";
@@ -124,52 +123,6 @@ const shelfColumns = [
 // The about card the corner wordmark opens into (Figma lLPGIMZ7pCCwwsWLF4vL7p 207:192, without its Speak tabs).
 const WORDMARK_BIO =
     "I’m a designer and programmer who makes things for the heck of it.";
-// Corner wordmark letters (one absolute M/C/Z path each). Opening the about card sweeps a lift across the letters
-// left to right (conical-helix): each pushes further along the wave, letters sitting below the curve's midline
-// dropping and letters above it rising, by more the closer they are to a peak.
-const WORDMARK_LIFT_PX = 4;
-const wordmarkLetters = [
-    ...wordmarkSvg.matchAll(/<path[^>]* d="([^"]+)"/g),
-].map(([, d]) => {
-    const nums = d.match(/-?\d*\.?\d+(?:e-?\d+)?/g)!.map(Number);
-    const xs = nums.filter((_, i) => i % 2 === 0);
-    const ys = nums.filter((_, i) => i % 2 === 1);
-    const [x, y] = [Math.min(...xs), Math.min(...ys)];
-    return { d, x, y, w: Math.max(...xs) - x, h: Math.max(...ys) - y };
-});
-const wordmarkCenters = wordmarkLetters.map((l) => l.y + l.h / 2);
-const wordmarkMidline =
-    (Math.min(...wordmarkCenters) + Math.max(...wordmarkCenters)) / 2;
-const wordmarkAmplitude = Math.max(...wordmarkCenters) - wordmarkMidline;
-// One still click area over the whole name, overhanging the glyphs by more than the lift, so the pointer cursor
-// doesn't flicker across the gaps between letters, their counters, or a letter sliding under a still cursor.
-const WORDMARK_HIT_PAD_X = 4;
-const WORDMARK_HIT_PAD_Y = 6;
-const wordmarkHit = (() => {
-    const left =
-        Math.min(...wordmarkLetters.map((l) => l.x)) - WORDMARK_HIT_PAD_X;
-    const right =
-        Math.max(...wordmarkLetters.map((l) => l.x + l.w)) + WORDMARK_HIT_PAD_X;
-    const top =
-        Math.min(...wordmarkLetters.map((l) => l.y)) - WORDMARK_HIT_PAD_Y;
-    const bottom =
-        Math.max(...wordmarkLetters.map((l) => l.y + l.h)) + WORDMARK_HIT_PAD_Y;
-    return { x: left, y: top, width: right - left, height: bottom - top };
-})();
-// Where each letter's centre sits along the name, 0 (M) to 1 (u): the sweep starts letters by this, so the lift
-// travels at one steady speed, word gap included, like a cursor gliding across.
-const wordmarkCentersX = wordmarkLetters.map((l) => l.x + l.w / 2);
-const wordmarkSweepAt = (i: number) =>
-    (
-        (wordmarkCentersX[i] - wordmarkCentersX[0]) /
-        (wordmarkCentersX.at(-1)! - wordmarkCentersX[0])
-    ).toFixed(3);
-// The lift eases through zero at the midline (sin of the letter's place on the wave), so the j and the B, either side
-// of the crossing, move only a little and in step with their neighbours rather than snapping apart in opposite ways.
-const wordmarkLift = (i: number) => {
-    const t = (wordmarkCenters[i] - wordmarkMidline) / wordmarkAmplitude;
-    return (Math.sin((t * Math.PI) / 2) * WORDMARK_LIFT_PX).toFixed(2);
-};
 ---
 
 <!doctype html>
@@ -636,6 +589,17 @@ const wordmarkLift = (i: number) => {
 
             .section-nav-webring a:hover,
             .section-nav-webring a:focus-visible {
+            /* Hide the corner wordmark in the footer scene: multiply keeps it intact on white while the black wave
+               swallows it pixel-by-pixel, leaving it completely hidden once the footer is black. */
+            body[data-footer-wave] .site-wordmark-corner {
+                mix-blend-mode: multiply;
+            }
+
+            body[data-footer-wave] .site-wordmark-corner .site-wordmark,
+            body[data-footer-wave] .site-wordmark-corner .site-wordmark-guard {
+                pointer-events: none;
+            }
+
                 color: #000000;
             }
 
@@ -644,15 +608,10 @@ const wordmarkLift = (i: number) => {
                     display: none;
                 }
             }
+                width: max-content;
 
-            /* As the footer wave crosses each glyph, preserve its ink on white and reverse it on black. */
-            /* Not while the about panel is open: its white letters already sit on their own black. */
-            /* The wordmark corner only while its card is fully away (data-active, set by wordmark-about). */
-            body[data-footer-wave]
-                :is(
-                    .section-nav,
-                    .site-wordmark-corner:not([data-active="true"])
-                ) {
+            /* As the footer wave crosses each glyph in the section nav, preserve its ink on white and reverse it on black. */
+            body[data-footer-wave] .section-nav {
                 filter: invert(1);
                 mix-blend-mode: difference;
             }
@@ -670,21 +629,18 @@ const wordmarkLift = (i: number) => {
                 transform-origin: top left;
             }
 
-            /* Grows from the wordmark's own box (its 24px margin all round) to the full card. The 4px border sits outside
-               the fill (Figma's outside stroke): off-screen past the top and left edges, so the black runs flush into the
-               corner and the white edge shows only on the right and bottom. */
-            /* A layer over the black name: the black card with its own white name grows out of the top-left corner (and
-               shrinks back into it), uncovering the white name and copy as it goes. The 4px border sits outside the fill
-               (Figma's outside stroke), off-screen past the top and left edges. It takes no pointer; the name below it
-               still does, and the guard below takes the rest of the open card off the coil. */
+            /* Grows out from behind the corner wordmark badge to the full about card. The 1px border sits outside the
+               fill, off-screen past the top and left edges, so the black runs flush into the corner and the white edge
+               shows only on the right and bottom. It takes no pointer; the wordmark link sits above it, and the guard
+               below takes the rest of the open card off the coil. */
             .site-wordmark-panel {
                 position: absolute;
                 top: -1px;
                 left: -1px;
                 z-index: 2;
                 box-sizing: content-box;
-                width: 0;
-                height: 0;
+                width: 193px;
+                height: 37px;
                 background-color: #000000;
                 border: 1px solid #ffffff;
                 overflow: hidden;
@@ -695,39 +651,24 @@ const wordmarkLift = (i: number) => {
                     height 420ms cubic-bezier(0.22, 1, 0.36, 1),
                     visibility 0s linear 420ms;
             }
+                z-index: 1;
 
             .site-wordmark-corner[data-open="true"] .site-wordmark-panel {
-                /* Figma's 247 less the 27px tab row it no longer has, plus the site's 4px-taller name. */
                 width: 510px;
-                height: 224px;
+                height: 198px;
                 visibility: visible;
                 transition:
                     width 420ms cubic-bezier(0.22, 1, 0.36, 1),
                     height 420ms cubic-bezier(0.22, 1, 0.36, 1);
             }
 
-            /* The white name, exactly over the black one. */
-            .site-wordmark-ink {
-                position: absolute;
-                top: 24px;
-                left: 24px;
-                display: block;
-                width: 238.014px;
-                height: 40px;
-                overflow: visible;
-            }
-
-            .site-wordmark-ink path {
-                fill: #ffffff;
-            }
-
-            /* Under the name: the open card's whole area (border included), so the coil beneath it gets no pointer. */
+            /* Under the panel and badge: the open card's whole area (border included), so the coil beneath gets no pointer. */
             .site-wordmark-guard {
                 position: absolute;
                 top: 0;
                 left: 0;
                 width: 511px;
-                height: 225px;
+                height: 199px;
                 pointer-events: none;
             }
 
@@ -737,8 +678,8 @@ const wordmarkLift = (i: number) => {
 
             .site-wordmark-about {
                 position: absolute;
-                top: 88px;
-                left: 24px;
+                top: 62px;
+                left: 10px;
                 width: 462px;
                 font-family:
                     "Allo About",
@@ -758,42 +699,36 @@ const wordmarkLift = (i: number) => {
                 word-break: break-word;
             }
 
-            /* Above the guard, so it keeps its click and cursor while the card is open; under the card's layer. */
+            /* Figma lLPGIMZ7pCCwwsWLF4vL7p 280:10146: flush top-left black badge with white Luminator 8X16 wordmark.
+               Sits above the expanding about panel so it keeps its click and cursor while the card is open.
+               Luminator 8X16 glyphs sit ~2.4px above the baseline inside the 1em ascent (no descent), so equal 10px
+               padding with line-height: 1 optically centers the lowercase wordmark inside the ~194x38 box. */
             .site-wordmark {
-                display: block;
-                position: absolute;
-                top: 24px;
-                left: 24px;
-                z-index: 1;
+                display: flex;
+                align-items: center;
+                justify-content: center;
+                position: relative;
+                z-index: 3;
+                padding: 10px;
+                background-color: #000000;
+                color: #ffffff;
+                font-family: "Luminator 8X16", monospace;
+                font-size: 18.393px;
+                font-weight: 400;
+                opacity: 1;
+                pointer-events: auto;
+                font-style: normal;
+                line-height: 1;
+                text-decoration: none;
+                white-space: nowrap;
                 pointer-events: none;
                 opacity: 0;
                 /* As long as the banner's shrink (MORPH.durationMs). */
                 transition: opacity 850ms ease-out;
             }
 
-            .site-wordmark[data-visible="true"] {
-                opacity: 1;
-            }
-
-            .site-wordmark svg {
+            .site-wordmark-text {
                 display: block;
-                width: 238.014px;
-                height: 40px;
-                overflow: visible;
-            }
-
-            .site-wordmark-letter path {
-                pointer-events: none;
-                transition: transform 380ms cubic-bezier(0.34, 1.56, 0.64, 1);
-            }
-
-            /* The still box behind the letters takes the hover, click and cursor; the glyphs themselves take none. */
-            .site-wordmark-hit {
-                pointer-events: none;
-            }
-
-            .site-wordmark[data-visible="true"] .site-wordmark-hit {
-                pointer-events: all;
             }
 
             .site-wordmark[data-visible="true"] {
@@ -801,14 +736,8 @@ const wordmarkLift = (i: number) => {
             }
 
             .site-wordmark:focus-visible {
-                outline: 2px solid #000000;
-                outline-offset: 4px;
-                border-radius: 4px;
-            }
-
-            /* conical-helix sweeps this across the letters, left to right, each time the about card opens. */
-            .site-wordmark-letter.is-swept path {
-                transform: translateY(var(--lift));
+                outline: 2px solid #ffffff;
+                outline-offset: -4px;
             }
 
             /* Figma 166:2299: the All Projects list, revealed once the coil has turned out of the top of the screen. */
@@ -1679,7 +1608,6 @@ const wordmarkLift = (i: number) => {
                 .projects-back,
                 .projects-shelf,
                 .site-wordmark,
-                .site-wordmark-letter path,
                 .site-wordmark-panel,
                 .site-wordmark-about,
                 .section-nav,
@@ -2026,46 +1954,10 @@ const wordmarkLift = (i: number) => {
                 aria-hidden="true"
                 tabindex="-1"
             >
-                <svg
-                    viewBox="0 0 238.014 40"
-                    width="238"
-                    height="40"
-                    aria-hidden="true"
-                >
-                    <rect
-                        class="site-wordmark-hit"
-                        {...wordmarkHit}
-                        fill="transparent"
-                    />
-                    {wordmarkLetters.map((l, i) => (
-                        <g
-                            class="site-wordmark-letter"
-                            style={`--lift: ${wordmarkLift(i)}px`}
-                            data-sweep-at={wordmarkSweepAt(i)}
-                        >
-                            <path d={l.d} />
-                        </g>
-                    ))}
-                </svg>
+                <span class="site-wordmark-text">manitej boorgu</span>
             </a>
             <div class="site-wordmark-guard" aria-hidden="true"></div>
             <div class="site-wordmark-panel">
-                <svg
-                    class="site-wordmark-ink"
-                    viewBox="0 0 238.014 40"
-                    width="238"
-                    height="40"
-                    aria-hidden="true"
-                >
-                    {wordmarkLetters.map((l, i) => (
-                        <g
-                            class="site-wordmark-letter"
-                            style={`--lift: ${wordmarkLift(i)}px`}
-                        >
-                            <path d={l.d} />
-                        </g>
-                    ))}
-                </svg>
                 <div class="site-wordmark-about">
                     <p class="site-wordmark-bio">{WORDMARK_BIO}</p>
                 </div>
