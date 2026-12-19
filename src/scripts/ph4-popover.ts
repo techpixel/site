@@ -1,20 +1,7 @@
+import { placeAtPointer } from './cursor-pill';
 import type { PortalWindow } from './ph4-portal';
 
-// Pointer-following caption while a PH4 portal is open, scaled to match #cursor-pill.
-const MARGIN = 8;
-const OFFSET_X = 14;
-const OFFSET_Y = 16;
-const DESIGN_VIEWPORT = { width: 1920, height: 1080 } as const;
-const MIN_SCALE = 0.6;
-
-const popoverScale = () => {
-	const raw = Math.min(
-		window.innerWidth / DESIGN_VIEWPORT.width,
-		window.innerHeight / DESIGN_VIEWPORT.height,
-	);
-	return Math.min(1, Math.max(MIN_SCALE, raw));
-};
-
+// Pointer-following caption while a PH4 portal is open, sized and placed like #cursor-pill.
 export class Ph4Popover {
 	private readonly title: HTMLElement | null;
 	private readonly blurb: HTMLElement | null;
@@ -52,14 +39,7 @@ export class Ph4Popover {
 	}
 
 	private place(pointerX: number, pointerY: number) {
-		const { el } = this;
-		if (!el) return;
-		const scale = popoverScale();
-		const width = el.offsetWidth * scale;
-		const height = el.offsetHeight * scale;
-		const left = Math.min(pointerX + OFFSET_X, Math.max(MARGIN, innerWidth - MARGIN - width));
-		const top = Math.min(pointerY + OFFSET_Y, Math.max(MARGIN, innerHeight - MARGIN - height));
-		el.style.transform = `translate3d(${Math.round(left)}px, ${Math.round(top)}px, 0) scale(${scale})`;
+		if (this.el) placeAtPointer(this.el, pointerX, pointerY);
 	}
 
 	hide() {

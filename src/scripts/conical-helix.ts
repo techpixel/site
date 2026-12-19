@@ -4,6 +4,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
+import { placeAtPointer } from './cursor-pill';
 import {
 	HtmlRibbonRenderer,
 	PH2_SECTION_PX,
@@ -2245,17 +2246,6 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 	let popoverTargetY = 0;
 	let popoverGliding = false;
 
-	// Originally designed for an XL monitor (1920x1080+); scale down proportionally on smaller screens.
-	const CURSOR_PILL_DESIGN_VIEWPORT = { width: 1920, height: 1080 } as const;
-	const CURSOR_PILL_MIN_SCALE = 0.6;
-	const cursorPillScale = () => {
-		const raw = Math.min(
-			window.innerWidth / CURSOR_PILL_DESIGN_VIEWPORT.width,
-			window.innerHeight / CURSOR_PILL_DESIGN_VIEWPORT.height,
-		);
-		return Math.min(1, Math.max(CURSOR_PILL_MIN_SCALE, raw));
-	};
-
 	const updateCursorPill = (
 		label: string | null,
 		clientX: number,
@@ -2268,13 +2258,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 				cursorBadgeEl.textContent = label;
 				activeCursorLabel = label;
 			}
-			const scale = cursorPillScale() * scaleFactor;
-			const pad = 8;
-			const pillW = (cursorBadgeEl.offsetWidth || 106) * scale;
-			const pillH = (cursorBadgeEl.offsetHeight || 36) * scale;
-			const x = Math.min(clientX + 14, Math.max(pad, window.innerWidth - pillW - pad));
-			const y = Math.min(clientY + 16, Math.max(pad, window.innerHeight - pillH - pad));
-			cursorPillEl.style.transform = `translate3d(${x}px, ${y}px, 0) scale(${scale})`;
+			placeAtPointer(cursorPillEl, clientX, clientY, scaleFactor, cursorBadgeEl);
 			cursorPillEl.dataset.visible = 'true';
 		} else if (activeCursorLabel !== null) {
 			activeCursorLabel = null;
