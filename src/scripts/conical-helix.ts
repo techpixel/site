@@ -1255,8 +1255,8 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 	const HAND_SHEET_ROWS = 8;
 	const HAND_SETTLE_END_FRAME = 47;
 	const HAND_PRE_SNAP_END_FRAME = 28; // frames 0..28: the turn (22 at the spiral's end); 29..33 close in on the snap
-	// Dot pitch 1.75x PH2's LED grid on screen (~7 device px apart at 1440x900, DPR 2). Rows keep the cells
-	// square on the 10.4 x 11.94 plane (and the sheet's 360:414 frames).
+	// Dot pitch ~1.9x PH2's LED grid on screen (1.75x before the hand was scaled up 1.1x). Rows keep the cells
+	// square on the 10.4 x 11.94 plane, before HAND_SCALE (and the sheet's 360:414 frames).
 	const HAND_GRID_COLS = 165;
 	const HAND_GRID_ROWS = 189;
 	const handCutoutTex = new THREE.TextureLoader().load('/images/hand-cutout-sheet.png', () => {
@@ -1267,8 +1267,9 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 	handCutoutTex.magFilter = THREE.LinearFilter;
 	handCutoutTex.wrapS = THREE.ClampToEdgeWrapping;
 	handCutoutTex.wrapT = THREE.ClampToEdgeWrapping;
-	const HAND_WIDTH = 10.4;
-	const HAND_HEIGHT = 11.94;
+	const HAND_SCALE = 1.1; // the whole LED hand, dots included
+	const HAND_WIDTH = 10.4 * HAND_SCALE;
+	const HAND_HEIGHT = 11.94 * HAND_SCALE;
 	const handGeo = new THREE.PlaneGeometry(HAND_WIDTH, HAND_HEIGHT);
 	// Sampling the hand's sheet: two neighbouring frames blended.
 	const HAND_SAMPLE_GLSL = /* glsl */ `
@@ -2040,12 +2041,18 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 	// Scroll angle -> hand frame, linear between these keys. The turn runs almost to the spiral's end: the hand comes
 	// round to face you, two fingers up and apart (frame 22), just before it; the rest of it and the close-in on the
 	// snap (28 -> 34) play out past the spiral.
-	const HAND_FRAME_AT_SPIRAL_END = 22;
 	const HAND_FACING_BEFORE_SPIRAL_END = 0.25; // scroll angle, rad
 	const HAND_CLOSE_IN_SCROLL = 1.0;
+	// The turn (frames 0 -> 22) runs from the hand's first appearance to facing you. The footage doesn't turn evenly:
+	// frames 0..12 barely move, 12..22 swing round 2-3x as fast. So each frame is placed by its share of the whole pose
+	// change up to it (RMSE between neighbouring frames of hand-cutout-sheet.png, summed): the turn goes at a steady rate.
+	const handFacingAngle = spiralEndAngle - HAND_FACING_BEFORE_SPIRAL_END;
+	const HAND_TURN_PROGRESS = [
+		0, 0.024, 0.044, 0.07, 0.097, 0.126, 0.149, 0.168, 0.203, 0.231, 0.268, 0.298, 0.338, 0.392, 0.446, 0.514, 0.586,
+		0.638, 0.695, 0.772, 0.851, 0.928, 1,
+	] as const;
 	const handFrameKeys: ReadonlyArray<readonly [angle: number, frame: number]> = [
-		[handSlideStartAngle, 0],
-		[spiralEndAngle - HAND_FACING_BEFORE_SPIRAL_END, HAND_FRAME_AT_SPIRAL_END],
+		...HAND_TURN_PROGRESS.map((p, frame) => [THREE.MathUtils.lerp(handSlideStartAngle, handFacingAngle, p), frame] as const),
 		[maxScrollAngle - HAND_CLOSE_IN_SCROLL, HAND_PRE_SNAP_END_FRAME],
 		[maxScrollAngle, HAND_SNAP_TRIGGER_FRAME],
 	];
@@ -3372,7 +3379,10 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 				handMat.uniforms.uWaveFeather.value = feather;
 				handMat.uniforms.uWaveScale.value = Math.max(farthestCorner, 1e-3);
 				handMat.uniforms.uWaveTime.value = snapWaveDriftS;
-				handMat.depthTest = false;
+				// Snapped, the white hand sits over the black, which covers the coil (its depth included). Un-snapping,
+				// the hand is under the black (its dots there are discarded), and where the black has already cleared
+				// the coil is back in front of it, so it depth-tests as usual.
+				handMat.depthTest = !handSnapped;
 				document.body.style.backgroundColor = snapWaveProgress >= 0.999 ? '#000000' : '';
 			} else {
 				handMat.uniforms.uWaveRadius.value = -1;
