@@ -2439,7 +2439,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 					projectFlipAnimations = [];
 				});
 			}
-			projectPopoverMedia?.setAttribute('aria-label', FIXED_PROJECT_POPOVERS[projectId].imageAlt);
+			projectPopoverMedia?.setAttribute('aria-label', FIXED_PROJECT_POPOVERS[projectId].imageAlt ?? FIXED_PROJECT_POPOVERS[projectId].title);
 			for (const panel of projectPopoverPanels) {
 				const active = panel.dataset.card === projectId;
 				panel.dataset.active = String(active);

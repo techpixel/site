@@ -105,21 +105,6 @@ const allProjects = [
         icon: null,
     },
 ];
-// Figma 246:2445 (front) and 246:2459 (back). Keep the alternating columns and duplicates for scroll testing.
-const shelfColumns = [
-    [
-        { ...allProjects[0], size: "tall" as const },
-        { ...allProjects[3], size: "square" as const },
-        { ...allProjects[0], size: "tall" as const },
-        { ...allProjects[2], size: "square" as const },
-    ],
-    [
-        { ...allProjects[2], size: "square" as const },
-        { ...allProjects[1], size: "tall" as const },
-        { ...allProjects[3], size: "square" as const },
-        { ...allProjects[1], size: "tall" as const },
-    ],
-];
 // The about card the corner wordmark opens into (Figma lLPGIMZ7pCCwwsWLF4vL7p 207:192, without its Speak tabs).
 const WORDMARK_BIO =
     "I’m a designer and programmer who makes things for the heck of it.";
@@ -589,6 +574,21 @@ const WORDMARK_BIO =
 
             .section-nav-webring a:hover,
             .section-nav-webring a:focus-visible {
+                color: #000000;
+            }
+
+            @media (max-width: 720px) {
+                .section-nav {
+                    display: none;
+                }
+            }
+
+            /* As the footer wave crosses each glyph in the section nav, preserve its ink on white and reverse it on black. */
+            body[data-footer-wave] .section-nav {
+                filter: invert(1);
+                mix-blend-mode: difference;
+            }
+
             /* Hide the corner wordmark in the footer scene: multiply keeps it intact on white while the black wave
                swallows it pixel-by-pixel, leaving it completely hidden once the footer is black. */
             body[data-footer-wave] .site-wordmark-corner {
@@ -600,22 +600,6 @@ const WORDMARK_BIO =
                 pointer-events: none;
             }
 
-                color: #000000;
-            }
-
-            @media (max-width: 720px) {
-                .section-nav {
-                    display: none;
-                }
-            }
-                width: max-content;
-
-            /* As the footer wave crosses each glyph in the section nav, preserve its ink on white and reverse it on black. */
-            body[data-footer-wave] .section-nav {
-                filter: invert(1);
-                mix-blend-mode: difference;
-            }
-
             /* Figma lLPGIMZ7pCCwwsWLF4vL7p 207:177 -> 207:192: hovering the corner wordmark grows a black about card out
                from behind it. The corner itself takes no pointer, so the coil keeps its trigger area (wordmark-about);
                only the link, and the card once open, sit over it. */
@@ -624,6 +608,7 @@ const WORDMARK_BIO =
                 top: 0;
                 left: 0;
                 z-index: 15;
+                width: max-content;
                 pointer-events: none;
                 transform: scale(var(--wordmark-scale, 1));
                 transform-origin: top left;
@@ -651,7 +636,6 @@ const WORDMARK_BIO =
                     height 420ms cubic-bezier(0.22, 1, 0.36, 1),
                     visibility 0s linear 420ms;
             }
-                z-index: 1;
 
             .site-wordmark-corner[data-open="true"] .site-wordmark-panel {
                 width: 510px;
@@ -667,6 +651,7 @@ const WORDMARK_BIO =
                 position: absolute;
                 top: 0;
                 left: 0;
+                z-index: 1;
                 width: 511px;
                 height: 199px;
                 pointer-events: none;
@@ -715,8 +700,6 @@ const WORDMARK_BIO =
                 font-family: "Luminator 8X16", monospace;
                 font-size: 18.393px;
                 font-weight: 400;
-                opacity: 1;
-                pointer-events: auto;
                 font-style: normal;
                 line-height: 1;
                 text-decoration: none;
@@ -732,6 +715,8 @@ const WORDMARK_BIO =
             }
 
             .site-wordmark[data-visible="true"] {
+                opacity: 1;
+                pointer-events: auto;
                 cursor: pointer;
             }
 
@@ -950,14 +935,7 @@ const WORDMARK_BIO =
                 color: #000000;
             }
 
-            /* Figma 232:1160: centered 2-column vertical All Projects bento revealed inside the stretched spiral gap. */
-            @font-face {
-                font-family: "Allo Project Copy";
-                src: url("/fonts/allo-project-copy.ttf") format("truetype");
-                font-weight: 400;
-                font-display: swap;
-            }
-
+            /* All Projects bento revealed inside the stretched spiral gap. */
             .projects-shelf {
                 --shelf-u: clamp(1px, min(100vw / 1440, 100vh / 800), 2px);
                 position: fixed;
@@ -995,7 +973,7 @@ const WORDMARK_BIO =
                 display: flex;
                 flex-direction: column;
                 align-items: flex-start;
-                width: min(calc(776 * var(--shelf-u)), calc(100% - 40px));
+                width: min(calc(880 * var(--shelf-u)), calc(100% - 40px));
                 margin: calc(104 * var(--shelf-u)) auto calc(16 * var(--shelf-u));
                 padding: 0;
             }
@@ -1051,214 +1029,63 @@ const WORDMARK_BIO =
             }
 
             .projects-shelf-track {
-                display: grid;
-                grid-template-columns: repeat(2, minmax(0, 1fr));
-                column-gap: calc(18 * var(--shelf-u));
-                align-items: start;
-                width: min(calc(776 * var(--shelf-u)), calc(100% - 40px));
-                margin: 0 auto;
-                padding: 0 0 calc(80 * var(--shelf-u));
-                list-style: none;
-            }
-
-            .projects-shelf-col {
                 display: flex;
                 flex-direction: column;
-                gap: calc(18 * var(--shelf-u));
-                margin: 0;
-                padding: 0;
-                list-style: none;
+                gap: calc(12 * var(--shelf-u));
+                width: min(calc(880 * var(--shelf-u)), calc(100% - 40px));
+                margin: 0 auto;
+                padding: 0 0 calc(80 * var(--shelf-u));
             }
 
-            .projects-shelf-card {
-                position: relative;
-                box-sizing: border-box;
-                isolation: isolate;
-                aspect-ratio: 1;
-                border: calc(2 * var(--shelf-u)) solid #000000;
-                border-radius: calc(12 * var(--shelf-u));
-                overflow: clip;
-                background: #fff;
-                font-family:
-                    "Allo Nav",
-                    "Allo",
-                    -apple-system,
-                    BlinkMacSystemFont,
-                    sans-serif;
-                -webkit-font-smoothing: antialiased;
+            .projects-shelf-hero {
+                display: grid;
+                grid-template-columns: minmax(0, 530fr) minmax(0, 338fr);
+                gap: calc(12 * var(--shelf-u));
             }
 
-            .projects-shelf-card[data-size="tall"] {
-                aspect-ratio: 379 / 454;
-            }
-
-            .projects-shelf-media {
-                position: absolute;
-                inset: 0;
-                z-index: -1;
-                overflow: hidden;
-                pointer-events: none;
-            }
-
-            .projects-shelf-media::after {
-                content: "";
-                position: absolute;
-                inset: 0 0 auto;
-                height: calc(114 * var(--shelf-u));
-                background-image: linear-gradient(
-                    180deg,
-                    rgba(0, 0, 0, 0.9) 31.117%,
-                    rgba(0, 0, 0, 0.881) 34.072%,
-                    rgba(0, 0, 0, 0.86) 36.718%,
-                    rgba(0, 0, 0, 0.837) 39.169%,
-                    rgba(0, 0, 0, 0.809) 41.536%,
-                    rgba(0, 0, 0, 0.777) 43.931%,
-                    rgba(0, 0, 0, 0.739) 46.466%,
-                    rgba(0, 0, 0, 0.694) 49.252%,
-                    rgba(0, 0, 0, 0.643) 52.402%,
-                    rgba(0, 0, 0, 0.582) 56.028%,
-                    rgba(0, 0, 0, 0.513) 60.24%,
-                    rgba(0, 0, 0, 0.434) 65.151%,
-                    rgba(0, 0, 0, 0.344) 70.873%,
-                    rgba(0, 0, 0, 0.242) 77.517%,
-                    rgba(0, 0, 0, 0.128) 85.196%,
-                    rgba(0, 0, 0, 0) 94.022%
-                );
-            }
-
-            .projects-shelf-media img {
-                display: block;
-                width: 100%;
-                height: 100%;
-                object-fit: cover;
-                object-position: left top;
-            }
-
-            .projects-shelf-card[data-size="tall"] .projects-shelf-media img {
-                position: relative;
-                top: -0.12%;
-                left: 0.02%;
-                width: 172.81%;
-                height: 100.21%;
-                max-width: none;
-                object-fit: fill;
-            }
-
-            .projects-shelf-bar {
+            .projects-shelf-stack {
                 display: flex;
-                align-items: center;
-                gap: calc(6 * var(--shelf-u));
-                height: calc(56 * var(--shelf-u));
-                box-sizing: border-box;
-                padding: calc(16 * var(--shelf-u)) calc(16 * var(--shelf-u))
-                    calc(10.3125 * var(--shelf-u));
+                flex-direction: column;
+                gap: calc(12 * var(--shelf-u));
             }
 
-            .projects-shelf-icon {
+            .projects-shelf-row {
+                display: grid;
+                grid-template-columns: repeat(3, minmax(0, 1fr));
+                gap: calc(12 * var(--shelf-u));
+            }
+
+            .projects-shelf-bento-card {
                 position: relative;
-                display: block;
-                flex-shrink: 0;
-                width: calc(29.688 * var(--shelf-u));
-                height: calc(29.688 * var(--shelf-u));
+                border-radius: calc(8 * var(--shelf-u));
+                overflow: hidden;
+                background: #d9d9d9;
             }
 
-            .projects-shelf-icon--midnight {
-                overflow: clip;
-                border-radius: calc(5.7 * var(--shelf-u));
-                box-shadow: inset 0 0 0 calc(1 * var(--shelf-u)) #000000;
-                background: #f24b4b;
+            .projects-shelf-bento-card--wide {
+                aspect-ratio: 1590 / 753;
             }
 
-            .projects-shelf-icon--midnight img {
-                position: absolute;
-                top: 16.42%;
-                left: 8.42%;
-                width: 83.37%;
-                height: auto;
-                display: block;
-                max-width: none;
+            .projects-shelf-bento-card--tall {
+                min-height: 0;
+                height: 100%;
             }
 
-            .projects-shelf-card-title {
-                flex: 1 0 0;
-                min-width: 0;
-                margin: 0;
-                font-size: calc(20 * var(--shelf-u));
-                font-weight: 500;
-                line-height: normal;
-                font-variation-settings:
-                    "opsz" 32,
-                    "ROND" 24;
-                color: #ffffff;
-            }
-
-            .projects-shelf-card-title a {
-                color: inherit;
-                text-decoration: none;
-            }
-
-            .projects-shelf-card-title a::before {
-                content: "";
-                position: absolute;
-                inset: 0;
-            }
-
-            .projects-shelf-card-title a::after {
-                content: " →";
-            }
-
-            @media (prefers-reduced-motion: no-preference) {
-                .projects-shelf-card {
-                    --card-fade: 240ms ease-in-out;
-                }
-
-                .projects-shelf-media,
-                .projects-shelf-blurb {
-                    transition: opacity var(--card-fade);
-                }
-
-                .projects-shelf-card-title {
-                    transition: color var(--card-fade);
-                }
-            }
-
-            .projects-shelf-blurb {
-                margin: 0;
-                padding: 0 calc(16 * var(--shelf-u)) calc(16 * var(--shelf-u));
-                font-family: "Allo Project Copy", "Allo", sans-serif;
-                font-weight: 400;
-                font-size: calc(14 * var(--shelf-u));
-                line-height: calc(22 * var(--shelf-u));
-                color: #000;
-                opacity: 0;
-                pointer-events: none;
-            }
-
-            .projects-shelf-card:is(:hover, :focus-within) {
-                .projects-shelf-media {
-                    opacity: 0;
-                }
-
-                .projects-shelf-card-title {
-                    color: #000;
-                }
-
-                .projects-shelf-blurb {
-                    opacity: 1;
-                }
+            .projects-shelf-bento-card--square {
+                aspect-ratio: 1;
             }
 
             @media (max-width: 815px) {
                 .projects-shelf-header {
                     margin: 88px auto 16px;
                 }
-                .projects-shelf-header,
-                .projects-shelf-track {
-                    width: min(379px, calc(100% - 40px));
-                }
-                .projects-shelf-track {
+                .projects-shelf-hero,
+                .projects-shelf-row {
                     grid-template-columns: minmax(0, 1fr);
-                    row-gap: 18px;
+                }
+                .projects-shelf-bento-card--tall {
+                    height: auto;
+                    aspect-ratio: 1;
                 }
             }
 
@@ -1888,55 +1715,18 @@ const WORDMARK_BIO =
                     </h1>
                 </div>
                 <div id="projects-shelf-track" class="projects-shelf-track">
-                    {shelfColumns.map((col) => (
-                        <ul class="projects-shelf-col">
-                            {col.map(({ id, title, blurb, image, icon, href, size }) => (
-                                <li
-                                    class="projects-shelf-card"
-                                    data-project={id}
-                                    data-size={size}
-                                    tabindex={href ? undefined : 0}
-                                >
-                                    <div class="projects-shelf-media">
-                                        <img
-                                            src={image}
-                                            alt={`${title} screenshots`}
-                                            width={id === "horizons" ? 3356 : 1320}
-                                            height={id === "horizons" ? 2024 : 796}
-                                            loading="lazy"
-                                        />
-                                    </div>
-                                    <div class="projects-shelf-bar">
-                                        {icon === "horizons" && (
-                                            <img
-                                                class="projects-shelf-icon"
-                                                src="/images/projects/horizons-icon.svg"
-                                                alt=""
-                                                width="22.5"
-                                                height="22.5"
-                                            />
-                                        )}
-                                        {icon === "midnight" && (
-                                            <span class="projects-shelf-icon projects-shelf-icon--midnight">
-                                                <img
-                                                    src="/images/projects/midnight-icon.svg"
-                                                    alt=""
-                                                    width="18.75"
-                                                    height="14.5"
-                                                />
-                                            </span>
-                                        )}
-                                        <h2 class="projects-shelf-card-title">
-                                            {href ? (
-                                                <a href={href} target="_blank" rel="noopener noreferrer">{title}</a>
-                                            ) : title}
-                                        </h2>
-                                    </div>
-                                    <p class="projects-shelf-blurb">{blurb}</p>
-                                </li>
-                            ))}
-                        </ul>
-                    ))}
+                    <div class="projects-shelf-hero" aria-hidden="true">
+                        <div class="projects-shelf-stack">
+                            <div class="projects-shelf-bento-card projects-shelf-bento-card--wide" />
+                            <div class="projects-shelf-bento-card projects-shelf-bento-card--wide" />
+                        </div>
+                        <div class="projects-shelf-bento-card projects-shelf-bento-card--tall" />
+                    </div>
+                    <div class="projects-shelf-row" aria-hidden="true">
+                        <div class="projects-shelf-bento-card projects-shelf-bento-card--square" />
+                        <div class="projects-shelf-bento-card projects-shelf-bento-card--square" />
+                        <div class="projects-shelf-bento-card projects-shelf-bento-card--square" />
+                    </div>
                 </div>
                 </div>
             </section>

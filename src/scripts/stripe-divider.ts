@@ -441,7 +441,7 @@ export class StripeDividerOverlay {
 	private lastScrollAngle = NaN;
 	private scrollAngle = 0;
 	private scrollDirection = 1;
-	private visiblePanels = PANEL.count;
+	private visiblePanels: number = PANEL.count;
 	private lastScrollAt = 0;
 	private scrollSpeed = 0; // Smoothed |d(scrollAngle)/dt| in rad/s
 	private arrowsMoving = false;

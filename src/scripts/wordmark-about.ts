@@ -2,8 +2,7 @@
 // coil anywhere in the corner's trigger area (207:177) where the coil has nothing to hover, or tabbing onto the name,
 // grows the black card out from behind it. The coil comes first: the trigger area takes no pointer of its own, and
 // over a sticker, card, stripe or anything else the coil reacts to, the card stays shut. Once open it stays while the
-// pointer is in the trigger area, folding back shortly after it leaves (or on Escape / focus moving out). onOpen runs each
-// time it goes from closed to open (the letter sweep).
+// pointer is in the trigger area, folding back shortly after it leaves (or on Escape / focus moving out).
 const CLOSE_DELAY_MS = 160;
 // The card's grow/shrink (index.astro's .site-wordmark-panel transition).
 const SHRINK_MS = 420;
@@ -31,7 +30,7 @@ export interface WordmarkAbout {
 	dispose(): void;
 }
 
-export function initWordmarkAbout(corner: HTMLElement, link: HTMLElement, onOpen?: () => void): WordmarkAbout {
+export function initWordmarkAbout(corner: HTMLElement, link: HTMLElement): WordmarkAbout {
 	const hover = matchMedia('(hover: hover)').matches;
 	let closeTimer = 0;
 	let settleTimer = 0;
@@ -52,7 +51,6 @@ export function initWordmarkAbout(corner: HTMLElement, link: HTMLElement, onOpen
 		stayOpen();
 		// Only once the wordmark itself has faded in (and isn't hidden in the footer scene or behind All Projects).
 		const next = open && link.dataset.visible === 'true' && !document.body.hasAttribute('data-footer-wave');
-		if (next && !isOpen()) onOpen?.();
 		corner.dataset.open = String(next);
 		// data-active spans the shrink too, so the footer wave's colour flip waits until the card is fully away.
 		window.clearTimeout(settleTimer);
