@@ -43,7 +43,7 @@ import { DVD2_HOLES_GLSL, DVD2_SECTION_PX, Dvd2FlipDotsOverlay } from './dvd2-fl
 import { PH5_INTRO_WIDTH_PX, PH5_SECTION_PX, PH8_FRAME, Ph5Overlay, Ph8Overlay } from './ph5';
 import { PH6_ALBUM_FOCUS_PX, Ph6Overlay } from './ph6';
 import { PH7_FRAME, Ph7Overlay } from './ph7';
-import { createDvd3, dvd3SectionPx } from './dvd3';
+import { createDvd3, dvd3SectionPx, updateDvd3 } from './dvd3';
 import { SectionNav } from './section-nav';
 import { PostSpiralLabel } from './dot-pixel-label';
 import { CHAR_LIFT, CHAR_SWIPE, DotPixelLabelAnimator } from './dot-pixel-label-animation';
@@ -2102,10 +2102,13 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		start: angleAtRibbonPosition(leftPx),
 		end: angleAtRibbonPosition(leftPx + widthPx),
 	});
-	// At the two reference views the near end of DVD3 is about 245 ribbon px from centre.
+	// At the start view the near end of DVD3 is about 245 ribbon px from centre; ramp to peak at the end of scroll.
 	const dvd3Section = dvd3SectionPx(data.outwardSampler, COIL_CONFIG.faceHeight);
 	const dvd3LeadPx = 245;
-	const dvd3Span = ribbonSpan(dvd3Section.left - dvd3LeadPx, dvd3Section.width + 2 * dvd3LeadPx);
+	const dvd3Span = {
+		start: angleAtRibbonPosition(dvd3Section.left - dvd3LeadPx),
+		end: maxScrollAngle,
+	};
 	const dvd3RecolorEnd = angleAtRibbonPosition(dvd3Section.left + 120);
 	const ph3Card = (id: string, leftInPh3: number) => ({
 		id,
@@ -3092,12 +3095,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		if (ph6.update(dt)) needsRender = true;
 		const animateDvd3 = dvd3Visible && !reducedMotion;
 		if (animateDvd3) {
-			const { uDrift, uCycle, uScrollProgress } = dvd3.material.uniforms;
-			// The chevron depth follows the visible position and holds when scrolling stops.
-			uScrollProgress.value = THREE.MathUtils.smoothstep(currentScrollAngle, dvd3Span.start, dvd3Span.end);
-			// Six single-arrow shifts realign the gradient and three colors.
-			uDrift.value = (uDrift.value + elapsedSeconds * (2.40625 / 15)) % 9;
-			uCycle.value = (uCycle.value + elapsedSeconds / 4.5) % 6;
+			updateDvd3(dvd3, elapsedSeconds, THREE.MathUtils.smoothstep(currentScrollAngle, dvd3Span.start, dvd3Span.end));
 			needsRender = true;
 		}
 		ph7.setOnScreen(ph7Visible);

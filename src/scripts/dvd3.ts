@@ -19,6 +19,25 @@ export interface Dvd3ColorSource {
 	uPalette: THREE.IUniform<THREE.Vector3[]>;
 }
 
+const DRIFT_RATE = 2.40625 / 15;
+const DRIFT_MULTIPLIER = { start: 1, end: 5 } as const;
+const SHIFT_SECONDS = { start: 4.5, end: 3 } as const;
+
+export function updateDvd3(
+	dvd3: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>,
+	elapsedSeconds: number,
+	scrollProgress: number,
+) {
+	const { uDrift, uCycle, uScrollProgress } = dvd3.material.uniforms;
+	// The chevron depth and speed follow the visible position and hold when scrolling stops.
+	uScrollProgress.value = scrollProgress;
+	const driftRate = DRIFT_RATE * THREE.MathUtils.lerp(DRIFT_MULTIPLIER.start, DRIFT_MULTIPLIER.end, scrollProgress);
+	const shiftSeconds = THREE.MathUtils.lerp(SHIFT_SECONDS.start, SHIFT_SECONDS.end, scrollProgress);
+	// Six single-arrow shifts realign the gradient and three colors.
+	uDrift.value = (uDrift.value + elapsedSeconds * driftRate) % 9;
+	uCycle.value = (uCycle.value + elapsedSeconds / shiftSeconds) % 6;
+}
+
 const STRIPE_MARGIN_PX = 12;
 const STRIPE_HEIGHT_PX = RIBBON_HEIGHT_PX - 2 * STRIPE_MARGIN_PX;
 const STRIPE_PITCH_PX = STRIPE_HEIGHT_PX / (8 + 10 / 16);
@@ -160,7 +179,8 @@ export function createDvd3(
 				// Each row advances one arrow spacing, starting 80 ms after the preceding row.
 				const float arrowPitch = ${STRIPE.arrowPitch.toFixed(1)};
 				float phase = fract(uCycle);
-				float rowPhase = phase - (row - 4.) * (0.08 / 4.5);
+				float shiftSeconds = mix(${SHIFT_SECONDS.start.toFixed(1)}, ${SHIFT_SECONDS.end.toFixed(1)}, uScrollProgress);
+				float rowPhase = phase - (row - 4.) * (0.08 / shiftSeconds);
 				float remaining = 1. - clamp((rowPhase - 0.4) / 0.2, 0., 1.);
 				float burst = 1. - remaining * remaining * remaining; // easeOutCubic
 				float advance = floor(uCycle) + burst;
