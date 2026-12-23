@@ -12,6 +12,16 @@ import {
 } from './ribbon-content';
 
 const TEXTURE_SCALE = 3;
+const HIT_ALPHA = 24; // Texture alpha (0-255) from which a pixel counts as sticker
+const HOVER_SCALE = 1.07;
+const HOVER_SECONDS = 0.35;
+// Stickers turned further away than this (cosine of the angle to the camera, about 70°) can't be hovered or clicked.
+const MIN_FACING = 0.35;
+// easeOutBack's overshoot. The usual 1.7 passes the target by 10%, well under 1px at this scale; 3 passes it by 25%.
+const HOVER_BACK = 3;
+const easeOutBack = (t: number) =>
+	1 + (HOVER_BACK + 1) * (t - 1) ** 3 + HOVER_BACK * (t - 1) ** 2;
+const easeOutQuart = (t: number) => 1 - (1 - t) ** 4;
 
 interface StickerLayer {
 	svg: string;
@@ -117,6 +127,11 @@ interface StickerEntry {
 	alphaWidth: number;
 	alphaHeight: number;
 	alphaData: Uint8ClampedArray | null;
+	pivot: THREE.Vector3; // Sticker center on the ribbon surface; the hover scales about it
+	normal: THREE.Vector3; // Straight out from the surface there
+	hover: number; // Eased 0 (rest) to 1 (HOVER_SCALE)
+	hoverFrom: number; // `hover` when the current ease began
+	hoverT: number; // Progress of the current ease, 0 to 1
 }
 
 function loadSvgImage(svgRaw: string): Promise<HTMLImageElement | null> {
@@ -126,6 +141,61 @@ function loadSvgImage(svgRaw: string): Promise<HTMLImageElement | null> {
 		img.onerror = () => resolve(null);
 		img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svgRaw)}`;
 	});
+}
+
+/** Makes see-through holes enclosed by the sticker (the diamond in Are.na's mark) count as sticker for hit-testing. */
+function fillHoles(data: Uint8ClampedArray, width: number, height: number) {
+	const outside = new Uint8Array(width * height);
+	const stack: number[] = [];
+	const visit = (x: number, y: number) => {
+		if (x < 0 || y < 0 || x >= width || y >= height) return;
+		const i = y * width + x;
+		if (outside[i] || data[i * 4 + 3] >= HIT_ALPHA) return;
+		outside[i] = 1;
+		stack.push(i);
+	};
+	for (let x = 0; x < width; x++) {
+		visit(x, 0);
+		visit(x, height - 1);
+	}
+	for (let y = 0; y < height; y++) {
+		visit(0, y);
+		visit(width - 1, y);
+	}
+	for (let i = stack.pop(); i !== undefined; i = stack.pop()) {
+		const x = i % width;
+		const y = (i - x) / width;
+		visit(x - 1, y);
+		visit(x + 1, y);
+		visit(x, y - 1);
+		visit(x, y + 1);
+	}
+	for (let i = 0; i < outside.length; i++) {
+		if (!outside[i]) data[i * 4 + 3] = 255;
+	}
+}
+
+// Sits slightly proud of Ph2ArrowsOverlay (halfA + 0.0024)
+const stickerSurfaceOffset = (radialThickness: number) =>
+	radialThickness * 0.5 + 0.0044;
+
+function stickerHoverFrame(
+	sampler: OutwardSurfaceSampler,
+	spec: StickerSpec,
+	radialThickness: number,
+	faceHeight: number,
+): Pick<StickerEntry, 'pivot' | 'normal'> {
+	const worldPerPx = faceHeight / RIBBON_HEIGHT_PX;
+	const sample = sampler.sampleAtOutwardArc(
+		(PH2_SECTION_PX.left + spec.cx) * worldPerPx,
+	);
+	return {
+		pivot: sample.center
+			.clone()
+			.addScaledVector(sample.U, stickerSurfaceOffset(radialThickness))
+			.addScaledVector(sample.upDir, faceHeight * 0.5 - spec.cy * worldPerPx),
+		normal: sample.U.clone(),
+	};
 }
 
 function buildStickerGeometry(
@@ -147,10 +217,8 @@ function buildStickerGeometry(
 	const uMax = span / (spec.boxW * worldPerPx);
 	const subdivisions = 16;
 
-	const halfA = radialThickness * 0.5;
 	const halfB = faceHeight * 0.5;
-	// Sits slightly proud of Ph2ArrowsOverlay (halfA + 0.0024)
-	const surfaceOffset = halfA + 0.0044;
+	const surfaceOffset = stickerSurfaceOffset(radialThickness);
 
 	const yTop = halfB - (topPx / RIBBON_HEIGHT_PX) * faceHeight;
 	const yBot = halfB - ((topPx + spec.boxH) / RIBBON_HEIGHT_PX) * faceHeight;
@@ -227,6 +295,10 @@ export class SocialStickersOverlay {
 	private readonly raycaster = new THREE.Raycaster();
 	private readonly ndc = new THREE.Vector2();
 	private readonly onUpdate?: () => void;
+	private hovered: StickerEntry | null = null;
+	private readonly reducedMotion = window.matchMedia(
+		'(prefers-reduced-motion: reduce)',
+	).matches;
 	private disposed = false;
 
 	constructor(
@@ -280,6 +352,15 @@ export class SocialStickersOverlay {
 				alphaWidth: canvas.width,
 				alphaHeight: canvas.height,
 				alphaData: null,
+				...stickerHoverFrame(
+					initialSampler,
+					spec,
+					radialThickness,
+					faceHeight,
+				),
+				hover: 0,
+				hoverFrom: 0,
+				hoverT: 1,
 			};
 			mesh.userData = { stickerEntry: entry };
 			this.entries.push(entry);
@@ -323,12 +404,23 @@ export class SocialStickersOverlay {
 				canvas.width,
 				canvas.height,
 			).data;
+			fillHoles(entry.alphaData, canvas.width, canvas.height);
 		} catch {
 			entry.alphaData = null;
 		}
 
 		entry.texture.needsUpdate = true;
 		this.onUpdate?.();
+	}
+
+	/** How squarely a sticker faces the camera: 1 is head-on, 0 is edge-on. */
+	private facing(entry: StickerEntry, camera: THREE.Camera): number {
+		const { matrixWorld } = this.group;
+		const toCamera = camera
+			.getWorldPosition(new THREE.Vector3())
+			.sub(entry.pivot.clone().applyMatrix4(matrixWorld))
+			.normalize();
+		return entry.normal.clone().transformDirection(matrixWorld).dot(toCamera);
 	}
 
 	private hitTest(
@@ -352,7 +444,7 @@ export class SocialStickersOverlay {
 			if (!hit.uv) continue;
 			const entry = (hit.object.userData as { stickerEntry?: StickerEntry })
 				.stickerEntry;
-			if (!entry) continue;
+			if (!entry || this.facing(entry, camera) < MIN_FACING) continue;
 
 			// Pixel-accurate alpha mask check so transparent margins outside the die-cut outline don't trigger
 			if (entry.alphaData) {
@@ -365,7 +457,7 @@ export class SocialStickersOverlay {
 					Math.max(0, Math.floor((1 - hit.uv.y) * entry.alphaHeight)),
 				);
 				const alpha = entry.alphaData[(py * entry.alphaWidth + px) * 4 + 3];
-				if (alpha < 24) continue;
+				if (alpha < HIT_ALPHA) continue;
 			}
 
 			// Verify the sticker isn't occluded behind the spiral
@@ -386,7 +478,54 @@ export class SocialStickersOverlay {
 		occluders: THREE.Object3D[],
 	): string | null {
 		const hit = this.hitTest(clientX, clientY, canvas, camera, occluders);
+		this.setHovered(hit);
 		return hit ? `${hit.spec.label} ↗` : null;
+	}
+
+	clearHover() {
+		this.setHovered(null);
+	}
+
+	private setHovered(entry: StickerEntry | null) {
+		if (this.hovered === entry) return;
+		// Both the sticker left and the one entered ease on from wherever they are now.
+		for (const changed of [this.hovered, entry]) {
+			if (!changed) continue;
+			changed.hoverFrom = changed.hover;
+			changed.hoverT = 0;
+		}
+		this.hovered = entry;
+		this.onUpdate?.();
+	}
+
+	get isAnimating(): boolean {
+		return this.entries.some((entry) => entry.hoverT < 1);
+	}
+
+	/** Advances the hover eases; returns true while a sticker is still moving. */
+	update(dt: number): boolean {
+		if (!this.isAnimating) return false;
+		for (const entry of this.entries) {
+			if (entry.hoverT >= 1) continue;
+			entry.hoverT = this.reducedMotion
+				? 1
+				: Math.min(1, entry.hoverT + dt / HOVER_SECONDS);
+			// Pops in with an overshoot, settles out without one.
+			const entering = entry === this.hovered;
+			entry.hover = THREE.MathUtils.lerp(
+				entry.hoverFrom,
+				entering ? 1 : 0,
+				entering ? easeOutBack(entry.hoverT) : easeOutQuart(entry.hoverT),
+			);
+			this.applyHover(entry);
+		}
+		return true;
+	}
+
+	private applyHover(entry: StickerEntry) {
+		const scale = 1 + (HOVER_SCALE - 1) * entry.hover;
+		entry.mesh.scale.setScalar(scale);
+		entry.mesh.position.copy(entry.pivot).multiplyScalar(1 - scale);
 	}
 
 	handleClick(
@@ -415,11 +554,17 @@ export class SocialStickersOverlay {
 				radialThickness,
 				faceHeight,
 			);
+			Object.assign(
+				entry,
+				stickerHoverFrame(sampler, entry.spec, radialThickness, faceHeight),
+			);
+			this.applyHover(entry);
 		}
 	}
 
 	dispose() {
 		this.disposed = true;
+		this.hovered = null;
 		for (const entry of this.entries) {
 			entry.mesh.geometry.dispose();
 			entry.material.dispose();

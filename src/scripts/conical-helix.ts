@@ -2564,6 +2564,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		endingAnim.clearHover();
 		ph6.clearHover();
 		wordmarkWave.clearHover();
+		socialStickers.clearHover();
 		needsRender = true;
 		ph3Papers.clearHover();
 		updateCursorPill(null, 0, 0);
@@ -2870,6 +2871,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			ph4Portal.setHover(null);
 			updateCursorPill(null, 0, 0);
 			dvd2?.clearHover();
+			socialStickers.clearHover();
 			ph3Papers.clearHover();
 			ph6.clearHover();
 			ph4Footer?.setHover(false);
@@ -3170,6 +3172,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			pendingHover = null;
 			}
 		}
+		if (socialStickers.update(dt)) needsRender = true;
 		ph4Popover.update(coilAway() ? null : ph4Portal.openWindow(), lastPointerPos);
 		if (popoverGliding && popoverVisible && cardPopoverEl) {
 			const dx = popoverTargetX - popoverCurrentX;
@@ -3405,6 +3408,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			arrowsScrollActive ||
 			Math.abs(targetScrollAngle - currentScrollAngle) > 1e-6 ||
 			popoverGliding ||
+			socialStickers.isAnimating ||
 			ph6.isAnimating ||
 			ph7.isAnimating ||
 			ph8.isAnimating ||
