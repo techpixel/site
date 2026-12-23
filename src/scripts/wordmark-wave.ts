@@ -38,7 +38,7 @@ const SCROLL_EXTEND = {
 const WAVE_CANVAS = {
 	width: 860,
 	height: 184,
-	scale: 1.5,
+	scale: 3, // Enough for a fully magnified letter; mipmaps cover it at rest
 } as const;
 
 const WAVE_CONFIG = {
@@ -47,31 +47,35 @@ const WAVE_CONFIG = {
 	speed: 0.55,
 } as const;
 
-// Hovering a letter pushes it further along the wave, like the corner wordmark in index.astro: letters on the top
-// half rise, letters on the bottom half drop, all by the same amount. (Slope or motion based pushes fight either the
-// visible bend or the travelling wave; this just deepens the wave locally.) The direction is picked once on hover in
-// and held, so every hover lifts the same however the moving wave shifts under the cursor; the spring only shows on
-// hover in and out. Sizes are in the corner wordmark's 238px-wide px and scale with the wordmark.
+// Hovering magnifies the letters around the pointer (Figma lLPGIMZ7pCCwwsWLF4vL7p 326:1694): the letter under it grows to
+// peakScale and its neighbours fall off over a few letters, sliding aside to keep their spacing and still riding the
+// wave. It is one bump gliding after the pointer rather than a spring per letter, so sweeping across stays fluid.
 const LETTER_HOVER = {
-	referenceWidth: 238.014,
-	liftPx: 4,
-	// Picks the push direction from where the letter will be this far ahead, so a letter hovered near the midline
-	// pushes the way it's heading rather than back across. At WAVE_CONFIG.speed, 1s covers letters within about half
-	// the wave's amplitude of the midline.
-	lookaheadS: 1,
-	// Letters in that middle band push less: this fraction of liftPx on the midline, easing up to the full lift by
-	// midBand (as a fraction of the wave's amplitude) and beyond.
-	midLiftFrac: 0.3,
-	midBand: 0.5,
-	hitPadXPx: 4,
-	hitPadYPx: 6,
-	// Once hovered, a letter keeps the hover within this larger pad, so the wave sliding it about under a resting
-	// cursor doesn't drop and re-catch the hover (each of which would replay the spring as a snap).
-	stickyPadYPx: 16,
-	// Roughly matches the corner wordmark's CSS overshoot.
-	stiffness: 320,
-	damping: 20,
+	peakScale: 2.32,
+	// Falloff by letters away from the pointer: scales of 1.93, 1.55, 1.31, 1.11 then 1, close to Figma's.
+	// soften rounds off the tip so the peak doesn't tick as it passes from letter to letter.
+	reach: 5,
+	power: 1.9,
+	soften: 0.35,
+	// Lerp rates (1/s): how fast the bump grows, how fast it settles back once the pointer leaves (lerped twice, so it
+	// lets go gently instead of dropping at full speed), and how fast it follows the pointer.
+	growRate: 8,
+	exitRate: 11,
+	followRate: 12,
+	// The magnified wordmark stays this far inside the card; where it can't widen (the compact card), the far letters
+	// give up the room instead.
+	marginXPx: (MORPH.endCardWidth - MORPH.endWordmarkWidth) / 2,
+	marginYPx: 6,
+	// Slack around the letters that still counts as hovering them, in full-size wordmark px.
+	hitPadXPx: 14,
+	hitPadYPx: 21,
 } as const;
+
+/** Frame-rate independent lerp towards target, landing on it once within eps. */
+function lerpTo(x: number, target: number, rate: number, dt: number, eps: number): number {
+	const next = THREE.MathUtils.damp(x, target, rate, dt);
+	return Math.abs(next - target) < eps ? target : next;
+}
 
 type LetterBox = { left: number; right: number; top: number; bottom: number };
 
@@ -175,7 +179,8 @@ uniform vec3 uPrevInk;
 uniform vec3 uNextBg;
 uniform vec3 uNextInk;
 uniform float uLetterEdges[LETTER_COUNT + 1];
-uniform float uLetterLift[LETTER_COUNT];
+// Per letter: drawn center x, center x in the glyph mask, scale, share of the wave's height it rides
+uniform vec4 uLetters[LETTER_COUNT];
 varying vec2 vUv;
 
 void main() {
@@ -216,21 +221,25 @@ void main() {
 	// Uniformly scale & center the live wavy wordmark inside the morphing card
 	float s = uWordmarkWidth / uBaseWordmarkWidth;
 	vec2 wmLocal = (px - vec2(uWordmarkCenterX, uMaxSize.y * 0.5)) / s;
-	// Invert the vertical displacement to sample the original glyph mask.
-	float waveX = wmLocal.x + 0.5 * uBaseWordmarkWidth;
-	wmLocal.y -= uWaveShape.x * sin(waveX / uWaveShape.y - uWavePhase);
-	// Hovered letters' extra push along the wave (displacement is vertical, so x still picks the letter).
-	for (int i = 0; i < LETTER_COUNT; i++) {
-		if (wmLocal.x >= uLetterEdges[i] && wmLocal.x < uLetterEdges[i + 1]) wmLocal.y -= uLetterLift[i];
-	}
-	vec2 wmUv = vec2(
-		wmLocal.x / uWaveCanvasSize.x + 0.5,
-		0.5 - wmLocal.y / uWaveCanvasSize.y
-	);
-
+	// Each letter owns the column between its edges: undo its wave displacement, then its magnification about its own
+	// center, to sample the original glyph mask.
+	float wave = uWaveShape.x * sin((wmLocal.x + 0.5 * uBaseWordmarkWidth) / uWaveShape.y - uWavePhase);
+	// Gradients come from before the per-letter mapping, which jumps between columns and would pick a wrong mip there.
+	// Slightly under true size, to keep edges crisp.
+	vec2 gradX = dFdx(wmLocal) * 0.7 / uWaveCanvasSize;
+	vec2 gradY = dFdy(wmLocal) * 0.7 / uWaveCanvasSize;
 	float ink = 0.0;
-	if (wmUv.x >= 0.0 && wmUv.x <= 1.0 && wmUv.y >= 0.0 && wmUv.y <= 1.0) {
-		ink = texture2D(uWaveMap, wmUv).a;
+	for (int i = 0; i < LETTER_COUNT; i++) {
+		if (wmLocal.x < uLetterEdges[i] || wmLocal.x >= uLetterEdges[i + 1]) continue;
+		vec4 letter = uLetters[i];
+		vec2 glyph = vec2(
+			letter.y + (wmLocal.x - letter.x) / letter.z,
+			(wmLocal.y - wave * letter.w) / letter.z
+		);
+		vec2 wmUv = vec2(glyph.x / uWaveCanvasSize.x + 0.5, 0.5 - glyph.y / uWaveCanvasSize.y);
+		if (wmUv.x >= 0.0 && wmUv.x <= 1.0 && wmUv.y >= 0.0 && wmUv.y <= 1.0) {
+			ink = textureGrad(uWaveMap, wmUv, gradX / letter.z, gradY / letter.z).a;
+		}
 	}
 
 	gl_FragColor = vec4(mix(bgColor, inkColor, ink), cardAlpha);
@@ -369,15 +378,18 @@ export class WordmarkWaveOverlay {
 	private scrollDotSweepBase = 0;
 	private scrollDotSweep = false;
 	private lastDotNow = -Infinity;
-	// Letter boxes in the wordmark's centred base px (y down), plus hit columns that meet halfway between letters.
+	// Letter boxes at rest, in the wordmark's centred base px (y down).
 	private readonly letterBoxes: LetterBox[] = [];
-	private readonly letterEdges: number[] = [];
-	private readonly letterLift: number[] = [];
-	private readonly letterVelocity: number[] = [];
-	private hoveredLetter = -1;
-	// +1 pushes the hovered letter down, -1 up; fixed for the length of the hover.
-	private hoverDirection = 1;
-	private hoverScale = 1;
+	private readonly letterCenters: number[] = [];
+	// The letters as drawn: columns that meet halfway between them, and the shader's uLetters.
+	private readonly letterEdges: number[];
+	private readonly letterPoses: THREE.Vector4[] = [];
+	// The magnifying bump: how far it has grown (0-1), and the resting-wordmark x it sits at, easing after the pointer's.
+	private hovering = false;
+	private hoverX = 0;
+	private bump = 0;
+	private bumpGoal = 0; // What bump lerps to: 1 on hover, itself easing back to 0 on exit
+	private focusX = 0;
 	private lastLetterNow = -Infinity;
 	private readonly raycaster = new THREE.Raycaster();
 	private readonly pointer = new THREE.Vector2();
@@ -423,20 +435,17 @@ export class WordmarkWaveOverlay {
 			const toX = (v: number) => v * fit - MORPH.startWordmarkWidth / 2;
 			const toY = (v: number) => (v - svgHeight / 2) * fit;
 			this.letterBoxes.push({ left: toX(b.left), right: toX(b.right), top: toY(b.top), bottom: toY(b.bottom) });
-			this.letterLift.push(0);
-			this.letterVelocity.push(0);
 		}
-		const hoverScale = MORPH.startWordmarkWidth / LETTER_HOVER.referenceWidth;
-		const boxes = this.letterBoxes;
-		this.letterEdges.push(boxes[0].left - LETTER_HOVER.hitPadXPx * hoverScale);
-		for (let i = 1; i < boxes.length; i++) {
-			this.letterEdges.push((boxes[i - 1].right + boxes[i].left) / 2);
+		for (const box of this.letterBoxes) {
+			const center = (box.left + box.right) / 2;
+			this.letterCenters.push(center);
+			this.letterPoses.push(new THREE.Vector4(center, center, 1, 1));
 		}
-		this.letterEdges.push(boxes[boxes.length - 1].right + LETTER_HOVER.hitPadXPx * hoverScale);
+		this.letterEdges = new Array(this.letterBoxes.length + 1).fill(0);
 
 		this.texture = new THREE.CanvasTexture(canvas);
-		this.texture.generateMipmaps = false;
-		this.texture.minFilter = THREE.LinearFilter;
+		this.texture.generateMipmaps = true;
+		this.texture.minFilter = THREE.LinearMipmapLinearFilter;
 		this.texture.magFilter = THREE.LinearFilter;
 		this.texture.wrapS = THREE.ClampToEdgeWrapping;
 		this.texture.wrapT = THREE.ClampToEdgeWrapping;
@@ -494,9 +503,10 @@ export class WordmarkWaveOverlay {
 				uNextBg: { value: initNext.bg.clone() },
 				uNextInk: { value: initNext.ink.clone() },
 				uLetterEdges: { value: this.letterEdges },
-				uLetterLift: { value: this.letterLift },
+				uLetters: { value: this.letterPoses },
 			},
 		});
+		this.layoutLetters();
 
 		const geometry = buildMorphOverlayGeometry(
 			initialSampler,
@@ -514,109 +524,147 @@ export class WordmarkWaveOverlay {
 			!this.morphDone ||
 			!this.revealFired ||
 			(visible && !this.reducedMotion) ||
-			this.letterLift.some((v, i) => v !== this.letterTarget(i))
+			this.lettersMoving
 		);
 	}
 
 	// Wave displacement (base px, y down) at a wordmark-local x, as the shader draws it.
-	private waveOffsetAt(x: number, aheadS = 0): number {
+	private waveOffsetAt(x: number): number {
 		const u = this.material.uniforms;
 		const shape = u.uWaveShape.value as THREE.Vector2;
-		const phase = (u.uWavePhase.value as number) + (this.reducedMotion ? 0 : aheadS * WAVE_CONFIG.speed);
-		return shape.x * Math.sin((x + 0.5 * MORPH.startWordmarkWidth) / shape.y - phase);
+		return shape.x * Math.sin((x + 0.5 * MORPH.startWordmarkWidth) / shape.y - (u.uWavePhase.value as number));
 	}
 
-	private letterTarget(i: number): number {
-		if (i !== this.hoveredLetter) return 0;
-		return (
-			this.hoverDirection *
-			this.hoverScale *
-			LETTER_HOVER.liftPx *
-			(MORPH.startWordmarkWidth / LETTER_HOVER.referenceWidth)
-		);
-	}
-
-	/** Picks the letter under the pointer (padded box, like the corner wordmark's hit rects). */
+	/** Magnifies the letters around the pointer while it is on the wordmark. */
 	hover(clientX: number, clientY: number, canvas: HTMLCanvasElement, camera: THREE.Camera, occluders: THREE.Object3D[]): boolean {
-		const letter = this.pickLetter(clientX, clientY, canvas, camera, occluders);
-		if (letter >= 0 && letter !== this.hoveredLetter) {
-			const box = this.letterBoxes[letter];
-			const x = (box.left + box.right) / 2;
-			this.hoverDirection = this.waveOffsetAt(x, LETTER_HOVER.lookaheadS) < 0 ? -1 : 1;
-			const amplitude = (this.material.uniforms.uWaveShape.value as THREE.Vector2).x;
-			const fromMid = THREE.MathUtils.smoothstep(Math.abs(this.waveOffsetAt(x)) / amplitude, 0, LETTER_HOVER.midBand);
-			this.hoverScale = THREE.MathUtils.lerp(LETTER_HOVER.midLiftFrac, 1, fromMid);
+		const x = this.pickX(clientX, clientY, canvas, camera, occluders);
+		this.hovering = x !== null;
+		if (x !== null) {
+			this.hoverX = x;
+			// Nothing magnified yet: grow right where the pointer is instead of gliding in from the last hover.
+			if (this.bump < 0.02) this.focusX = x;
 		}
-		this.hoveredLetter = letter;
-		return letter >= 0;
+		return this.hovering;
 	}
-
 
 	clearHover() {
-		this.hoveredLetter = -1;
+		this.hovering = false;
 	}
 
-	private pickLetter(clientX: number, clientY: number, canvas: HTMLCanvasElement, camera: THREE.Camera, occluders: THREE.Object3D[]): number {
-		if (!this.morphDone || this.disposed) return -1;
+	/** The pointer's x on the wordmark (base px), or null when it is off it. */
+	private pickX(clientX: number, clientY: number, canvas: HTMLCanvasElement, camera: THREE.Camera, occluders: THREE.Object3D[]): number | null {
+		if (!this.morphDone || this.disposed) return null;
 		const rect = canvas.getBoundingClientRect();
-		if (!rect.width || !rect.height) return -1;
+		if (!rect.width || !rect.height) return null;
 		this.pointer.set((clientX - rect.left) / rect.width * 2 - 1, 1 - (clientY - rect.top) / rect.height * 2);
 		this.raycaster.setFromCamera(this.pointer, camera);
 		const [hit] = this.raycaster.intersectObject(this.mesh);
-		if (!hit?.uv) return -1;
+		if (!hit?.uv) return null;
 		const [occluder] = this.raycaster.intersectObjects(occluders, false);
-		if (occluder && occluder.distance < hit.distance - 1e-4) return -1;
+		if (occluder && occluder.distance < hit.distance - 1e-4) return null;
 
 		const u = this.material.uniforms;
 		const px = hit.uv.x * MORPH.startCardWidth;
 		const py = (1 - hit.uv.y) * MORPH.height;
-		if (px > (u.uCardWidth.value as number)) return -1;
+		if (px > (u.uCardWidth.value as number)) return null;
 		const s = (u.uWordmarkWidth.value as number) / MORPH.startWordmarkWidth;
 		const x = (px - (u.uWordmarkCenterX.value as number)) / s;
-		// Unlifted (but wave-displaced) letter box, so the hover push itself never moves a letter off the cursor.
-		const y = (py - MORPH.height * 0.5) / s - this.waveOffsetAt(x);
-		const pad = LETTER_HOVER.hitPadYPx * (MORPH.startWordmarkWidth / LETTER_HOVER.referenceWidth);
-		const stickyPad = LETTER_HOVER.stickyPadYPx * (MORPH.startWordmarkWidth / LETTER_HOVER.referenceWidth);
-		for (let i = 0; i < this.letterBoxes.length; i++) {
-			if (x < this.letterEdges[i] || x >= this.letterEdges[i + 1]) continue;
-			const box = this.letterBoxes[i];
-			const p = i === this.hoveredLetter ? stickyPad : pad;
-			return y >= box.top - p && y <= box.bottom + p ? i : -1;
+		const halfWidth = MORPH.startWordmarkWidth / 2;
+		if (Math.abs(x) > halfWidth + LETTER_HOVER.hitPadXPx) return null;
+		// Once hovering, the card's full height holds it, so the wave sliding letters away from the cursor doesn't drop it.
+		if (!this.hovering) {
+			const y = (py - MORPH.height * 0.5) / s - this.waveOffsetAt(x);
+			if (Math.abs(y) > this.letterBoxes[0].bottom + LETTER_HOVER.hitPadYPx) return null;
 		}
-		return -1;
+		return THREE.MathUtils.clamp(x, -halfWidth, halfWidth);
 	}
 
-	// Springs each letter towards its hover lift; reduced motion snaps straight there.
+	private get lettersMoving(): boolean {
+		return this.bump !== (this.hovering ? 1 : 0) || (this.hovering && this.focusX !== this.hoverX);
+	}
+
+	// Eases the bump towards the pointer; reduced motion snaps straight there.
 	private updateLetters(now: number): boolean {
-		const dt = this.lastLetterNow >= 0 ? Math.min(Math.max(0, now - this.lastLetterNow), 33) / 1000 : 0;
+		const dt = this.lastLetterNow >= 0 ? Math.min(Math.max(0, now - this.lastLetterNow), 50) / 1000 : 0;
 		this.lastLetterNow = now;
-		let dirty = false;
-		for (let i = 0; i < this.letterLift.length; i++) {
-			const target = this.letterTarget(i);
-			let lift = this.letterLift[i];
-			let vel = this.letterVelocity[i];
-			if (lift === target && vel === 0) continue;
-			if (this.reducedMotion) {
-				lift = target;
-				vel = 0;
-			} else {
-				// Fixed substeps keep the spring stable on slow frames.
-				const steps = Math.ceil(dt / (1 / 240));
-				const h = steps ? dt / steps : 0;
-				for (let k = 0; k < steps; k++) {
-					vel += (LETTER_HOVER.stiffness * (target - lift) - LETTER_HOVER.damping * vel) * h;
-					lift += vel * h;
-				}
-				if (Math.abs(target - lift) < 0.01 && Math.abs(vel) < 0.1) {
-					lift = target;
-					vel = 0;
-				}
-			}
-			this.letterLift[i] = lift;
-			this.letterVelocity[i] = vel;
-			dirty = true;
+		if (!this.lettersMoving) return false;
+		const target = this.hovering ? 1 : 0;
+		if (this.reducedMotion) {
+			this.bump = target;
+			this.bumpGoal = target;
+			this.focusX = this.hoverX;
+		} else {
+			this.bumpGoal = this.hovering ? 1 : lerpTo(this.bumpGoal, 0, LETTER_HOVER.exitRate, dt, 1e-3);
+			const rate = this.hovering ? LETTER_HOVER.growRate : LETTER_HOVER.exitRate;
+			this.bump = lerpTo(this.bump, this.bumpGoal, rate, dt, 1e-3);
+			this.focusX = lerpTo(this.focusX, this.hoverX, LETTER_HOVER.followRate, dt, 0.05);
 		}
-		return dirty;
+		this.layoutLetters();
+		return true;
+	}
+
+	// Lays the letters out around the bump. Everything here is in base px, before the wordmark's own scale.
+	private layoutLetters() {
+		const u = this.material.uniforms;
+		const s = (u.uWordmarkWidth.value as number) / MORPH.startWordmarkWidth;
+		const cardWidth = u.uCardWidth.value as number;
+		const centerX = u.uWordmarkCenterX.value as number;
+		const boxes = this.letterBoxes;
+		const centers = this.letterCenters;
+		const poses = this.letterPoses;
+		const last = boxes.length - 1;
+
+		// Where the bump sits, as a fractional letter index.
+		let seg = 0;
+		while (seg < last - 1 && this.focusX > centers[seg + 1]) seg++;
+		const segT = THREE.MathUtils.clamp((this.focusX - centers[seg]) / (centers[seg + 1] - centers[seg]), 0, 1);
+		const focus = seg + segT;
+
+		const { reach, power, soften, peakScale } = LETTER_HOVER;
+		const gapAfter = (i: number) =>
+			(boxes[i + 1].left - boxes[i].right) * (poses[i].z + poses[i + 1].z) / 2;
+		let total = 0;
+		for (let i = 0; i <= last; i++) {
+			const away = Math.hypot(i - focus, soften) - soften;
+			const falloff = Math.max(0, 1 - away / reach) ** power;
+			poses[i].z = 1 + (peakScale - 1) * this.bump * falloff;
+			total += (boxes[i].right - boxes[i].left) * poses[i].z;
+			if (i > 0) total += gapAfter(i - 1);
+		}
+		const minLeft = (LETTER_HOVER.marginXPx - centerX) / s;
+		const maxRight = (cardWidth - LETTER_HOVER.marginXPx - centerX) / s;
+		const fit = Math.min(1, (maxRight - minLeft) / total);
+		for (const pose of poses) pose.z *= fit;
+
+		let x = 0;
+		for (let i = 0; i <= last; i++) {
+			const width = (boxes[i].right - boxes[i].left) * poses[i].z;
+			poses[i].x = x + width / 2;
+			x += width + (i < last ? gapAfter(i) : 0);
+		}
+		// Grow outwards from the pointer, so the letter under it stays under it, as far as the card has room.
+		const anchor = THREE.MathUtils.lerp(centers[seg], centers[seg + 1], segT);
+		const left = THREE.MathUtils.clamp(
+			anchor - THREE.MathUtils.lerp(poses[seg].x, poses[seg + 1].x, segT),
+			minLeft,
+			Math.max(minLeft, maxRight - total * fit),
+		);
+
+		const amplitude = (u.uWaveShape.value as THREE.Vector2).x;
+		const roomY = (MORPH.height / 2 - LETTER_HOVER.marginYPx) / s;
+		for (let i = 0; i <= last; i++) {
+			poses[i].x += left;
+			// A letter too tall for the wave's full height rides less of it, so it never clips on the card.
+			const halfHeight = Math.max(-boxes[i].top, boxes[i].bottom) * poses[i].z;
+			poses[i].w = THREE.MathUtils.clamp((roomY - halfHeight) / amplitude, 0, 1);
+		}
+		const edges = this.letterEdges;
+		const halfWidthAt = (i: number) => (boxes[i].right - boxes[i].left) * poses[i].z / 2;
+		edges[0] = poses[0].x - halfWidthAt(0) - 4;
+		for (let i = 1; i <= last; i++) {
+			edges[i] = (poses[i - 1].x + halfWidthAt(i - 1) + poses[i].x - halfWidthAt(i)) / 2;
+		}
+		edges[last + 1] = poses[last].x + halfWidthAt(last) + 4;
 	}
 
 	get cardRightPx(): number {
@@ -677,6 +725,7 @@ export class WordmarkWaveOverlay {
 			targetWordmarkCenterX,
 			eased,
 		);
+		this.layoutLetters();
 	}
 
 	private setDotColors(idx: number, progress: number, accentProgress = progress) {
