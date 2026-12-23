@@ -3,7 +3,7 @@ import {
 	computePortalBgParallax,
 	createHorizonsMaskUniforms,
 	HORIZONS_MOSAIC_MASK_GLSL,
-	isPortalMaskInView,
+	portalFacingGate,
 	type HorizonsMaskUniforms,
 } from './horizons-mask';
 import {
@@ -15,7 +15,7 @@ import {
 // Immediately after the PH2 social links.
 // - Figma 19:1072 ("PJ1"): 878x184 rounded-rect Hack Club Horizons banner on the spiral
 // - Figma 44:4550 ("Effect"): morphs into a flat screen-parallel organic mosaic portal + flat Horizons artwork
-//   over the spiral wireframe as PJ1 rotates into front-center view
+//   over the spiral wireframe while the banner is hovered
 // - Animations from hackclub/horizons (BG.svelte 40s diagonal checker slide + Stripes.svelte staggered sweep)
 export const PJ1_LEFT_PX = PH2_SECTION_PX.right;
 export const PJ1_WIDTH_PX = 894;
@@ -721,9 +721,8 @@ export class Pj1HorizonsOverlay {
 	syncCamera(
 		camera: THREE.PerspectiveCamera,
 		renderer: THREE.WebGLRenderer,
-		transitionReveal = 0,
-		/** Only the project the scroll is on may open from facing alone, so windows on other turns or orbited into view stay shut. */
-		focused = true,
+		/** How open the portal is from hovering, 0-1. */
+		hoverReveal = 0,
 	) {
 		renderer.getDrawingBufferSize(this.tmpBufSize);
 		const bufW = Math.max(1, this.tmpBufSize.x);
@@ -732,7 +731,6 @@ export class Pj1HorizonsOverlay {
 		this.tmpWorldCenter.copy(this.midCenterLocal);
 		this.plaidWindowMesh.localToWorld(this.tmpWorldCenter);
 
-		// Outside the project handoff, camera facing drives the morph from the curved window to the mosaic portal.
 		this.tmpWorldNormal
 			.copy(this.midNormalLocal)
 			.transformDirection(this.plaidWindowMesh.matrixWorld)
@@ -741,9 +739,7 @@ export class Pj1HorizonsOverlay {
 		const facing = this.tmpWorldNormal.dot(this.tmpToCam);
 		this.lastFacing = facing;
 
-		// Scroll-driven handoffs must not fire when the camera is orbited away from (or behind) the window.
-		const scrollReveal = transitionReveal * THREE.MathUtils.smoothstep(facing, 0.75, 0.9);
-		const reveal = Math.max(scrollReveal, focused ? THREE.MathUtils.smoothstep(facing, 0.915, 0.972) : 0);
+		const reveal = hoverReveal * portalFacingGate(facing);
 		this.maskUniforms.uMaskReveal.value = reveal;
 
 		const portalVisible = reveal > 0.001;
@@ -876,10 +872,6 @@ export class Pj1HorizonsOverlay {
 
 	needsAnimation(): boolean {
 		return !this.disposed && this.maskUniforms.uMaskReveal.value > 0.001;
-	}
-
-	get isPortalInView(): boolean {
-		return this.portalFgMesh.visible && isPortalMaskInView(this.maskUniforms, this.tmpBufSize);
 	}
 
 	// Drives BG.svelte diagonal drift + Stripes.svelte staggered intro/outro when portal is active

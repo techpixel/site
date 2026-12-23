@@ -25,9 +25,11 @@ import { SECTION_HEADER_PX, SectionHeaderOverlay } from './work-header';
 import { DVD1_SECTION_PX, DVD1_WINDOW_PX, StripeDividerOverlay } from './stripe-divider';
 import {
 	createProjectMaskUniforms,
+	hideUnderPortals,
 	MOSAIC_DITHER_GLSL,
 	PROJECT_MOSAIC_MASKS_GLSL,
 	projectMaskUniform,
+	revealForMorph,
 } from './horizons-mask';
 import { PJ1_LEFT_PX, PJ1_WIDTH_PX, Pj1HorizonsOverlay } from './pj1-horizons';
 import { PJ2_LEFT_PX, PJ2_WIDTH_PX, Pj2MidnightOverlay } from './pj2-midnight';
@@ -1042,6 +1044,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		COIL_CONFIG.faceHeight,
 		requestRender,
 	);
+	hideUnderPortals(headlineDotMatrix.mesh.material, projectMaskUniforms);
 	helixGroup.add(headlineDotMatrix.mesh);
 
 	// Scroll hint bar (Figma 17:683) dropping out below the wordmark once the banner morph finishes
@@ -1061,6 +1064,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		COIL_CONFIG.radialThickness,
 		COIL_CONFIG.faceHeight,
 	);
+	hideUnderPortals(ph2Arrows.mesh.material, projectMaskUniforms);
 	helixGroup.add(ph2Arrows.mesh);
 
 	// Die-cut social stickers (Figma 17:635, PH2: Are.na, GitHub, X, LinkedIn) floating above the arrows
@@ -1071,6 +1075,9 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		COIL_CONFIG.faceHeight,
 		requestRender,
 	);
+	for (const sticker of socialStickers.group.children) {
+		if (sticker instanceof THREE.Mesh) hideUnderPortals(sticker.material, projectMaskUniforms);
+	}
 	helixGroup.add(socialStickers.group);
 
 	// Experience cards (Figma 18:837, PH3: Hack Club, Purdue Hackers) after the stripe divider
@@ -1087,6 +1094,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		data.outwardSampler,
 		COIL_CONFIG.radialThickness,
 		COIL_CONFIG.faceHeight,
+		projectMaskUniforms,
 		requestRender,
 	);
 	helixGroup.add(ph3Papers.group);
@@ -1097,6 +1105,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			label: 'WORK',
 			leftPx: PH3_SECTION_PX.left,
 			widthPx: PH3_SECTION_PX.right - PH3_SECTION_PX.left,
+			hideMask: projectMaskUniforms,
 		},
 		data.outwardSampler,
 		COIL_CONFIG.radialThickness,
@@ -1220,6 +1229,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			label: 'ABOUT',
 			leftPx: PH5_SECTION_PX.left,
 			widthPx: PH5_INTRO_WIDTH_PX,
+			hideMask: projectMaskUniforms,
 		},
 		data.outwardSampler,
 		COIL_CONFIG.radialThickness,
@@ -1633,9 +1643,48 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		label,
 		portal,
 		centerAngle: angleAtRibbonPosition(leftPx + widthPx * 0.5),
+		/** How far hovering has morphed the window into the portal, 0-1, and how fast that is changing. */
+		open: 0,
+		openVelocity: 0,
 	}));
+	// Critically damped rates (1/s): moving from the first frame, no overshoot, about 90% there after 3.9 / rate seconds.
+	const PORTAL_OPEN_RATE = 16;
+	const PORTAL_CLOSE_RATE = 22;
+	// Closing aims a little past shut, so the last sparse dither cells clear promptly instead of lingering on the ribbon.
+	const PORTAL_CLOSE_AIM = -0.04;
+	let hoveredPortal: (typeof projectPortals)[number] | null = null;
+	/** Opens the hovered project's portal and closes the rest; true while any is moving. */
+	const updateProjectHover = (dt: number): boolean => {
+		let moving = false;
+		for (const project of projectPortals) {
+			const target = project === hoveredPortal ? 1 : 0;
+			if (project.open === target && project.openVelocity === 0) continue;
+			moving = true;
+			const rate = target ? PORTAL_OPEN_RATE : PORTAL_CLOSE_RATE;
+			// Exact step, so it is the same at any frame rate and turns around smoothly when the pointer leaves midway.
+			const aim = target || PORTAL_CLOSE_AIM;
+			const offset = project.open - aim;
+			const pull = (project.openVelocity + rate * offset) * dt;
+			const decay = Math.exp(-rate * dt);
+			project.open = THREE.MathUtils.clamp(aim + (offset + pull) * decay, 0, 1);
+			project.openVelocity = (project.openVelocity - rate * pull) * decay;
+			if (reducedMotion || Math.abs(project.open - target) < 0.003) {
+				project.open = target;
+				project.openVelocity = 0;
+			}
+		}
+		return moving;
+	};
+	/** Whether a client point is on a project's opened portal, which reaches well past its window on the ribbon. */
+	const portalCovers = ({ open, portal }: (typeof projectPortals)[number], x: number, y: number): boolean => {
+		if (open < 0.3) return false;
+		const rect = canvas.getBoundingClientRect();
+		const scale = renderer.domElement.width / Math.max(1, rect.width);
+		const { uMaskCenter: { value: center }, uMaskHalfSize: { value: half } } = portal.maskUniforms;
+		return Math.abs((x - rect.left) * scale - center.x) < half.x &&
+			Math.abs(renderer.domElement.height - (y - rect.top) * scale - center.y) < half.y;
+	};
 	const firstProjectAngle = projectPortals[0].centerAngle;
-	const lastProjectAngle = projectPortals[projectPortals.length - 1].centerAngle;
 	const dvd2CenterAngle = angleAtRibbonPosition(PH4_SECTION_PX.left + PH4_SECTION_PX.width / 2);
 	const flipDotsCenterAngle = angleAtRibbonPosition(DVD2_SECTION_PX.left + DVD2_SECTION_PX.width / 2);
 	const flipDotsSectionSpan = DVD2_SECTION_PX.width / RIBBON_PX_PER_RAD;
@@ -1657,60 +1706,23 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 	// Scroll angle at which the very end of the ribbon faces the camera.
 	const ribbonEndAngle = ph5CenterAngle +
 		(data.outwardSampler.totalOutwardLength * RIBBON_HEIGHT_PX / COIL_CONFIG.faceHeight - ph5CenterPx) / RIBBON_PX_PER_RAD;
-	const morphScrollAngle = firstProjectAngle - firstProjectStartAngle;
-	const morphProgress = (startAngle: number) =>
-		THREE.MathUtils.clamp((currentScrollAngle - startAngle) / morphScrollAngle, 0, 1);
-	const handoffProgress = (outgoingAngle: number, incomingAngle: number) =>
-		morphProgress((outgoingAngle + incomingAngle - morphScrollAngle) * 0.5);
 	projectMaskUniforms.uProjectMasks.value = [
 		...projectPortals.map(({ portal }) => projectMaskUniform(portal.maskUniforms)),
 		...ph4Portal.maskUniforms.map(projectMaskUniform),
 	];
 	let spiralStretch = 0;
 	let spiralGapOpen = false;
-	const syncProjectPortals = (): FixedProjectId | null => {
-		let active = projectPortals[0];
-		const portalsSuppressed = spiralGapOpen || spiralStretch > 1e-3;
-		const betweenProjects = !portalsSuppressed && currentScrollAngle >= firstProjectAngle && currentScrollAngle <= lastProjectAngle;
-		const focused = projectPortals.reduce((nearest, project) =>
-			Math.abs(project.centerAngle - currentScrollAngle) <=
-			Math.abs(nearest.centerAngle - currentScrollAngle) ? project : nearest,
-		);
-		for (const [index, project] of projectPortals.entries()) {
-			const previous = projectPortals[index - 1];
-			const next = projectPortals[index + 1];
-			let transitionReveal = 0;
-			if (!portalsSuppressed) {
-				if (betweenProjects) {
-					if (currentScrollAngle <= project.centerAngle && previous) {
-						transitionReveal = handoffProgress(previous.centerAngle, project.centerAngle);
-					} else if (currentScrollAngle >= project.centerAngle && next) {
-						transitionReveal = 1 - handoffProgress(project.centerAngle, next.centerAngle);
-					}
-				} else if (index === 0 && currentScrollAngle < firstProjectAngle) {
-					transitionReveal = morphProgress(firstProjectStartAngle);
-				}
-			}
-			project.portal.syncCamera(
-				camera,
-				renderer,
-				transitionReveal,
-				// Past either end, a turn on, the nearest window faces the camera again but is not the one in focus.
-				!portalsSuppressed && project === focused && Math.abs(project.centerAngle - currentScrollAngle) < Math.PI,
-			);
-			if (
-				project.portal.maskUniforms.uMaskReveal.value >
-				active.portal.maskUniforms.uMaskReveal.value
-			) {
-				active = project;
-			}
+	const syncProjectPortals = () => {
+		for (const { portal, open } of projectPortals) {
+			portal.syncCamera(camera, renderer, revealForMorph(open));
 		}
-		if (portalsSuppressed) return null;
-		if (betweenProjects) {
-			return focused.id;
-		}
-		return active.portal.isPortalInView ? active.id : null;
 	};
+	/** The hovered project, if its card fits: the card sits at the middle of the viewport, so the window must be above it. */
+	const hoveredCardProject = (): FixedProjectId | null =>
+		hoveredPortal && hoveredPortal.portal.maskUniforms.uMaskReveal.value > 0 &&
+		hoveredPortal.portal.maskUniforms.uMaskCenter.value.y > renderer.domElement.height * 0.5
+			? hoveredPortal.id
+			: null;
 	syncProjectPortals();
 	stripeDivider.setScrollAngle(currentScrollAngle, camera);
 
@@ -1741,6 +1753,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		(now) => scrollHint.start(now),
 		showSiteChrome,
 	);
+	hideUnderPortals(wordmarkWave.mesh.material, projectMaskUniforms);
 	helixGroup.add(wordmarkWave.mesh);
 
 	const WORDMARK_LED_GAP_PX = 19;
@@ -2539,7 +2552,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			}
 			if (spiralGapOpen || spiralStretch > 1e-3) return;
 			if (
-				!socialStickers.handleClick(...clickArgs) &&
+				(hoveredPortal && portalCovers(hoveredPortal, e.clientX, e.clientY) || !socialStickers.handleClick(...clickArgs)) &&
 				!projectPortals.some(({ portal }) => portal.handleClick(...clickArgs)) &&
 				(e.button !== 0 || !ph3Papers.handleClick(...clickArgs)) &&
 				!ph3Cards.handleClick(...clickArgs)
@@ -2565,6 +2578,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		ph6.clearHover();
 		wordmarkWave.clearHover();
 		socialStickers.clearHover();
+		hoveredPortal = null;
 		needsRender = true;
 		ph3Papers.clearHover();
 		updateCursorPill(null, 0, 0);
@@ -2997,15 +3011,16 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		}
 		if (updateCoilScrew(now)) needsRender = true;
 		if (updateSpiralGap(now)) needsRender = true;
+		if (coilAway()) hoveredPortal = null;
+		const portalsMoving = updateProjectHover(dt);
+		if (portalsMoving) needsRender = true;
 		if (spiralGapOpen && projectsShelfLenis) {
 			projectsShelfLenis.raf(now);
 		}
 
 		if (needsRender) {
 			camera.updateMatrixWorld();
-			const projectId = syncProjectPortals();
-			// Once the coil is unscrewing it no longer sits where the scroll says, so no project faces the camera.
-			updateFixedProjectPopover(coilAway() ? null : projectId);
+			syncProjectPortals();
 			projScreenMatrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
 			frustum.setFromProjectionMatrix(projScreenMatrix);
 			waveVisible = frustum.intersectsObject(wordmarkWave.mesh);
@@ -3112,11 +3127,17 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 				canvas.style.cursor = footerHovered ? 'pointer' : '';
 				pendingHover = null;
 			} else {
-			const stickerLabel = socialStickers.handlePointerMove(...hoverArgs);
+			// An open portal hides the stickers it covers, so they can't be hovered through it.
+			const lastPortal = hoveredPortal;
+			const onPortal = lastPortal !== null && portalCovers(lastPortal, pendingHover.x, pendingHover.y);
+			if (onPortal) socialStickers.clearHover();
+			const stickerLabel = onPortal ? null : socialStickers.handlePointerMove(...hoverArgs);
 			const hoveredProject = stickerLabel === null
 				? projectPortals.find(({ portal }) => portal.hitTest(...hoverArgs)) ?? null
 				: null;
 			const projectHovered = hoveredProject !== null;
+			// Off its window, an open portal still holds while the pointer stays on it.
+			hoveredPortal = hoveredProject ?? (onPortal ? lastPortal : null);
 			const projectLabel = hoveredProject ? `${hoveredProject.label} ↗` : null;
 			const cardHover = stickerLabel === null && !projectHovered
 				? ph3Cards.handlePointerMove(...hoverArgs)
@@ -3173,6 +3194,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			}
 		}
 		if (socialStickers.update(dt)) needsRender = true;
+		updateFixedProjectPopover(hoveredCardProject());
 		ph4Popover.update(coilAway() ? null : ph4Portal.openWindow(), lastPointerPos);
 		if (popoverGliding && popoverVisible && cardPopoverEl) {
 			const dx = popoverTargetX - popoverCurrentX;
@@ -3408,6 +3430,8 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			arrowsScrollActive ||
 			Math.abs(targetScrollAngle - currentScrollAngle) > 1e-6 ||
 			popoverGliding ||
+			portalsMoving ||
+			projectPortals.some((project) => project.open !== (project === hoveredPortal ? 1 : 0)) ||
 			socialStickers.isAnimating ||
 			ph6.isAnimating ||
 			ph7.isAnimating ||

@@ -51,12 +51,14 @@ export function createProjectMaskUniforms() {
 
 export type ProjectMaskUniforms = ReturnType<typeof createProjectMaskUniforms>;
 
-export function isPortalMaskInView(uniforms: HorizonsMaskUniforms, bufferSize: THREE.Vector2): boolean {
-	const { x, y } = uniforms.uMaskCenter.value;
-	// The portal should be above the card at the viewport midpoint.
-	return uniforms.uMaskReveal.value >= 0.14 &&
-		x > 0 && x < bufferSize.x && y > bufferSize.y * 0.5 && y < bufferSize.y;
-}
+/** A hover-opened portal shuts if its window turns away from the camera. */
+export const portalFacingGate = (facing: number) => THREE.MathUtils.smoothstep(facing, 0.25, 0.45);
+
+/**
+ * The reveal that puts the mask at `morph` (0-1) of the way from window to portal. The portals run on a clock with their
+ * own easing, so this undoes the shader's smoothstep, which would idle at both ends.
+ */
+export const revealForMorph = (morph: number) => 0.5 - Math.sin(Math.asin(1 - 2 * morph) / 3);
 
 /** Overscan bleed (in 950x562 portal design px) painted around project backdrops so parallax never exposes edges. */
 export const PORTAL_BG_BLEED_PX = 120;
@@ -235,3 +237,17 @@ vec3 projectMosaicHeaderColor(vec2 fragCoord, vec3 color) {
 	return color;
 }
 `;
+
+/** Hides a ribbon layer that draws after the portals' backdrops wherever a portal covers it. */
+export function hideUnderPortals(material: THREE.Material | THREE.Material[], masks: ProjectMaskUniforms) {
+	for (const item of Array.isArray(material) ? material : [material]) {
+		item.onBeforeCompile = (shader) => {
+			shader.uniforms.uProjectMasks = masks.uProjectMasks;
+			shader.fragmentShader = shader.fragmentShader.replace(
+				'void main() {',
+				`${PROJECT_MOSAIC_MASKS_GLSL}\nvoid main() {\n\tif (projectMosaicCoverage(gl_FragCoord.xy) > 0.5) discard;`,
+			);
+		};
+		item.needsUpdate = true;
+	}
+}

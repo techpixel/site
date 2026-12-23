@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { hideUnderPortals, type ProjectMaskUniforms } from './horizons-mask';
 import { PH3_CARDS_WIDTH_PX, PH3_PAPERS_WIDTH_PX, PH3_SECTION_PX } from './ph3-cards';
 import {
 	RIBBON_HEIGHT_PX,
@@ -400,6 +401,7 @@ export class Ph3PapersOverlay {
 		sampler: OutwardSurfaceSampler,
 		radialThickness: number,
 		faceHeight: number,
+		private readonly projectMasks: ProjectMaskUniforms,
 		onUpdate: () => void,
 	) {
 		this.sampler = sampler;
@@ -795,6 +797,7 @@ export class Ph3PapersOverlay {
 			side: THREE.DoubleSide,
 			toneMapped: false,
 		});
+		hideUnderPortals(tapeMaterial, this.projectMasks);
 		this.textures.push(tapeTexture);
 
 		PAPERS.forEach((spec, order) => {

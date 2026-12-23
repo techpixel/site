@@ -26,7 +26,10 @@ export interface SectionHeaderSpec {
 	label: string;
 	leftPx: number;
 	widthPx: number;
+	/** Portals this header stays visible over, taking on their header color. */
 	invertMask?: ProjectMaskUniforms;
+	/** Portals that cover this header. */
+	hideMask?: ProjectMaskUniforms;
 }
 
 /** The marquee LEDs' radius, as a fraction of the LED pitch. */
@@ -95,6 +98,8 @@ void main() {
 	vec3 ledColor = sampleCell.r > 0.5 ? tileColor : vec3(1.0);
 	if (uUseInvertMask > 0.5) {
 		ledColor = projectMosaicHeaderColor(gl_FragCoord.xy, ledColor);
+	} else if (projectMosaicCoverage(gl_FragCoord.xy) > 0.5) {
+		discard;
 	}
 	float opacity = uUseInvertMask > 0.5 ? projectMosaicEdgeOpacity(gl_FragCoord.xy) : 1.0;
 	gl_FragColor = vec4(ledColor, alpha * opacity);
@@ -231,7 +236,7 @@ export class SectionHeaderOverlay {
 		);
 		this.cellsTexture.needsUpdate = true;
 
-		const maskUniforms = spec.invertMask ?? createProjectMaskUniforms();
+		const maskUniforms = spec.invertMask ?? spec.hideMask ?? createProjectMaskUniforms();
 		this.material = new THREE.ShaderMaterial({
 			vertexShader: HEADER_VERT_SHADER,
 			fragmentShader: HEADER_FRAG_SHADER,
