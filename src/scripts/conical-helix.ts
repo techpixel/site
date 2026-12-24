@@ -13,6 +13,7 @@ import {
 } from './ribbon-content';
 import { WordmarkWaveOverlay } from './wordmark-wave';
 import { initWordmarkAbout } from './wordmark-about';
+import { initWordmarkFlip } from './wordmark-flip';
 import { HEADLINE_PANEL_PX, HeadlineDotMatrixOverlay } from './headline-dotmatrix';
 import { LED_DOT_MASK_GLSL, LED_GRID, TricolorMarqueeClock } from './dot-matrix';
 import { ScrollHintOverlay } from './scroll-hint';
@@ -1716,6 +1717,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		siteWordmarkCornerEl && siteWordmarkEl
 			? initWordmarkAbout(siteWordmarkCornerEl, siteWordmarkEl)
 			: null;
+	const disposeWordmarkFlip = siteWordmarkEl ? initWordmarkFlip(siteWordmarkEl) : null;
 	// The corner wordmark and section nav fade in from halfway through the banner's shrink, wherever the coil is scrolled.
 	const showSiteChrome = () => {
 		if (siteWordmarkEl) {
@@ -1724,6 +1726,32 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			siteWordmarkEl.tabIndex = 0;
 		}
 		if (sectionNavEl) sectionNavEl.dataset.visible = 'true';
+	};
+
+	// The background dots thin out toward the wordmark and nav, so the text sits on clear page. Measured a few times a
+	// second rather than on events: fonts loading, resizes and the All Projects view all move the text.
+	const CHROME_TEXT_SELECTORS = [
+		'.site-wordmark[data-visible="true"] .site-wordmark-letters',
+		'.section-nav[data-visible="true"] .section-nav-list',
+	];
+	const CHROME_MEASURE_MS = 250;
+	let chromeMeasuredAt = -Infinity;
+	const syncChromeTextBoxes = (now: number) => {
+		if (now - chromeMeasuredAt < CHROME_MEASURE_MS) return;
+		chromeMeasuredAt = now;
+		const view = canvas.getBoundingClientRect();
+		if (view.width === 0 || view.height === 0) return;
+		const boxes = CHROME_TEXT_SELECTORS.map((selector) => {
+			const box = document.querySelector(selector)?.getBoundingClientRect();
+			if (!box || box.width === 0) return null;
+			return {
+				left: box.left - view.left,
+				top: box.top - view.top,
+				right: box.right - view.left,
+				bottom: box.bottom - view.top,
+			};
+		});
+		curvedBackground.setTextBoxes(boxes, view.width, view.height);
 	};
 
 	// Morphing white banner (Figma 14:434 -> 17:541) with shader-animated wordmark & dot color cycle
@@ -3089,6 +3117,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		ph8.setOnScreen(ph8Visible);
 		if (ph8.update(dt)) needsRender = true;
 		if (wordmarkWave.update(now, waveVisible)) needsRender = true;
+		syncChromeTextBoxes(now);
 		if (curvedBackground.update(dt)) needsRender = true;
 		syncWordmarkClip();
 
@@ -3469,6 +3498,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		updateCardPopover(null, true);
 		updateFixedProjectPopover(null);
 		wordmarkAbout?.dispose();
+		disposeWordmarkFlip?.();
 		siteWordmarkEl?.removeEventListener('click', onWordmarkClick);
 		if (siteWordmarkEl) {
 			siteWordmarkEl.dataset.visible = 'false';

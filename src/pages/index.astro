@@ -1,6 +1,7 @@
 ---
 import CursorPill from "../components/CursorPill.astro";
 import BandContent from "../components/BandContent.astro";
+import cornerWordmarkSvg from "../assets/corner-wordmark.svg?raw";
 import endingMailSvg from "../assets/ending/mail.svg?raw";
 import endingXFrameSvg from "../assets/ending/x-frame.svg?raw";
 import endingXLogoSvg from "../assets/ending/x-logo.svg?raw";
@@ -105,6 +106,25 @@ const allProjects = [
         icon: null,
     },
 ];
+// The corner wordmark (Figma lLPGIMZ7pCCwwsWLF4vL7p 330:1815), one path per letter. SVG children can't turn in 3D, so
+// each letter gets its own <svg>, cropped to the letter's width so it flips about its own middle.
+const WORDMARK_LETTERS = [
+    ...cornerWordmarkSvg.matchAll(/<path d="([^"]+)"/g),
+].map(([, d]) => {
+    // The export only uses absolute M/L/H/V/C/Z commands.
+    const xs = [...d.matchAll(/([MLHC])([^A-Z]*)/g)].flatMap(([, cmd, args]) => {
+        const nums = args.trim().split(/[\s,]+/).map(Number);
+        return cmd === "H" ? nums : nums.filter((_, i) => i % 2 === 0);
+    });
+    const x = Math.min(...xs);
+    return { d, x, width: Math.max(...xs) - x };
+});
+// When each letter starts its hover flip. The sweep is eased, not evenly spaced: the first letters go almost together
+// and the gaps widen to the right, so it rushes off and settles into the last letter.
+const WORDMARK_SWEEP_MS = 400;
+const WORDMARK_SWEEP_EASE = 1.6;
+const wordmarkFlipDelay = (i: number) =>
+    Math.round(WORDMARK_SWEEP_MS * (i / (WORDMARK_LETTERS.length - 1)) ** WORDMARK_SWEEP_EASE);
 // The about card the corner wordmark opens into (Figma lLPGIMZ7pCCwwsWLF4vL7p 207:192, without its Speak tabs).
 const WORDMARK_BIO =
     "I’m a designer and programmer who makes things for the heck of it.";
@@ -614,7 +634,7 @@ const WORDMARK_BIO =
                 transform-origin: top left;
             }
 
-            /* Grows out from behind the corner wordmark badge to the full about card. The 1px border sits outside the
+            /* Grows out of the corner, behind the wordmark, to the full about card. The 1px border sits outside the
                fill, off-screen past the top and left edges, so the black runs flush into the corner and the white edge
                shows only on the right and bottom. It takes no pointer; the wordmark link sits above it, and the guard
                below takes the rest of the open card off the coil. */
@@ -624,8 +644,8 @@ const WORDMARK_BIO =
                 left: -1px;
                 z-index: 2;
                 box-sizing: content-box;
-                width: 193px;
-                height: 37px;
+                width: 0;
+                height: 0;
                 background-color: #000000;
                 border: 1px solid #ffffff;
                 overflow: hidden;
@@ -646,7 +666,7 @@ const WORDMARK_BIO =
                     height 420ms cubic-bezier(0.22, 1, 0.36, 1);
             }
 
-            /* Under the panel and badge: the open card's whole area (border included), so the coil beneath gets no pointer. */
+            /* Under the panel and wordmark: the open card's whole area (border included), so the coil beneath gets no pointer. */
             .site-wordmark-guard {
                 position: absolute;
                 top: 0;
@@ -664,7 +684,7 @@ const WORDMARK_BIO =
             .site-wordmark-about {
                 position: absolute;
                 top: 62px;
-                left: 10px;
+                left: 16px;
                 width: 462px;
                 font-family:
                     "Allo About",
@@ -684,34 +704,54 @@ const WORDMARK_BIO =
                 word-break: break-word;
             }
 
-            /* Figma lLPGIMZ7pCCwwsWLF4vL7p 280:10146: flush top-left black badge with white Luminator 8X16 wordmark.
-               Sits above the expanding about panel so it keeps its click and cursor while the card is open.
-               Luminator 8X16 glyphs sit ~2.4px above the baseline inside the 1em ascent (no descent), so equal 10px
-               padding with line-height: 1 optically centers the lowercase wordmark inside the ~194x38 box. */
+            /* Figma lLPGIMZ7pCCwwsWLF4vL7p 330:1815: the black wordmark, straight on the page at (16, 20).
+               Sits above the expanding about panel so it keeps its click and cursor while the card is open, turning
+               white as the black card grows under it. */
             .site-wordmark {
-                display: flex;
-                align-items: center;
-                justify-content: center;
+                display: block;
                 position: relative;
                 z-index: 3;
-                padding: 10px;
-                background-color: #000000;
-                color: #ffffff;
-                font-family: "Luminator 8X16", monospace;
-                font-size: 18.393px;
-                font-weight: 400;
-                font-style: normal;
-                line-height: 1;
+                padding: 20px 12px 12px 16px;
+                color: #000000;
                 text-decoration: none;
-                white-space: nowrap;
                 pointer-events: none;
                 opacity: 0;
                 /* As long as the banner's shrink (MORPH.durationMs). */
-                transition: opacity 850ms ease-out;
+                transition:
+                    opacity 850ms ease-out,
+                    color 100ms linear;
             }
 
-            .site-wordmark-text {
+            .site-wordmark-corner[data-open="true"] .site-wordmark {
+                color: #ffffff;
+            }
+
+            .site-wordmark-letters {
                 display: block;
+                position: relative;
+                width: 224px;
+                height: 16px;
+            }
+
+            .site-wordmark-letter {
+                display: block;
+                position: absolute;
+                top: 0;
+                overflow: visible;
+            }
+
+            .site-wordmark[data-flipping="true"] .site-wordmark-letter {
+                animation: site-wordmark-flip 560ms cubic-bezier(0.3, 0.05, 0.15, 1) var(--flip-delay) both;
+            }
+
+            /* A full turn, so each letter lands the right way up. */
+            @keyframes site-wordmark-flip {
+                from {
+                    transform: perspective(120px) rotateX(0deg);
+                }
+                to {
+                    transform: perspective(120px) rotateX(360deg);
+                }
             }
 
             .site-wordmark[data-visible="true"] {
@@ -721,7 +761,7 @@ const WORDMARK_BIO =
             }
 
             .site-wordmark:focus-visible {
-                outline: 2px solid #ffffff;
+                outline: 2px solid currentColor;
                 outline-offset: -4px;
             }
 
@@ -1744,7 +1784,22 @@ const WORDMARK_BIO =
                 aria-hidden="true"
                 tabindex="-1"
             >
-                <span class="site-wordmark-text">manitej boorgu</span>
+                <span class="site-wordmark-letters" aria-hidden="true">
+                    {
+                        WORDMARK_LETTERS.map(({ d, x, width }, i) => (
+                            <svg
+                                class="site-wordmark-letter"
+                                style={`left: ${x}px; --flip-delay: ${wordmarkFlipDelay(i)}ms`}
+                                width={width}
+                                height="16"
+                                viewBox={`${x} 0 ${width} 16`}
+                                focusable="false"
+                            >
+                                <path d={d} fill="currentColor" />
+                            </svg>
+                        ))
+                    }
+                </span>
             </a>
             <div class="site-wordmark-guard" aria-hidden="true"></div>
             <div class="site-wordmark-panel">

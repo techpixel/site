@@ -16,6 +16,28 @@ import * as THREE from 'three';
 
 const HAND_BANDS = 24;
 
+// Dots thin out toward page text (the corner wordmark and section nav): gone behind it, then back to full strength over
+// a distance that wanders in soft lobes and varies from dot to dot, so no outline forms. It depends only on where a dot
+// is, so it can't trail the scroll. All in CSS pixels.
+const TEXT_AREAS = 2;
+/** Dots centred this close to the text are gone (a dot is about 15px across). */
+const TEXT_FADE_CLEAR = 10;
+/** The shortest and longest distances, past that, over which dots come back. */
+const TEXT_FADE_REACH = [25, 75] as const;
+const TEXT_FADE_LOBE_DOTS = 5;
+/** Text this close to a screen edge clears the dots out to that edge. */
+const TEXT_FADE_EDGE_SNAP = 48;
+/** Seconds for the fade to come and go with the text, about as long as the text's own fade-in. */
+const TEXT_FADE_SEC = 0.85;
+
+/** A box on screen, in CSS pixels from the canvas's top left. */
+export interface ScreenBox {
+	left: number;
+	top: number;
+	right: number;
+	bottom: number;
+}
+
 const VERTEX_SHADER = /* glsl */ `
 	varying vec2 vNdc;
 
@@ -61,6 +83,9 @@ const FRAGMENT_SHADER = /* glsl */ `
 	uniform float uColorFlip;
 	uniform float uColorSweepMode;
 	uniform float uHandBands[${HAND_BANDS}];
+	uniform vec4 uTextBoxes[${TEXT_AREAS}]; // left, top, right, bottom in CSS pixels
+	uniform float uTextShown[${TEXT_AREAS}];
+	uniform vec2 uViewport;
 	uniform float uTricolorEnabled;
 	uniform float uColorTransition;
 	uniform vec3 uColor1;
@@ -93,6 +118,31 @@ const FRAGMENT_SHADER = /* glsl */ `
 		vec3 p3 = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
 		p3 += dot(p3, p3.yzx + 33.33);
 		return fract((p3.x + p3.y) * p3.z);
+	}
+
+	// How much of its strength a dot keeps this close to the wordmark and nav (0 behind the text, 1 well away)
+	float textFade(vec2 cellId, vec2 centerPx) {
+		float lobes = max(1.0, floor(uColsAround / ${TEXT_FADE_LOBE_DOTS.toFixed(1)} + 0.5));
+		vec2 p = vec2(cellId.x * lobes / uColsAround, cellId.y / ${TEXT_FADE_LOBE_DOTS.toFixed(1)});
+		vec2 i = floor(p);
+		vec2 f = smoothstep(0.0, 1.0, fract(p));
+		float x1 = mod(i.x + 1.0, lobes);
+		float lobe = mix(
+			mix(cellRand(i, uSeed + 401.3), cellRand(vec2(x1, i.y), uSeed + 401.3), f.x),
+			mix(cellRand(vec2(i.x, i.y + 1.0), uSeed + 401.3), cellRand(vec2(x1, i.y + 1.0), uSeed + 401.3), f.x),
+			f.y
+		);
+		float reach = mix(${TEXT_FADE_REACH[0].toFixed(1)}, ${TEXT_FADE_REACH[1].toFixed(1)}, smoothstep(0.2, 0.8, lobe));
+		reach *= mix(0.7, 1.3, cellRand(cellId, uSeed + 433.9));
+
+		float keep = 1.0;
+		for (int b = 0; b < ${TEXT_AREAS}; b++) {
+			vec4 box = uTextBoxes[b];
+			float away = length(max(max(box.xy - centerPx, centerPx - box.zw), 0.0));
+			float back = clamp((away - ${TEXT_FADE_CLEAR.toFixed(1)}) / reach, 0.0, 1.0);
+			keep *= mix(1.0, back, uTextShown[b]);
+		}
+		return keep;
 	}
 
 	float blobCloudAt(vec2 cellId, float layerSeed, float edgeWeight) {
@@ -452,6 +502,8 @@ const FRAGMENT_SHADER = /* glsl */ `
 			? mix(uCenterStrength, uTopStrength, pow(tTop, uFadeCurve))
 			: mix(uCenterStrength, uBottomStrength, pow(tBot, uFadeCurve));
 
+		lightnessFade *= textFade(cellId, vec2(cellScreenX, 1.0 - cellScreenY) * uViewport);
+
 		// Optional subtle 3D curvature shading from analytical surface normal
 		vec3 baseCol = uBgColor;
 		if (uShading > 0.001) {
@@ -524,6 +576,9 @@ export class CurvedBackground {
 	private colorInitialized = false;
 	private handClear = 0;
 	private readonly handBands = new Float32Array(HAND_BANDS);
+	private readonly textBoxes = Array.from({ length: TEXT_AREAS }, () => new THREE.Vector4());
+	private readonly textShown = new Float32Array(TEXT_AREAS);
+	private readonly textShownTarget = new Float32Array(TEXT_AREAS);
 
 	constructor() {
 		const geometry = new THREE.PlaneGeometry(2, 2);
@@ -563,6 +618,9 @@ export class CurvedBackground {
 				uColorFlip: { value: 1 },
 				uColorSweepMode: { value: 1 },
 				uHandBands: { value: new Float32Array(HAND_BANDS) },
+				uTextBoxes: { value: [] },
+				uTextShown: { value: [] },
+				uViewport: { value: new THREE.Vector2(1, 1) },
 				uTricolorEnabled: { value: 1 },
 				uColorTransition: { value: 0.08 },
 				uColor1: { value: new THREE.Vector3(0xeb / 255, 0x89 / 255, 0x96 / 255) },
@@ -588,6 +646,8 @@ export class CurvedBackground {
 		});
 
 		this.material.uniforms.uHandBands.value = this.handBands;
+		this.material.uniforms.uTextBoxes.value = this.textBoxes;
+		this.material.uniforms.uTextShown.value = this.textShown;
 		this.mesh = new THREE.Mesh(geometry, this.material);
 		this.mesh.frustumCulled = false;
 		this.mesh.renderOrder = -100;
@@ -610,6 +670,23 @@ export class CurvedBackground {
 			if (Math.abs(this.handBands[i] - this.handBandTarget(i)) > 1e-4) return true;
 		}
 		return false;
+	}
+
+	/** Where each piece of page text is, in CSS pixels from the canvas's top left (null while it's hidden). */
+	setTextBoxes(boxes: readonly (ScreenBox | null)[], width: number, height: number): void {
+		(this.material.uniforms.uViewport.value as THREE.Vector2).set(width, height);
+		for (let i = 0; i < TEXT_AREAS; i++) {
+			const box = boxes[i] ?? null;
+			this.textShownTarget[i] = box ? 1 : 0;
+			if (!box) continue;
+			// Text near a screen edge clears past it, so no dots are left in the strip between.
+			this.textBoxes[i].set(
+				box.left < TEXT_FADE_EDGE_SNAP ? -TEXT_FADE_EDGE_SNAP : box.left,
+				box.top < TEXT_FADE_EDGE_SNAP ? -TEXT_FADE_EDGE_SNAP : box.top,
+				box.right > width - TEXT_FADE_EDGE_SNAP ? width + TEXT_FADE_EDGE_SNAP : box.right,
+				box.bottom > height - TEXT_FADE_EDGE_SNAP ? height + TEXT_FADE_EDGE_SNAP : box.bottom,
+			);
+		}
 	}
 
 	get isAnimating(): boolean {
@@ -663,6 +740,13 @@ export class CurvedBackground {
 			}
 			u.uColorFlip.value = this.colorFlipProgress;
 			changed = true;
+		}
+
+		const fadeStep = dt / TEXT_FADE_SEC;
+		for (let i = 0; i < TEXT_AREAS; i++) {
+			const cur = this.textShown[i];
+			this.textShown[i] = this.textShownTarget[i] > cur ? Math.min(1, cur + fadeStep) : Math.max(this.textShownTarget[i], cur - fadeStep);
+			if (this.textShown[i] !== cur) changed = true;
 		}
 
 		const bandSec = Math.max(0.2, this.flipDuration / 0.72);
