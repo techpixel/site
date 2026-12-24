@@ -17,10 +17,6 @@ const HOVER_SCALE = 1.07;
 const HOVER_SECONDS = 0.35;
 // Stickers turned further away than this (cosine of the angle to the camera, about 70°) can't be hovered or clicked.
 const MIN_FACING = 0.35;
-// easeOutBack's overshoot. The usual 1.7 passes the target by 10%, well under 1px at this scale; 3 passes it by 25%.
-const HOVER_BACK = 3;
-const easeOutBack = (t: number) =>
-	1 + (HOVER_BACK + 1) * (t - 1) ** 3 + HOVER_BACK * (t - 1) ** 2;
 const easeOutQuart = (t: number) => 1 - (1 - t) ** 4;
 
 interface StickerLayer {
@@ -510,12 +506,11 @@ export class SocialStickersOverlay {
 			entry.hoverT = this.reducedMotion
 				? 1
 				: Math.min(1, entry.hoverT + dt / HOVER_SECONDS);
-			// Pops in with an overshoot, settles out without one.
 			const entering = entry === this.hovered;
 			entry.hover = THREE.MathUtils.lerp(
 				entry.hoverFrom,
 				entering ? 1 : 0,
-				entering ? easeOutBack(entry.hoverT) : easeOutQuart(entry.hoverT),
+				easeOutQuart(entry.hoverT),
 			);
 			this.applyHover(entry);
 		}
