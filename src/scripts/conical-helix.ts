@@ -28,8 +28,10 @@ import {
 	hideUnderPortals,
 	MOSAIC_DITHER_GLSL,
 	PROJECT_MOSAIC_MASKS_GLSL,
+	PORTAL_HOLD_OPEN,
 	projectMaskUniform,
 	revealForMorph,
+	stepPortalSpring,
 } from './horizons-mask';
 import { PJ1_LEFT_PX, PJ1_WIDTH_PX, Pj1HorizonsOverlay } from './pj1-horizons';
 import { PJ2_LEFT_PX, PJ2_WIDTH_PX, Pj2MidnightOverlay } from './pj2-midnight';
@@ -828,7 +830,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 
 	// All visible project masks cut through the spiral and preserve its wireframe.
 	const projectMaskUniforms = createProjectMaskUniforms();
-	// The PH4 tile under the cursor morphs into a mini mosaic portal, like the PJ ones, using the last two masks.
+	// The PH4 tile under the cursor morphs into a mini mosaic portal, like the PJ ones, using the last masks.
 	const ph4Portal = new Ph4Portal(renderer, helixGroup);
 	const ph4Popover = new Ph4Popover(document.querySelector<HTMLElement>('#ph4-popover'));
 
@@ -1647,37 +1649,18 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		open: 0,
 		openVelocity: 0,
 	}));
-	// Critically damped rates (1/s): moving from the first frame, no overshoot, about 90% there after 3.9 / rate seconds.
-	const PORTAL_OPEN_RATE = 16;
-	const PORTAL_CLOSE_RATE = 22;
-	// Closing aims a little past shut, so the last sparse dither cells clear promptly instead of lingering on the ribbon.
-	const PORTAL_CLOSE_AIM = -0.04;
 	let hoveredPortal: (typeof projectPortals)[number] | null = null;
 	/** Opens the hovered project's portal and closes the rest; true while any is moving. */
 	const updateProjectHover = (dt: number): boolean => {
 		let moving = false;
 		for (const project of projectPortals) {
-			const target = project === hoveredPortal ? 1 : 0;
-			if (project.open === target && project.openVelocity === 0) continue;
-			moving = true;
-			const rate = target ? PORTAL_OPEN_RATE : PORTAL_CLOSE_RATE;
-			// Exact step, so it is the same at any frame rate and turns around smoothly when the pointer leaves midway.
-			const aim = target || PORTAL_CLOSE_AIM;
-			const offset = project.open - aim;
-			const pull = (project.openVelocity + rate * offset) * dt;
-			const decay = Math.exp(-rate * dt);
-			project.open = THREE.MathUtils.clamp(aim + (offset + pull) * decay, 0, 1);
-			project.openVelocity = (project.openVelocity - rate * pull) * decay;
-			if (reducedMotion || Math.abs(project.open - target) < 0.003) {
-				project.open = target;
-				project.openVelocity = 0;
-			}
+			if (stepPortalSpring(project, project === hoveredPortal, dt, reducedMotion)) moving = true;
 		}
 		return moving;
 	};
 	/** Whether a client point is on a project's opened portal, which reaches well past its window on the ribbon. */
 	const portalCovers = ({ open, portal }: (typeof projectPortals)[number], x: number, y: number): boolean => {
-		if (open < 0.3) return false;
+		if (open < PORTAL_HOLD_OPEN) return false;
 		const rect = canvas.getBoundingClientRect();
 		const scale = renderer.domElement.width / Math.max(1, rect.width);
 		const { uMaskCenter: { value: center }, uMaskHalfSize: { value: half } } = portal.maskUniforms;
@@ -2552,7 +2535,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			}
 			if (spiralGapOpen || spiralStretch > 1e-3) return;
 			if (
-				(hoveredPortal && portalCovers(hoveredPortal, e.clientX, e.clientY) || !socialStickers.handleClick(...clickArgs)) &&
+				(hoveredPortal && portalCovers(hoveredPortal, e.clientX, e.clientY) || ph4Portal.covers(e.clientX, e.clientY) || !socialStickers.handleClick(...clickArgs)) &&
 				!projectPortals.some(({ portal }) => portal.handleClick(...clickArgs)) &&
 				(e.button !== 0 || !ph3Papers.handleClick(...clickArgs)) &&
 				!ph3Cards.handleClick(...clickArgs)
@@ -3082,11 +3065,8 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 				ph8.rearm();
 			}
 		}
-		// A sliding column the pointer is over finishes its slide once the portal covers it, so the jump stays hidden.
-		const jumpKey = dvd2?.pendingJumpKey;
-		if (jumpKey && ph4Portal.revealFor(jumpKey) >= 0.98) dvd2?.completeJump();
 		if (dvd2) edgeMaterial.uniforms.uPh4AxisDepth.value = dvd2.axisDepth(camera);
-		if (ph4Portal.update(dt, (key) => dvd2?.tileBounds(key, canvas, camera) ?? null, (key) => dvd2?.tileIsSliding(key) ?? false)) needsRender = true;
+		if (ph4Portal.update(dt, reducedMotion, (key) => dvd2?.tileBounds(key, canvas, camera) ?? null)) needsRender = true;
 		const animateDvd2Button = dvd2Visible && !reducedMotion;
 		if (animateDvd2Button && dvd2?.update(dt)) needsRender = true;
 		flipDots.setLooping(flipDotsVisible);
@@ -3130,8 +3110,9 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			// An open portal hides the stickers it covers, so they can't be hovered through it.
 			const lastPortal = hoveredPortal;
 			const onPortal = lastPortal !== null && portalCovers(lastPortal, pendingHover.x, pendingHover.y);
-			if (onPortal) socialStickers.clearHover();
-			const stickerLabel = onPortal ? null : socialStickers.handlePointerMove(...hoverArgs);
+			const onPh4Portal = ph4Portal.covers(pendingHover.x, pendingHover.y);
+			if (onPortal || onPh4Portal) socialStickers.clearHover();
+			const stickerLabel = onPortal || onPh4Portal ? null : socialStickers.handlePointerMove(...hoverArgs);
 			const hoveredProject = stickerLabel === null
 				? projectPortals.find(({ portal }) => portal.hitTest(...hoverArgs)) ?? null
 				: null;
@@ -3143,8 +3124,12 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 				? ph3Cards.handlePointerMove(...hoverArgs)
 				: null;
 			const dvd2LowerRung = dvd2CenterAngle - currentScrollAngle > Math.PI;
-			const dvd2Surface = fixedProjectId === null && !dvd2LowerRung ? dvd2?.hitTest(...hoverArgs) : null;
-			if (fixedProjectId !== null || dvd2LowerRung) dvd2?.clearHover();
+			const ph4Hoverable = fixedProjectId === null && !dvd2LowerRung && !projectHovered;
+			// An open portal keeps the pointer while it is anywhere on it, even where it reaches over the next column, so
+			// two neighbours never trade back and forth at their edge.
+			const heldTile = ph4Hoverable && onPh4Portal ? ph4Portal.openKey : undefined;
+			const dvd2Surface = !ph4Hoverable ? null : heldTile && dvd2?.holdTile(heldTile) ? 'tile' : dvd2?.hitTest(...hoverArgs);
+			if (!ph4Hoverable) dvd2?.clearHover();
 			ph6.hover(...hoverArgs);
 			const footerHovered = fixedProjectId === null && ph4Footer?.hitTest(...hoverArgs) === true;
 			wordmarkWave.hover(...hoverArgs);
@@ -3178,7 +3163,13 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 				pendingHover.x,
 				pendingHover.y,
 			);
-			ph4Portal.setHover(dvd2Surface === 'tile' && dvd2 ? dvd2.hoveredTileBounds(canvas, camera) : null, dvd2?.hoveredMedia, dvd2?.hoveredTileKey);
+			// The footer strip still takes the pointer where a portal reaches over it.
+			if (dvd2 && dvd2Surface === 'tile' && !footerHovered) {
+				ph4Portal.setHover(dvd2.hoveredTileBounds(canvas, camera), dvd2.hoveredMedia, dvd2.hoveredTileKey);
+			} else {
+				ph4Portal.setHover(null);
+				dvd2?.clearHover();
+			}
 			if (!fixedProjectId) {
 				updateCardPopover(
 					cardHover,
@@ -3187,7 +3178,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			}
 			canvas.style.cursor = stripesHovered
 				? 'grab'
-				: (overlayHovered && dvd2Surface !== 'tile' && dvd2Surface !== 'static') || ribbonHovered
+				: footerHovered || (overlayHovered && dvd2Surface !== 'tile') || ribbonHovered
 					? 'pointer'
 					: '';
 			pendingHover = null;

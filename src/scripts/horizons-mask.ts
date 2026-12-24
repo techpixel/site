@@ -7,6 +7,8 @@ export interface HorizonsMaskUniforms {
 	uMaskStartHalfSize: { value: THREE.Vector2 };
 	uMaskHalfSize: { value: THREE.Vector2 };
 	uMaskPixelSize: { value: number };
+	/** Width of the open portal's dithered edge, in mosaic cells. */
+	uMaskFeather: { value: number };
 	uMaskReveal: { value: number };
 	uMaskHeaderColor: { value: THREE.Color };
 }
@@ -18,13 +20,14 @@ export function createHorizonsMaskUniforms(): HorizonsMaskUniforms {
 		uMaskStartHalfSize: { value: new THREE.Vector2(200, 76) },
 		uMaskHalfSize: { value: new THREE.Vector2(448, 254) },
 		uMaskPixelSize: { value: 4 },
+		uMaskFeather: { value: 11 },
 		uMaskReveal: { value: 0 },
 		uMaskHeaderColor: { value: new THREE.Color(0x333333) },
 	};
 }
 
-/** Masks the PH4 hover portal can have open at once: the tile morphing out and the next one morphing in. */
-export const PH4_MASK_COUNT = 2;
+/** Masks the PH4 hover portal can have open at once: one per column, so a fast sweep lets every tile finish closing. */
+export const PH4_MASK_COUNT = 5;
 /** How opaque the spiral's wireframe, and the header dots drawn over it, stay where a PH4 portal covers them. */
 const PH4_WIREFRAME_OPACITY = 0.25;
 const PROJECT_MASK_COUNT = Object.keys(FIXED_PROJECT_POPOVERS).length + PH4_MASK_COUNT;
@@ -37,6 +40,7 @@ export function projectMaskUniform(uniforms: HorizonsMaskUniforms) {
 		halfSize: uniforms.uMaskHalfSize.value,
 		headerColor: uniforms.uMaskHeaderColor.value,
 		get pixelSize() { return uniforms.uMaskPixelSize.value; },
+		get feather() { return uniforms.uMaskFeather.value; },
 		get reveal() { return uniforms.uMaskReveal.value; },
 	};
 }
@@ -59,6 +63,39 @@ export const portalFacingGate = (facing: number) => THREE.MathUtils.smoothstep(f
  * own easing, so this undoes the shader's smoothstep, which would idle at both ends.
  */
 export const revealForMorph = (morph: number) => 0.5 - Math.sin(Math.asin(1 - 2 * morph) / 3);
+
+// Critically damped rates (1/s): moving from the first frame, no overshoot, about 90% there after 3.9 / rate seconds.
+const PORTAL_OPEN_RATE = 16;
+const PORTAL_CLOSE_RATE = 22;
+// Closing aims a little past shut, so the last sparse dither cells clear promptly instead of lingering on the ribbon.
+const PORTAL_CLOSE_AIM = -0.04;
+/** An open portal holds under the pointer once it is this far open. */
+export const PORTAL_HOLD_OPEN = 0.3;
+
+export interface PortalSpring {
+	/** How far hovering has morphed the window into the portal, 0-1, and how fast that is changing. */
+	open: number;
+	openVelocity: number;
+}
+
+/** Steps a hover portal (PJ or PH4) towards open or shut; true while it is moving. */
+export function stepPortalSpring(spring: PortalSpring, hovered: boolean, dt: number, reducedMotion: boolean): boolean {
+	const target = hovered ? 1 : 0;
+	if (spring.open === target && spring.openVelocity === 0) return false;
+	const rate = hovered ? PORTAL_OPEN_RATE : PORTAL_CLOSE_RATE;
+	// Exact step, so it is the same at any frame rate and turns around smoothly when the pointer leaves midway.
+	const aim = target || PORTAL_CLOSE_AIM;
+	const offset = spring.open - aim;
+	const pull = (spring.openVelocity + rate * offset) * dt;
+	const decay = Math.exp(-rate * dt);
+	spring.open = THREE.MathUtils.clamp(aim + (offset + pull) * decay, 0, 1);
+	spring.openVelocity = (spring.openVelocity - rate * pull) * decay;
+	if (reducedMotion || Math.abs(spring.open - target) < 0.003) {
+		spring.open = target;
+		spring.openVelocity = 0;
+	}
+	return true;
+}
 
 /** Overscan bleed (in 950x562 portal design px) painted around project backdrops so parallax never exposes edges. */
 export const PORTAL_BG_BLEED_PX = 120;
@@ -137,7 +174,7 @@ const MOSAIC_MASK_GLSL = /* glsl */ `
 ${MOSAIC_DITHER_GLSL}
 
 float mosaicMask(vec2 fragCoord, vec2 startCenter, vec2 center,
-	vec2 startHalfSize, vec2 halfSize, float pixelSize, float reveal) {
+	vec2 startHalfSize, vec2 halfSize, float pixelSize, float featherCells, float reveal) {
 	if (reveal <= 0.001) return 0.0;
 	float cellPx = max(2.0, pixelSize);
 	float morph = smoothstep(0.0, 1.0, reveal);
@@ -162,7 +199,7 @@ float mosaicMask(vec2 fragCoord, vec2 startCenter, vec2 center,
 	float n2 = horizonsValueNoise(nCoord * 9.5 + vec2(8.1, 5.3)) - 0.5;
 	float wobble = (n1 * 0.72 + n2 * 0.28) * min(hs.x, hs.y) * (0.22 * morph);
 
-	float feather = cellPx * mix(1.5, 11.0, morph);
+	float feather = cellPx * mix(1.5, featherCells, morph);
 	float coverage = 1.0 - smoothstep(-feather * 0.65, feather * 0.55, sdfPx + wobble);
 	coverage *= smoothstep(0.0, 0.25, reveal);
 	if (coverage <= 0.001) return 0.0;
@@ -179,11 +216,12 @@ uniform vec2 uMaskCenter;
 uniform vec2 uMaskStartHalfSize;
 uniform vec2 uMaskHalfSize;
 uniform float uMaskPixelSize;
+uniform float uMaskFeather;
 uniform float uMaskReveal;
 
 float horizonsMosaicMask(vec2 fragCoord) {
 	return mosaicMask(fragCoord, uMaskStartCenter, uMaskCenter,
-		uMaskStartHalfSize, uMaskHalfSize, uMaskPixelSize, uMaskReveal);
+		uMaskStartHalfSize, uMaskHalfSize, uMaskPixelSize, uMaskFeather, uMaskReveal);
 }
 `;
 
@@ -196,13 +234,14 @@ struct ProjectMask {
 	vec2 halfSize;
 	vec3 headerColor;
 	float pixelSize;
+	float feather;
 	float reveal;
 };
 uniform ProjectMask uProjectMasks[${PROJECT_MASK_COUNT}];
 
 float projectMosaicMask(vec2 fragCoord, ProjectMask mask) {
 	return mosaicMask(fragCoord, mask.startCenter, mask.center,
-		mask.startHalfSize, mask.halfSize, mask.pixelSize, mask.reveal);
+		mask.startHalfSize, mask.halfSize, mask.pixelSize, mask.feather, mask.reveal);
 }
 
 float projectMosaicCoverage(vec2 fragCoord) {

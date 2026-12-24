@@ -1,26 +1,27 @@
 import * as THREE from 'three';
 import {
 	createHorizonsMaskUniforms,
+	portalFacingGate,
+	PORTAL_HOLD_OPEN,
 	revealForMorph,
+	stepPortalSpring,
 	HORIZONS_MOSAIC_MASK_GLSL,
 	PH4_MASK_COUNT,
 	type HorizonsMaskUniforms,
+	type PortalSpring,
 } from './horizons-mask';
 
 // A mini version of the PJ portals: the hovered PH4 tile morphs, as the Horizons banner does, from its
-// projected screen bounds into a Bayer-dithered organic mosaic window, shaped like its video, that plays it.
+// projected screen bounds into a Bayer-dithered organic mosaic window that covers the tile's box and plays its video, uncropped.
 // Like the PJs, each portal is one of the shared project masks: the spiral's surfaces are cut away inside it
 // and its wireframe stays on top, while a screen-parallel plane draws the video behind that wireframe.
-/** The grown window's longer side is this multiple of the tile's longer side, so it covers the whole tile with room for the mask's rounded, feathered edge. */
-const WINDOW_SCALE = 1.8;
+/** How far the grown window reaches past its tile at the least, in ribbon px: just enough for the rounded, dithered edge to clear the thumbnail. */
+const WINDOW_MARGIN_PX = 22;
+/** The PJs' 11-cell edge is sized for a portal several times larger. */
+const PORTAL_FEATHER_CELLS = 4;
 const PORTAL_PIXEL_PX = 4.5;
-/** How long the portal waits across the gap between tiles before closing. */
-const GAP_GRACE_MS = 50;
-const REVEAL_PER_S = 1 / 0.2;
 /** The caption appears once the portal has opened this far. */
 const OPEN_ENOUGH = 0.7;
-/** Ease out: the portal jumps off its tile and settles. */
-const easeReveal = (t: number) => revealForMorph(1 - (1 - t) ** 3);
 /** After the PJ backdrops (0.52) and before the depth occluders (0.54) and the wireframe edges (1). */
 const PORTAL_RENDER_ORDER = 0.53;
 
@@ -59,8 +60,10 @@ interface TileBounds {
 	y: number;
 	halfWidth: number;
 	halfHeight: number;
-	/** Screen px per ribbon px, which sizes the mask's mosaic cells. */
+	/** Screen px per ribbon px, which sizes the grown window's margin and the mask's mosaic cells. */
 	pxScale: number;
+	/** How squarely the tile faces the camera: 1 head on, 0 edge on. */
+	facing: number;
 }
 
 /** What a portal plays and says about the tile it grew from. */
@@ -82,12 +85,13 @@ export interface PortalWindow {
 	blurb: string;
 }
 
-interface Layer {
+interface Layer extends PortalSpring {
 	key: object | undefined;
 	media: PortalMedia | null;
 	slot: number;
-	reveal: number;
 	target: number;
+	/** Shuts the portal as its tile turns away from the camera, 0-1. */
+	gate: number;
 	/** Mask geometry in client px: where the tile is on screen, and the window it grows into. */
 	start: Mask;
 	end: Mask;
@@ -104,16 +108,17 @@ export class Ph4Portal {
 	readonly maskUniforms: HorizonsMaskUniforms[];
 	private readonly slots: Slot[];
 	private readonly textures = new Map<HTMLVideoElement, THREE.VideoTexture>();
+	private readonly playing = new Set<HTMLVideoElement>();
 	private readonly buffer = new THREE.Vector2();
 	/** One portal per tile being morphed in or out; moving between tiles has both on screen at once. */
 	private layers: Layer[] = [];
 	private captionReady = false;
-	private closeDeadline: number | null = null;
 
 	constructor(private readonly renderer: THREE.WebGLRenderer, parent: THREE.Object3D) {
 		const geometry = new THREE.PlaneGeometry(2, 2);
 		this.slots = Array.from({ length: PH4_MASK_COUNT }, () => {
 			const maskUniforms = createHorizonsMaskUniforms();
+			maskUniforms.uMaskFeather.value = PORTAL_FEATHER_CELLS;
 			const material = new THREE.ShaderMaterial({
 				vertexShader: VERT,
 				fragmentShader: FRAG,
@@ -123,6 +128,7 @@ export class Ph4Portal {
 					uMaskStartHalfSize: maskUniforms.uMaskStartHalfSize,
 					uMaskHalfSize: maskUniforms.uMaskHalfSize,
 					uMaskPixelSize: maskUniforms.uMaskPixelSize,
+					uMaskFeather: maskUniforms.uMaskFeather,
 					uMaskReveal: maskUniforms.uMaskReveal,
 					uVideo: { value: null },
 					uVideoSize: { value: new THREE.Vector2(1, 1) },
@@ -148,14 +154,10 @@ export class Ph4Portal {
 	 */
 	setHover(bounds: TileBounds | null, media?: PortalMedia, tileKey?: object) {
 		if (!bounds) {
-			// Crossing the gap between two tiles must not close the portal.
-			if (this.layers.some(({ target }) => target === 1) && this.closeDeadline === null) {
-				this.closeDeadline = performance.now() + GAP_GRACE_MS;
-			}
+			for (const layer of this.layers) layer.target = 0;
 			return;
 		}
-		this.closeDeadline = null;
-		const { start, end } = this.masksFor(bounds, media?.video ?? null);
+		const masks = this.masksFor(bounds, media?.video ?? null);
 		// Only the first tile waits, even if the pointer switches tiles mid-reveal.
 		if (this.layers.some((layer) => layer.target === 1 && layer.key !== tileKey)) {
 			this.captionReady = true;
@@ -163,65 +165,60 @@ export class Ph4Portal {
 		const current = this.layers.find((layer) => layer.key === tileKey);
 		for (const layer of this.layers) layer.target = 0;
 		if (current) {
-			// The same tile keeps tracking the scroll; the grown window keeps the size it opened with.
-			Object.assign(current.start, start);
-			current.end.x = end.x;
-			current.end.y = end.y;
-			current.end.cell = end.cell;
+			Object.assign(current, masks);
 			current.target = 1;
 			return;
 		}
-		// Reuse a free mask slot, or evict the oldest portal if both are still morphing.
+		// Reuse a free mask slot, or evict the oldest portal if all are still morphing.
 		const used = new Set(this.layers.map(({ slot }) => slot));
 		let slot = this.slots.findIndex((_, i) => !used.has(i));
 		if (slot < 0) slot = this.layers.shift()!.slot;
-		this.layers.push({ key: tileKey, media: media ?? null, slot, reveal: 0, target: 1, start, end });
+		this.layers.push({ key: tileKey, media: media ?? null, slot, open: 0, openVelocity: 0, target: 1, ...masks });
 	}
 
 	/** Wait for the first preview to open, then switch captions immediately until the pointer leaves. */
 	openWindow(): PortalWindow | null {
 		if (!this.captionReady) return null;
 		const layer = this.layers.find(({ target }) => target === 1);
-		if (!layer?.media) return null;
+		if (!layer?.media || layer.gate === 0) return null;
 		const { x, y, hx, hy } = layer.end;
 		return { x, y, hx, hy, title: layer.media.title, blurb: layer.media.blurb };
 	}
 
-	/** How far open the portal for `key` is (0 to 1), before easing. */
-	revealFor(key: object) {
-		return this.layers.find((layer) => layer.key === key)?.reveal ?? 0;
+	/** The tile whose portal is open or opening. */
+	get openKey(): object | undefined {
+		return this.layers.find(({ target }) => target === 1)?.key;
 	}
 
-	/** The mask for a tile: it starts on the tile and grows into a window shaped like its video, nudged back inside the viewport. */
+	/** Whether a client point is on the hovered tile's opened portal, which reaches well past the tile. */
+	covers(x: number, y: number): boolean {
+		const layer = this.layers.find(({ target }) => target === 1);
+		if (!layer || layer.open < PORTAL_HOLD_OPEN) return false;
+		const { end } = layer;
+		return Math.abs(x - end.x) < end.hx && Math.abs(y - end.y) < end.hy;
+	}
+
+	/** The mask for a tile: it starts on the tile and grows, as the PJs do, into a window centred on it, here shaped like its video and just covering the tile's box. */
 	private masksFor(bounds: TileBounds, video: HTMLVideoElement | null) {
-		const pad = 12;
-		// The window takes the footage's proportions rather than the tile's, and shrinks to fit the viewport without changing them.
+		const margin = WINDOW_MARGIN_PX * bounds.pxScale;
+		// The smallest window in the video's own proportions that covers the tile's box, so the footage is never cropped.
 		const aspect = video?.videoWidth && video.videoHeight ? video.videoWidth / video.videoHeight : 1;
-		const longer = Math.max(bounds.halfWidth, bounds.halfHeight) * WINDOW_SCALE;
-		const wide = aspect >= 1;
-		let hx = wide ? longer : longer * aspect;
-		let hy = wide ? longer / aspect : longer;
-		const fit = Math.min(1, (window.innerWidth / 2 - pad) / hx, (window.innerHeight / 2 - pad) / hy);
-		hx *= fit;
-		hy *= fit;
+		const hy = Math.max(bounds.halfHeight + margin, (bounds.halfWidth + margin) / aspect);
+		const hx = hy * aspect;
 		// Cells scale with the ribbon like the PJ masks', and the start shape sits 1.5 cells inside the tile.
 		const cell = Math.max(2, Math.round(PORTAL_PIXEL_PX * bounds.pxScale));
 		const inset = cell * 1.5;
 		const start: Mask = { x: bounds.x, y: bounds.y, hx: Math.max(2, bounds.halfWidth - inset), hy: Math.max(2, bounds.halfHeight - inset), cell };
-		const end: Mask = {
-			x: Math.min(Math.max(bounds.x, pad + hx), window.innerWidth - pad - hx),
-			y: Math.min(Math.max(bounds.y, pad + hy), window.innerHeight - pad - hy),
-			hx,
-			hy,
-			cell,
-		};
-		return { start, end };
+		const end: Mask = { x: bounds.x, y: bounds.y, hx, hy, cell };
+		return { start, end, gate: portalFacingGate(bounds.facing) };
 	}
 
 	private textureFor(video: HTMLVideoElement) {
 		let texture = this.textures.get(video);
 		if (!texture) {
 			texture = new THREE.VideoTexture(video);
+			// Show the loaded frame at once, before playback presents its first one.
+			if (video.readyState >= 2) texture.needsUpdate = true;
 			this.textures.set(video, texture);
 		}
 		return texture;
@@ -230,33 +227,30 @@ export class Ph4Portal {
 	/**
 	 * Advances the reveals and updates the masks; true while any portal is on screen or animating. `boundsOf` finds
 	 * where a tile is now, so every portal, including ones still closing, stays attached to its tile as the ribbon
-	 * scrolls. `isMoving` closes the portals of tiles that start sliding.
+	 * scrolls.
 	 */
-	update(dt: number, boundsOf?: (key: object) => TileBounds | null, isMoving?: (key: object) => boolean): boolean {
-		if (this.closeDeadline !== null && performance.now() >= this.closeDeadline) {
-			this.closeDeadline = null;
-			for (const layer of this.layers) layer.target = 0;
-		}
+	update(dt: number, reducedMotion: boolean, boundsOf?: (key: object) => TileBounds | null): boolean {
 		for (const layer of this.layers) {
-			// A tile that starts sliding takes its portal with it, so the portal closes instead.
-			if (layer.key && isMoving?.(layer.key)) layer.target = 0;
 			const bounds = layer.key && boundsOf?.(layer.key);
-			if (!bounds) continue;
-			// The grown window keeps the size it opened with, since a tile's projected size changes as the ribbon scrolls.
-			const { start, end } = this.masksFor(bounds, layer.media?.video ?? null);
-			Object.assign(layer.start, start);
-			layer.end.x = end.x;
-			layer.end.y = end.y;
-			layer.end.cell = end.cell;
+			if (bounds) Object.assign(layer, this.masksFor(bounds, layer.media?.video ?? null));
 		}
-		const step = REVEAL_PER_S * dt;
-		for (const layer of this.layers) {
-			layer.reveal = layer.reveal < layer.target ? Math.min(layer.target, layer.reveal + step) : Math.max(layer.target, layer.reveal - step);
-		}
-		this.layers = this.layers.filter(({ reveal, target }) => reveal > 0.001 || target === 1);
+		for (const layer of this.layers) stepPortalSpring(layer, layer.target === 1, dt, reducedMotion);
+		this.layers = this.layers.filter(({ open, target }) => open > 0 || target === 1);
 
 		const active = this.layers.find(({ target }) => target === 1);
-		this.captionReady = !!active && (this.captionReady || active.reveal >= OPEN_ENOUGH);
+		// Footage plays only while a portal shows it, and picks up where it left off.
+		const showing = new Set(this.layers.map(({ media }) => media?.video));
+		for (const video of this.playing) {
+			if (showing.has(video)) continue;
+			video.pause();
+			this.playing.delete(video);
+		}
+		for (const video of showing) {
+			if (!video || this.playing.has(video)) continue;
+			this.playing.add(video);
+			void video.play().catch(() => { /* The portal holds a still frame until playback is allowed. */ });
+		}
+		this.captionReady = !!active && (this.captionReady || active.open >= OPEN_ENOUGH);
 
 		// Mask coordinates are drawing-buffer pixels with the origin at the bottom left, as the PJ portals use.
 		this.renderer.getDrawingBufferSize(this.buffer);
@@ -278,7 +272,7 @@ export class Ph4Portal {
 			maskUniforms.uMaskStartHalfSize.value.set(start.hx * scale, start.hy * scale);
 			maskUniforms.uMaskHalfSize.value.set(end.hx * scale, end.hy * scale);
 			maskUniforms.uMaskPixelSize.value = start.cell * scale;
-			maskUniforms.uMaskReveal.value = easeReveal(layer.reveal);
+			maskUniforms.uMaskReveal.value = revealForMorph(layer.open) * layer.gate;
 			maskUniforms.uMaskHeaderColor.value.set(headerColor ?? 0);
 			material.uniforms.uVideo.value = this.textureFor(video);
 			material.uniforms.uVideoSize.value.set(video.videoWidth || 1, video.videoHeight || 1);
