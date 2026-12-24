@@ -22,8 +22,9 @@ export const TRICOLOR_CHEVRON = {
 	startLedRow: 4,
 	activeMacroRows: 7,
 	edgeFadeCols: 52,
-	rightFadeCols: 10,
+	rightFadeCols: 44,
 	marqueeColsPerSec: 18,
+	scrollParallax: 0.06,
 	colors: [
 		toRgbVec(0xeb8996), // C2 Pink
 		toRgbVec(0x4f7995), // C3 Slate Blue
@@ -49,11 +50,9 @@ float ledDotMask(vec2 gridPos, float radius) {
 export const TRICOLOR_CHEVRON_GLSL = /* glsl */ `
 float chevronWindow(
 	float colIdx,
-	float chevronEnd,
 	float windowStart,
 	float windowEnd,
 	float edgeFadeCols,
-	float rightFadeCols,
 	float leftFadeBypass
 ) {
 	float leftFade = mix(
@@ -61,7 +60,8 @@ float chevronWindow(
 		1.0,
 		leftFadeBypass
 	);
-	float rightFade = smoothstep(0.0, rightFadeCols, windowEnd - chevronEnd);
+	const float rightFadeCols = ${TRICOLOR_CHEVRON.rightFadeCols.toFixed(1)};
+	float rightFade = smoothstep(0.0, rightFadeCols, windowEnd - (colIdx + 0.5));
 	return leftFade * rightFade;
 }
 
@@ -72,7 +72,6 @@ vec4 sampleTricolorChevron(
 	float windowEnd,
 	float leftFadeBypass,
 	float shiftLed,
-	float shiftFrac,
 	vec3 color0,
 	vec3 color1,
 	vec3 color2
@@ -83,7 +82,6 @@ vec4 sampleTricolorChevron(
 	const float startLedRow = ${TRICOLOR_CHEVRON.startLedRow.toFixed(1)};
 	const float activeMacroRows = ${TRICOLOR_CHEVRON.activeMacroRows.toFixed(1)};
 	const float edgeFadeCols = ${TRICOLOR_CHEVRON.edgeFadeCols.toFixed(1)};
-	const float rightFadeCols = ${TRICOLOR_CHEVRON.rightFadeCols.toFixed(1)};
 
 	float relY = rowIdx - startLedRow;
 	if (relY < 0.0) return vec4(0.0);
@@ -108,17 +106,12 @@ vec4 sampleTricolorChevron(
 	if (abs(localMacroCol - chevronCol) > 0.25) return vec4(0.0);
 
 	float chevronIdx = floor(shiftedX / chevronPeriodCols);
-	float chevronStartX = chevronIdx * chevronPeriodCols + shiftLed + shiftFrac;
-	float chevronWidthCols = 3.0 * macroPitch + macroLit;
-	float chevronEndX = chevronStartX + chevronWidthCols;
 
 	float lit = chevronWindow(
 		colIdx,
-		chevronEndX,
 		windowStart,
 		windowEnd,
 		edgeFadeCols,
-		rightFadeCols,
 		leftFadeBypass
 	);
 	if (lit < 0.01) return vec4(0.0);
@@ -130,6 +123,7 @@ vec4 sampleTricolorChevron(
 `;
 
 export class TricolorMarqueeClock {
+	private marqueeCol = 0;
 	private col = 0;
 	private lastNow = -Infinity;
 	readonly reducedMotion =
@@ -140,11 +134,7 @@ export class TricolorMarqueeClock {
 		return Math.floor(this.col);
 	}
 
-	get fracCol(): number {
-		return this.col - Math.floor(this.col);
-	}
-
-	update(now: number, active: boolean): boolean {
+	update(now: number, active: boolean, scrollPx: number): boolean {
 		if (this.reducedMotion || !active) {
 			this.lastNow = -Infinity;
 			return false;
@@ -154,11 +144,12 @@ export class TricolorMarqueeClock {
 				? Math.min(Math.max(0, (now - this.lastNow) / 1000), 0.05)
 				: 0;
 		this.lastNow = now;
-		if (dt <= 0) return false;
-
-		this.col =
-			(this.col + dt * TRICOLOR_CHEVRON.marqueeColsPerSec) %
-			TRICOLOR_CHEVRON.colorCycleCols;
+		const { marqueeColsPerSec, colorCycleCols, scrollParallax } = TRICOLOR_CHEVRON;
+		this.marqueeCol = (this.marqueeCol + dt * marqueeColsPerSec) % colorCycleCols;
+		// Offset the shared pattern against ribbon travel while keeping the LEDs fixed.
+		const nextCol = this.marqueeCol + scrollPx * scrollParallax / LED_GRID.pitchX;
+		if (nextCol === this.col) return false;
+		this.col = nextCol;
 		return true;
 	}
 }

@@ -3204,7 +3204,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		const marqueeActive = arrowsVisible || (headlineVisible && headlineDotMatrix.showsArrows);
 		if (headlineDotMatrix.update(now)) needsRender = true;
 		if (scrollHint.update(now, waveVisible)) needsRender = true;
-		if (marqueeClock.update(now, marqueeActive)) {
+		if (marqueeClock.update(now, marqueeActive, currentScrollAngle * RIBBON_PX_PER_RAD)) {
 			headlineDotMatrix.syncMarquee(marqueeClock);
 			ph2Arrows.syncMarquee(marqueeClock);
 			needsRender = true;

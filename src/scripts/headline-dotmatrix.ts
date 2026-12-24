@@ -96,7 +96,6 @@ uniform float uSplitRow0;
 uniform float uSplitRow1;
 uniform float uTextEdgeFadeCols;
 uniform float uShiftLed;
-uniform float uShiftFrac;
 uniform float uWordmarkEdgeCol;
 uniform float uArrowWindowStartCol;
 uniform vec3 uAccentPrev;
@@ -164,7 +163,6 @@ void main() {
 			10000.0,
 			0.0,
 			uShiftLed,
-			uShiftFrac,
 			uColor0,
 			uColor1,
 			uColor2
@@ -336,7 +334,6 @@ export class HeadlineDotMatrixOverlay {
 				uSplitRow1: { value: SPLIT_ROW_1 },
 				uTextEdgeFadeCols: { value: 0 },
 				uShiftLed: { value: 0 },
-				uShiftFrac: { value: 0 },
 				uWordmarkEdgeCol: { value: 0 },
 				uArrowWindowStartCol: { value: SCROLL_FADE.ph2StartCol },
 				uAccentPrev: { value: TRICOLOR_CHEVRON.colors[0].clone() },
@@ -472,7 +469,6 @@ export class HeadlineDotMatrixOverlay {
 
 	syncMarquee(clock: TricolorMarqueeClock) {
 		this.material.uniforms.uShiftLed.value = clock.intCol;
-		this.material.uniforms.uShiftFrac.value = clock.fracCol;
 	}
 
 	update(now: number): boolean {

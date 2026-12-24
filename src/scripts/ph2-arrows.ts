@@ -40,7 +40,6 @@ uniform float uBaseCol;
 uniform float uBridgeCols;
 uniform float uJoinProgress;
 uniform float uShiftLed;
-uniform float uShiftFrac;
 uniform float uArrowWindowStartCol;
 uniform vec3 uColor0;
 uniform vec3 uColor1;
@@ -66,7 +65,6 @@ void main() {
 		uBaseCol + uGridSize.x,
 		0.0,
 		uShiftLed,
-		uShiftFrac,
 		uColor0,
 		uColor1,
 		uColor2
@@ -188,7 +186,6 @@ export class Ph2ArrowsOverlay {
 				uBridgeCols: { value: PANEL.bridgeCols },
 				uJoinProgress: { value: 0 },
 				uShiftLed: { value: 0 },
-				uShiftFrac: { value: 0 },
 				uArrowWindowStartCol: { value: PANEL.baseCol + PANEL.bridgeCols },
 				uColor0: { value: TRICOLOR_CHEVRON.colors[0] },
 				uColor1: { value: TRICOLOR_CHEVRON.colors[1] },
@@ -215,7 +212,6 @@ export class Ph2ArrowsOverlay {
 
 	syncMarquee(clock: TricolorMarqueeClock) {
 		this.material.uniforms.uShiftLed.value = clock.intCol;
-		this.material.uniforms.uShiftFrac.value = clock.fracCol;
 	}
 
 	rebuildGeometry(
