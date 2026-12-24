@@ -1689,9 +1689,9 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 	const flipDotsCenterAngle = angleAtRibbonPosition(DVD2_SECTION_PX.left + DVD2_SECTION_PX.width / 2);
 	const flipDotsSectionSpan = DVD2_SECTION_PX.width / RIBBON_PX_PER_RAD;
 	const flipDotsSectionStartAngle = flipDotsCenterAngle - flipDotsSectionSpan / 2;
-	// Center the extended fade on DVD2 so it begins and ends 15% beyond the section.
-	const flipDotsBlackoutSpan = 1.3 * flipDotsSectionSpan;
-	const flipDotsBlackoutStartAngle = flipDotsCenterAngle - flipDotsBlackoutSpan / 2;
+	// The fade begins 15% of the section before its start and finishes 26% of the section past its middle.
+	const flipDotsBlackoutSpan = 0.91 * flipDotsSectionSpan;
+	const flipDotsBlackoutStartAngle = flipDotsSectionStartAngle - 0.15 * flipDotsSectionSpan;
 	const ph5CenterAngle = angleAtRibbonPosition(PH5_SECTION_PX.left + PH5_SECTION_PX.width / 2);
 	const ph5CenterPx = PH5_SECTION_PX.left + PH5_SECTION_PX.width / 2;
 	// The bars show the album cover while the stretch from their second half to the album panel faces the camera.
