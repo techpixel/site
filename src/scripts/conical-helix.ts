@@ -11,7 +11,6 @@ import {
 	type OutwardSurfaceSampler,
 } from './ribbon-content';
 import { WordmarkWaveOverlay } from './wordmark-wave';
-import { initWordmarkAbout } from './wordmark-about';
 import { initWordmarkFlip } from './wordmark-flip';
 import { HEADLINE_PANEL_PX, HeadlineDotMatrixOverlay } from './headline-dotmatrix';
 import { LED_DOT_MASK_GLSL, LED_GRID, TricolorMarqueeClock } from './dot-matrix';
@@ -1722,10 +1721,6 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 	const siteWordmarkEl = document.getElementById('site-wordmark');
 	const sectionNavEl = document.getElementById('section-nav');
 	const siteWordmarkCornerEl = document.getElementById('site-wordmark-corner');
-	const wordmarkAbout =
-		siteWordmarkCornerEl && siteWordmarkEl
-			? initWordmarkAbout(siteWordmarkCornerEl, siteWordmarkEl)
-			: null;
 	const disposeWordmarkFlip = siteWordmarkEl ? initWordmarkFlip(siteWordmarkEl) : null;
 	// The corner wordmark and section nav fade in from halfway through the banner's shrink, wherever the coil is scrolled.
 	const showSiteChrome = () => {
@@ -2089,6 +2084,9 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		syncProjectPortals();
 		stripeDivider.setScrollAngle(currentScrollAngle, camera, arrowsScrollActive);
 		placeEndingLabel();
+		// The corner wordmark is sized for the 1498x895 Figma frame (166:2253) and shrinks with smaller screens.
+		const wordmarkScale = Math.max(0.6, Math.min(1, window.innerWidth / 1498, window.innerHeight / 895));
+		siteWordmarkCornerEl?.style.setProperty('--wordmark-scale', String(wordmarkScale));
 		requestRender();
 	};
 	window.addEventListener('resize', onResize);
@@ -2972,8 +2970,6 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			if (overlayHovered || stripesHovered) {
 				htmlRibbon?.handlePointerLeave();
 			}
-			// The corner's about-card trigger only takes coil space the coil has no use for.
-			wordmarkAbout?.coilHover(pendingHover.x, pendingHover.y, overlayHovered || stripesHovered || ribbonHovered);
 			const paperHoverLabel = ph3Papers.hover(...hoverArgs);
 			const paperLabel = stickerLabel === null && hoveredPortal === null && cardHover === null
 				? paperHoverLabel
@@ -3157,7 +3153,6 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			if (snapWaveMesh.visible !== waveVisible) {
 				document.body.toggleAttribute('data-footer-wave', waveVisible);
 				if (siteWordmarkCornerEl) siteWordmarkCornerEl.inert = waveVisible;
-				if (waveVisible) wordmarkAbout?.close();
 			}
 			snapWaveMesh.visible = waveVisible;
 			if (waveVisible) {
@@ -3285,7 +3280,6 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		canvas.removeEventListener('pointerleave', onPointerLeave);
 		for (const tooltip of tooltips) tooltip.hide();
 		updateActiveProject(null);
-		wordmarkAbout?.dispose();
 		disposeWordmarkFlip?.();
 		siteWordmarkEl?.removeEventListener('click', onWordmarkClick);
 		if (siteWordmarkEl) {

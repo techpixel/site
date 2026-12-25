@@ -105,9 +105,6 @@ const WORDMARK_SWEEP_MS = 400;
 const WORDMARK_SWEEP_EASE = 1.6;
 const wordmarkFlipDelay = (i: number) =>
     Math.round(WORDMARK_SWEEP_MS * (i / (WORDMARK_LETTERS.length - 1)) ** WORDMARK_SWEEP_EASE);
-// The about card the corner wordmark opens into (Figma lLPGIMZ7pCCwwsWLF4vL7p 207:192, without its Speak tabs).
-const WORDMARK_BIO =
-    "I’m a designer and programmer who makes things for the heck of it.";
 ---
 
 <!doctype html>
@@ -604,14 +601,11 @@ const WORDMARK_BIO =
                 mix-blend-mode: multiply;
             }
 
-            body[data-footer-wave] .site-wordmark-corner .site-wordmark,
-            body[data-footer-wave] .site-wordmark-corner .site-wordmark-guard {
+            body[data-footer-wave] .site-wordmark-corner .site-wordmark {
                 pointer-events: none;
             }
 
-            /* Figma lLPGIMZ7pCCwwsWLF4vL7p 207:177 -> 207:192: hovering the corner wordmark grows a black about card out
-               from behind it. The corner itself takes no pointer, so the coil keeps its trigger area (wordmark-about);
-               only the link, and the card once open, sit over it. */
+            /* The corner itself takes no pointer; only the link sits over the coil. */
             .site-wordmark-corner {
                 position: fixed;
                 top: 0;
@@ -623,96 +617,16 @@ const WORDMARK_BIO =
                 transform-origin: top left;
             }
 
-            /* Grows out of the corner, behind the wordmark, to the full about card. The 1px border sits outside the
-               fill, off-screen past the top and left edges, so the black runs flush into the corner and the white edge
-               shows only on the right and bottom. It takes no pointer; the wordmark link sits above it, and the guard
-               below takes the rest of the open card off the coil. */
-            .site-wordmark-panel {
-                position: absolute;
-                top: -1px;
-                left: -1px;
-                z-index: 2;
-                box-sizing: content-box;
-                width: 0;
-                height: 0;
-                background-color: #000000;
-                border: 1px solid #ffffff;
-                overflow: hidden;
-                pointer-events: none;
-                visibility: hidden;
-                transition:
-                    width 420ms cubic-bezier(0.22, 1, 0.36, 1),
-                    height 420ms cubic-bezier(0.22, 1, 0.36, 1),
-                    visibility 0s linear 420ms;
-            }
-
-            .site-wordmark-corner[data-open="true"] .site-wordmark-panel {
-                width: 510px;
-                height: 198px;
-                visibility: visible;
-                transition:
-                    width 420ms cubic-bezier(0.22, 1, 0.36, 1),
-                    height 420ms cubic-bezier(0.22, 1, 0.36, 1);
-            }
-
-            /* Under the panel and wordmark: the open card's whole area (border included), so the coil beneath gets no pointer. */
-            .site-wordmark-guard {
-                position: absolute;
-                top: 0;
-                left: 0;
-                z-index: 1;
-                width: 511px;
-                height: 199px;
-                pointer-events: none;
-            }
-
-            .site-wordmark-corner[data-open="true"] .site-wordmark-guard {
-                pointer-events: auto;
-            }
-
-            .site-wordmark-about {
-                position: absolute;
-                top: 62px;
-                left: 16px;
-                width: 462px;
-                font-family:
-                    "Allo About",
-                    "Allo",
-                    -apple-system,
-                    BlinkMacSystemFont,
-                    sans-serif;
-                font-weight: 500;
-                line-height: normal;
-                -webkit-font-smoothing: antialiased;
-            }
-
-            .site-wordmark-bio {
-                margin: 0;
-                font-size: 20px;
-                color: #ffffff;
-                word-break: break-word;
-            }
-
-            /* Figma lLPGIMZ7pCCwwsWLF4vL7p 330:1815: the black wordmark, straight on the page at (16, 20).
-               Sits above the expanding about panel so it keeps its click and cursor while the card is open, turning
-               white as the black card grows under it. */
+            /* Figma lLPGIMZ7pCCwwsWLF4vL7p 330:1815: the black wordmark, straight on the page at (16, 20). */
             .site-wordmark {
                 display: block;
-                position: relative;
-                z-index: 3;
                 padding: 20px 12px 12px 16px;
                 color: #000000;
                 text-decoration: none;
                 pointer-events: none;
                 opacity: 0;
                 /* As long as the banner's shrink (MORPH.durationMs). */
-                transition:
-                    opacity 850ms ease-out,
-                    color 100ms linear;
-            }
-
-            .site-wordmark-corner[data-open="true"] .site-wordmark {
-                color: #ffffff;
+                transition: opacity 850ms ease-out;
             }
 
             .site-wordmark-letters {
@@ -1123,8 +1037,6 @@ const WORDMARK_BIO =
                 .projects-back,
                 .projects-shelf,
                 .site-wordmark,
-                .site-wordmark-panel,
-                .site-wordmark-about,
                 .section-nav,
                 .section-nav-section,
                 .section-nav-item,
@@ -1416,7 +1328,6 @@ const WORDMARK_BIO =
         <div
             id="site-wordmark-corner"
             class="site-wordmark-corner"
-            data-open="false"
         >
             <a
                 id="site-wordmark"
@@ -1443,12 +1354,6 @@ const WORDMARK_BIO =
                     }
                 </span>
             </a>
-            <div class="site-wordmark-guard" aria-hidden="true"></div>
-            <div class="site-wordmark-panel">
-                <div class="site-wordmark-about">
-                    <p class="site-wordmark-bio">{WORDMARK_BIO}</p>
-                </div>
-            </div>
         </div>
         <Tooltips projects={allProjects} />
         <script>
