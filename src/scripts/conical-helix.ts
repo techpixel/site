@@ -73,9 +73,14 @@ const COIL_CONFIG: HelixConfig = {
 };
 
 const EDGE_WIDTH = 2;
-/** The coil draws at most this often (ms), and less often while another app has focus, so the tab doesn't hog the GPU. */
+/**
+ * The coil draws at most this often (ms) while something is happening. With only ambient loops playing (background flips,
+ * stripes, papers, marquees), or while another app has focus, it draws less often so the tab doesn't hog the GPU.
+ */
 const FRAME_MS = 1000 / 60;
-const UNFOCUSED_FRAME_MS = 1000 / 30;
+const IDLE_FRAME_MS = 1000 / 30;
+/** How long (ms) after the last input the coil drops to its idle rate; transitions hold the full rate only while they run. */
+const IDLE_AFTER_MS = 1000;
 /** Most device pixels the coil renders; a bigger window renders below its devicePixelRatio and is scaled up. */
 const MAX_RENDER_PIXELS = 5_000_000;
 const renderPixelRatio = (width: number, height: number) =>
@@ -2410,12 +2415,50 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 	};
 	document.addEventListener('visibilitychange', onVisibilityChange);
 
+	const facePoint = new THREE.Vector3();
+	const faceNdc = new THREE.Vector3();
+	/**
+	 * Whether any of a section's front is really in view: on screen, and turned toward the camera rather than round the
+	 * back of the coil. Sections wrap so far around that their bounding spheres alone are in the frustum almost anywhere.
+	 */
+	const facesCamera = (mesh: THREE.Mesh) => {
+		if (!frustum.intersectsObject(mesh)) return false;
+		// The coil is stretching or turning away: its sections no longer sit where the azimuths below assume.
+		if (coilAway()) return true;
+		const position = mesh.geometry.getAttribute('position');
+		const stride = Math.max(1, Math.floor(position.count / 200));
+		for (let i = 0; i < position.count; i += stride) {
+			facePoint.fromBufferAttribute(position, i).applyMatrix4(mesh.matrixWorld);
+			const toward =
+				(camera.position.x - facePoint.x) * facePoint.x + (camera.position.z - facePoint.z) * facePoint.z;
+			// Slack on both tests covers the gaps between sampled points, and whatever stands proud of the ribbon.
+			if (toward < -4) continue;
+			faceNdc.copy(facePoint).applyMatrix4(projScreenMatrix);
+			if (Math.abs(faceNdc.x) < 1.15 && Math.abs(faceNdc.y) < 1.5 && Math.abs(faceNdc.z) < 1) return true;
+		}
+		return false;
+	};
+	const papersFaceCamera = () => {
+		let shown = false;
+		ph3Papers.group.traverseVisible((object) => {
+			if (!shown && object instanceof THREE.Mesh) shown = facesCamera(object);
+		});
+		return shown;
+	};
+
+	let lastInputTime = performance.now();
+	let inMotion = true;
+	const noteActivity = () => { lastInputTime = performance.now(); };
+	const activityEvents = ['pointermove', 'pointerdown', 'wheel', 'keydown'] as const;
+	for (const type of activityEvents) window.addEventListener(type, noteActivity, { capture: true, passive: true });
+
 	let lastFrameTime: number | null = null;
 	let lastPapersScrollAngle = currentScrollAngle;
 	let waveVisible = true;
 	let headlineVisible = true;
 	let arrowsVisible = true;
 	let workVisible = false;
+	let papersVisible = false;
 	let projectsVisible = false;
 	let aboutVisible = false;
 	let footerVisible = false;
@@ -2771,7 +2814,8 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 	function animate(now: number) {
 		rafId = null;
 		// Everything steps by elapsed time, so skipping frames only lowers the frame rate, not the motion.
-		if (lastFrameTime !== null && now - lastFrameTime < (document.hasFocus() ? FRAME_MS : UNFOCUSED_FRAME_MS) - 1) {
+		const frameMs = document.hasFocus() && (inMotion || now - lastInputTime < IDLE_AFTER_MS) ? FRAME_MS : IDLE_FRAME_MS;
+		if (lastFrameTime !== null && now - lastFrameTime < frameMs - 1) {
 			scheduleFrame();
 			return;
 		}
@@ -2828,14 +2872,16 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			syncProjectPortals();
 			projScreenMatrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
 			frustum.setFromProjectionMatrix(projScreenMatrix);
+			// Looser than the rest: the wordmark's color cycle also tints the background, which shows while it is out of sight.
 			waveVisible = frustum.intersectsObject(wordmarkWave.mesh);
-			headlineVisible = frustum.intersectsObject(headlineDotMatrix.mesh);
-			arrowsVisible = frustum.intersectsObject(ph2Arrows.mesh);
-			workVisible = frustum.intersectsObject(workHeader.mesh);
-			projectsVisible = frustum.intersectsObject(projectsHeader.mesh);
-			aboutVisible = frustum.intersectsObject(aboutHeader.mesh);
-			footerVisible = ph4Footer !== null && frustum.intersectsObject(ph4Footer.mesh);
-			stripesVisible = stripeDivider.isInFrustum(frustum);
+			headlineVisible = facesCamera(headlineDotMatrix.mesh);
+			arrowsVisible = facesCamera(ph2Arrows.mesh);
+			workVisible = facesCamera(workHeader.mesh);
+			papersVisible = workVisible || papersFaceCamera();
+			projectsVisible = facesCamera(projectsHeader.mesh);
+			aboutVisible = facesCamera(aboutHeader.mesh);
+			footerVisible = ph4Footer !== null && facesCamera(ph4Footer.mesh);
+			stripesVisible = stripeDivider.isShown(facesCamera);
 			// The wall shows from higher up the coil too, so its blobs drift whenever any of it is on screen.
 			// PH4 also shows on the coil turns above and below, so only its azimuth has to face the camera.
 			const dvd2Azimuth = THREE.MathUtils.euclideanModulo(currentScrollAngle - dvd2CenterAngle + Math.PI, 2 * Math.PI) - Math.PI;
@@ -2852,9 +2898,10 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 				flipDotsVisible = false;
 				if (currentScrollAngle < flipDotsCenterAngle) flipDots.rearm();
 			}
-			dvd3Visible = frustum.intersectsObject(dvd3);
 			ph5OnScreen = frustum.intersectsObject(ph5.mesh)
 				&& Math.abs(currentScrollAngle - ph5CenterAngle) < Math.PI / 2 + PH5_SECTION_PX.width / 2 / RIBBON_PX_PER_RAD;
+			// PH6's striped block borrows DVD3's drifting colors, so they run while either is on screen.
+			dvd3Visible = ph5OnScreen || facesCamera(dvd3);
 			// On a coil turn above or below, PH7 and PH8 just rest in place while they face the camera (rearming, out of
 			// sight round the back, before they come round to the front turn), so the entrances play only on the front turn.
 			const restOnOtherTurn = (overlay: { rest(): void; rearm(): void }, inFrustum: boolean, centerAngle: number, halfSpan: number) => {
@@ -2887,10 +2934,14 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 				ph8.rearm();
 			}
 		}
-		if (dvd2) edgeMaterial.uniforms.uPh4AxisDepth.value = dvd2.axisDepth(camera);
-		if (ph4Portal.update(dt, reducedMotion, (key) => dvd2?.tileBounds(key, canvas, camera) ?? null)) needsRender = true;
+		// Slides and springs, unlike the ambient loops, keep the full frame rate.
+		let transitioning = ph4Portal.update(dt, reducedMotion, (key) => dvd2?.tileBounds(key, canvas, camera) ?? null);
 		const animateDvd2Button = dvd2Visible && !reducedMotion;
-		if (animateDvd2Button && dvd2?.update(dt)) needsRender = true;
+		if (animateDvd2Button && dvd2?.update(dt)) {
+			needsRender = true;
+			// Seen from another turn of the coil, the wall's slides are just background motion.
+			if (Math.abs(currentScrollAngle - dvd2CenterAngle) < Math.PI / 2) transitioning = true;
+		}
 		flipDots.setLooping(flipDotsVisible);
 		flipDots.setBlackout((currentScrollAngle - flipDotsBlackoutStartAngle) / flipDotsBlackoutSpan);
 		if (flipDots.update()) needsRender = true;
@@ -2907,12 +2958,15 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			needsRender = true;
 		}
 		ph7.setOnScreen(ph7Visible);
-		if (ph7.update(dt)) needsRender = true;
+		if (ph7.update(dt)) transitioning = true;
 		ph8.setOnScreen(ph8Visible);
-		if (ph8.update(dt)) needsRender = true;
+		if (ph8.update(dt)) transitioning = true;
+		if (transitioning) needsRender = true;
 		if (wordmarkWave.update(now, waveVisible)) needsRender = true;
 		syncChromeTextBoxes(now);
-		if (curvedBackground.update(dt)) needsRender = true;
+		// The ending's black covers the background completely, so its flips wait until some of it shows again.
+		const backgroundCovered = snapWaveProgress >= 0.999;
+		if (!backgroundCovered && curvedBackground.update(dt)) needsRender = true;
 		syncWordmarkClip();
 
 		const scrollActive = scrolledThisFrame && now - lastWheelTime < 150;
@@ -3026,7 +3080,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		if (workHeader.update(now, workVisible)) needsRender = true;
 		ph3Papers.setScrollSpeed((currentScrollAngle - lastPapersScrollAngle) / dt);
 		lastPapersScrollAngle = currentScrollAngle;
-		if (ph3Papers.update(now, workVisible)) needsRender = true;
+		if (ph3Papers.update(now, papersVisible)) needsRender = true;
 		if (projectsHeader.update(now, projectsVisible)) needsRender = true;
 		if (aboutHeader.update(now, aboutVisible)) needsRender = true;
 		if (ph4Footer?.update(now, footerVisible)) needsRender = true;
@@ -3226,7 +3280,9 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			}
 			renderer.render(scene, camera);
 		}
-		if (
+		// Input-driven motion and one-off transitions, as opposed to the ambient loops below.
+		inMotion = Boolean(
+			transitioning ||
 			controls.autoRotate ||
 			screwTween !== null ||
 			spiralGapTween !== null ||
@@ -3236,27 +3292,35 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			portalsMoving ||
 			projectPortals.some((project) => project.open !== (project === hoveredPortal ? 1 : 0)) ||
 			socialStickers.isAnimating ||
+			headlineDotMatrix.isAnimating ||
+			snapWaveActive ||
+			snapOutroActive ||
+			endingAnim.isAnimating ||
+			pj1Horizons.needsAnimation() ||
+			// With nothing on screen these report only their intros, hovers and springs.
+			wordmarkWave.needsAnimation(false) ||
+			scrollHint.needsAnimation(false) ||
+			ph4Footer?.needsAnimation(false) ||
+			stripeDivider.needsAnimation(false),
+		);
+		if (
+			inMotion ||
 			ph6.isAnimating ||
 			ph7.isAnimating ||
 			ph8.isAnimating ||
 			animateDvd3 ||
 			wordmarkWave.needsAnimation(waveVisible) ||
-			headlineDotMatrix.isAnimating ||
 			scrollHint.needsAnimation(waveVisible) ||
 			(!marqueeClock.reducedMotion && marqueeActive) ||
-			snapWaveActive ||
-			snapOutroActive ||
-			endingAnim.isAnimating ||
 			workHeader.needsAnimation(workVisible) ||
-			ph3Papers.needsAnimation(workVisible) ||
+			ph3Papers.needsAnimation(papersVisible) ||
 			projectsHeader.needsAnimation(projectsVisible) ||
 			aboutHeader.needsAnimation(aboutVisible) ||
 			ph4Footer?.needsAnimation(footerVisible) ||
 			stripeDivider.needsAnimation(stripesVisible) ||
 			animateDvd2Button ||
 			flipDots.isAnimating ||
-			pj1Horizons.needsAnimation() ||
-			curvedBackground.isAnimating
+			(!backgroundCovered && curvedBackground.isAnimating)
 		) {
 			scheduleFrame();
 		} else {
@@ -3269,6 +3333,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		disposed = true;
 		if (rafId !== null) cancelAnimationFrame(rafId);
 		document.removeEventListener('visibilitychange', onVisibilityChange);
+		for (const type of activityEvents) window.removeEventListener(type, noteActivity, { capture: true });
 		window.removeEventListener('wheel', onWheel);
 		window.removeEventListener('keydown', onProjectsKey);
 		window.removeEventListener('pointermove', trackPointer, true);

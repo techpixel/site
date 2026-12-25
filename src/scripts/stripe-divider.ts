@@ -602,9 +602,9 @@ export class StripeDividerOverlay {
 		return this.held;
 	}
 
-	isInFrustum(frustum: THREE.Frustum): boolean {
+	isShown(inView: (mesh: THREE.Mesh) => boolean): boolean {
 		for (const tile of this.tiles) {
-			if (frustum.intersectsObject(tile.frontMesh)) return true;
+			if (inView(tile.frontMesh)) return true;
 		}
 		return false;
 	}
@@ -853,7 +853,7 @@ export class StripeDividerOverlay {
 		}
 
 		const dt =
-			this.lastNow >= 0 ? Math.min(Math.max(0, now - this.lastNow), 32) : 0;
+			this.lastNow >= 0 ? Math.min(Math.max(0, now - this.lastNow), 34) : 0;
 		this.lastNow = now;
 		if (dt <= 0) return false;
 
