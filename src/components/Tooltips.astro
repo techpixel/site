@@ -1,0 +1,65 @@
+---
+// Every tooltip on the page. The text ones hold two panes that take turns (TextTooltip in tooltip.ts).
+import ProjectTooltip, { type TooltipProject } from "./ProjectTooltip.astro";
+import Tooltip from "./Tooltip.astro";
+
+interface Props {
+    projects: readonly TooltipProject[];
+}
+const { projects } = Astro.props;
+const PANES = [0, 1];
+---
+
+<!-- Names: the social stickers, projects that can't open where they are, the PH4 footer, papers and contact icons. -->
+<Tooltip id="label-tooltip">
+    {
+        PANES.map(() => (
+            <div class="tooltip-pane" hidden>
+                <p class="tooltip-name tooltip-label" data-part="name" />
+            </div>
+        ))
+    }
+</Tooltip>
+<!-- An open PH4 video. -->
+<Tooltip id="video-tooltip">
+    {
+        PANES.map(() => (
+            <div class="tooltip-pane tooltip-card" hidden>
+                <p class="tooltip-name" data-part="name" />
+                <p class="tooltip-blurb video-tooltip-blurb" data-part="blurb" />
+            </div>
+        ))
+    }
+</Tooltip>
+<!-- The Work cards. -->
+<Tooltip id="work-tooltip">
+    {
+        PANES.map(() => (
+            <div class="tooltip-pane tooltip-card" hidden>
+                <p class="tooltip-name" data-part="name" />
+                <p class="tooltip-blurb work-tooltip-blurb" data-part="blurb" />
+                <p class="tooltip-blurb work-tooltip-link">
+                    Click to visit <u data-part="link" />
+                </p>
+            </div>
+        ))
+    }
+</Tooltip>
+<ProjectTooltip projects={projects} />
+
+<style>
+    .video-tooltip-blurb {
+        margin-top: 4px;
+    }
+
+    /* Keeps its paragraphs. */
+    .work-tooltip-blurb {
+        margin-top: 12px;
+        white-space: pre-line;
+    }
+
+    .work-tooltip-link {
+        margin-top: 12px;
+        color: #e5e5e5;
+    }
+</style>

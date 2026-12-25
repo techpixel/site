@@ -1,0 +1,106 @@
+---
+// The shell and the look every tooltip shares; tooltip.ts shows, places and animates it.
+interface Props {
+    id: string;
+    /** Extra classes for the surface. */
+    surface?: string;
+}
+const { id, surface } = Astro.props;
+---
+
+<div id={id} class="tooltip" data-visible="false" aria-hidden="true">
+    <div class:list={["tooltip-surface", surface]}><slot /></div>
+</div>
+
+<style is:global>
+    .tooltip {
+        position: fixed;
+        top: 0;
+        left: 0;
+        z-index: 25;
+        pointer-events: none;
+        transform: translate3d(-9999px, -9999px, 0);
+        transform-origin: top left;
+        will-change: transform;
+    }
+
+    /*
+     * Figma 383:1696: glass over what is behind, with a grain on it. It has to be on the element dither-reveal.ts clips,
+     * as a backdrop filter inside a clipped element has nothing to blur.
+     */
+    .tooltip-surface {
+        position: relative;
+        isolation: isolate;
+        background: rgb(77 77 77 / 0.8);
+        -webkit-backdrop-filter: blur(12px);
+        backdrop-filter: blur(12px);
+        opacity: 0;
+    }
+
+    .tooltip-surface::before {
+        content: "";
+        position: absolute;
+        inset: 0;
+        z-index: -1;
+        background: url("/images/gloss/tooltip.webp") top left / 512px;
+        opacity: 0.2;
+    }
+
+    /* dither-reveal.ts fades it in, and out while it is leaving. */
+    .tooltip:is([data-visible="true"], [data-leaving="true"]) .tooltip-surface {
+        opacity: 1;
+    }
+
+    /* With another tooltip up it goes at once instead, so two never show. */
+    body:has(.tooltip[data-visible="true"])
+        .tooltip:not([data-visible="true"])
+        .tooltip-surface {
+        opacity: 0;
+    }
+
+    .tooltip-card {
+        box-sizing: border-box;
+        padding: 12px;
+    }
+
+    .tooltip-pane {
+        width: max-content;
+        max-width: min(420px, calc(100vw - 16px));
+    }
+
+    .tooltip-name,
+    .tooltip-blurb {
+        margin: 0;
+    }
+
+    .tooltip-name {
+        font: 400 18px/22px "Allo About Regular", "Allo", sans-serif;
+        color: #e5e5e5;
+        white-space: nowrap;
+    }
+
+    .tooltip-blurb {
+        font: 400 12px/15px "Allo Project Copy", "Allo", sans-serif;
+        color: #cccccc;
+        overflow-wrap: break-word;
+    }
+
+    /* Figma 371:2243: a name on its own. */
+    .tooltip-label {
+        padding: 8px;
+        font-size: 14px;
+        line-height: 1;
+        text-box: trim-both cap alphabetic;
+    }
+
+    .tooltip-surface [hidden] {
+        display: none;
+    }
+
+    /* Dithering out over what replaces it. */
+    .tooltip-surface [data-leaving="true"] {
+        position: absolute;
+        top: 0;
+        left: 0;
+    }
+</style>

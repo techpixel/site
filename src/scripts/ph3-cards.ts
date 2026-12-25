@@ -2,15 +2,14 @@ import * as THREE from 'three';
 import hackClubSvg from '../assets/ph3/hackclub.svg?raw';
 import purdueHackersSvg from '../assets/ph3/purdue-hackers.svg?raw';
 import {
-	HACKCLUB_POPOVER,
-	PURDUE_HACKERS_POPOVER,
-	type CardPopoverHover,
-	type CardPopoverSpec,
-} from './card-popover';
+	HACKCLUB_TOOLTIP,
+	PURDUE_HACKERS_TOOLTIP,
+} from './tooltip-content';
 import {
 	RIBBON_HEIGHT_PX,
 	type OutwardSurfaceSampler,
 } from './ribbon-content';
+import type { TooltipContent } from './tooltip';
 import { DVD1_SECTION_PX } from './stripe-divider';
 
 const PH3_LEFT_PX = DVD1_SECTION_PX.left + DVD1_SECTION_PX.width;
@@ -33,18 +32,12 @@ interface MorphRect {
 	h: number;
 }
 
-export interface Ph3CardHover extends CardPopoverHover {
-	id: CardSpec['id'];
-	label: string;
-}
-
 interface CardSpec {
 	id: 'hackclub' | 'purduehackers';
-	label: string;
 	href: string;
 	leftInPh3: number;
 	width: number;
-	popover: CardPopoverSpec;
+	tooltip: TooltipContent;
 	// GPU morph from centered large logo (18:858 / 18:1041) -> full card (18:837)
 	morph: {
 		logoStart: MorphRect;
@@ -58,11 +51,10 @@ interface CardSpec {
 const CARDS: CardSpec[] = [
 	{
 		id: 'hackclub',
-		label: 'Hack Club',
 		href: 'https://hackclub.com',
 		leftInPh3: 8,
 		width: 656,
-		popover: HACKCLUB_POPOVER,
+		tooltip: HACKCLUB_TOOLTIP,
 		morph: {
 			// Figma 18:858 (18:859) -> Figma 18:840 (18:856)
 			logoStart: { x: 201, y: 47, w: 254, h: 89 },
@@ -73,11 +65,10 @@ const CARDS: CardSpec[] = [
 	},
 	{
 		id: 'purduehackers',
-		label: 'Purdue Hackers',
 		href: 'https://purduehackers.com',
 		leftInPh3: 684,
 		width: 656,
-		popover: PURDUE_HACKERS_POPOVER,
+		tooltip: PURDUE_HACKERS_TOOLTIP,
 		morph: {
 			// Figma 18:1041 (18:1042) -> Figma 18:855 (18:861)
 			logoStart: { x: 270, y: 34, w: 116, h: 116 },
@@ -169,7 +160,6 @@ interface CardEntry {
 	textTexture?: THREE.CanvasTexture;
 	material: THREE.ShaderMaterial;
 	mesh: THREE.Mesh;
-	bottomMidLocal: THREE.Vector3;
 }
 
 function loadSvgImage(svgRaw: string): Promise<HTMLImageElement | null> {
@@ -251,7 +241,7 @@ function buildCardGeometry(
 	widthPx: number,
 	radialThickness: number,
 	faceHeight: number,
-): { geometry: THREE.BufferGeometry; bottomMidLocal: THREE.Vector3 } {
+): THREE.BufferGeometry {
 	const worldPerPx = faceHeight / RIBBON_HEIGHT_PX;
 	const sStart = leftPx * worldPerPx;
 	const sEnd = Math.min(
@@ -264,7 +254,6 @@ function buildCardGeometry(
 
 	const positions: number[] = [];
 	const uvs: number[] = [];
-	const bottomMidLocal = new THREE.Vector3();
 
 	if (span > 1e-4) {
 		const halfA = radialThickness * 0.5;
@@ -275,13 +264,6 @@ function buildCardGeometry(
 		const yBot =
 			halfB -
 			((CARD_TOP_PX + CARD_HEIGHT_PX) / RIBBON_HEIGHT_PX) * faceHeight;
-
-		const sMid = sStart + span * 0.5;
-		const midSample = sampler.sampleAtOutwardArc(sMid);
-		bottomMidLocal
-			.copy(midSample.center)
-			.addScaledVector(midSample.U, surfaceOffset)
-			.addScaledVector(midSample.upDir, yBot);
 
 		const topPts: THREE.Vector3[] = [];
 		const botPts: THREE.Vector3[] = [];
@@ -342,7 +324,7 @@ function buildCardGeometry(
 	);
 	geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
 	geometry.computeVertexNormals();
-	return { geometry, bottomMidLocal };
+	return geometry;
 }
 
 export class Ph3CardsOverlay {
@@ -350,7 +332,6 @@ export class Ph3CardsOverlay {
 	private readonly entries: CardEntry[] = [];
 	private readonly raycaster = new THREE.Raycaster();
 	private readonly ndc = new THREE.Vector2();
-	private readonly anchorVec = new THREE.Vector3();
 	private readonly noiseCanvas: HTMLCanvasElement;
 	private readonly reducedMotion: boolean;
 	private readonly onUpdate?: () => void;
@@ -426,7 +407,7 @@ export class Ph3CardsOverlay {
 				},
 			});
 
-			const { geometry, bottomMidLocal } = buildCardGeometry(
+			const geometry = buildCardGeometry(
 				initialSampler,
 				PH3_SECTION_PX.left + spec.leftInPh3,
 				spec.width,
@@ -446,7 +427,6 @@ export class Ph3CardsOverlay {
 				textTexture,
 				material,
 				mesh,
-				bottomMidLocal,
 			};
 			mesh.userData = { cardEntry: entry };
 			this.entries.push(entry);
@@ -648,25 +628,8 @@ export class Ph3CardsOverlay {
 		canvas: HTMLCanvasElement,
 		camera: THREE.Camera,
 		occluders: THREE.Object3D[],
-	): Ph3CardHover | null {
-		const hit = this.hitTest(clientX, clientY, canvas, camera, occluders);
-		if (!hit) return null;
-
-		const rect = canvas.getBoundingClientRect();
-		this.anchorVec.copy(hit.bottomMidLocal);
-		hit.mesh.localToWorld(this.anchorVec);
-		this.anchorVec.project(camera);
-
-		const anchorX = rect.left + (this.anchorVec.x * 0.5 + 0.5) * rect.width;
-		const anchorY = rect.top + (-this.anchorVec.y * 0.5 + 0.5) * rect.height;
-
-		return {
-			id: hit.spec.id,
-			label: hit.spec.label,
-			anchorX,
-			anchorY,
-			popover: hit.spec.popover,
-		};
+	): TooltipContent | null {
+		return this.hitTest(clientX, clientY, canvas, camera, occluders)?.spec.tooltip ?? null;
 	}
 
 	handleClick(
@@ -689,15 +652,13 @@ export class Ph3CardsOverlay {
 	) {
 		for (const entry of this.entries) {
 			entry.mesh.geometry.dispose();
-			const built = buildCardGeometry(
+			entry.mesh.geometry = buildCardGeometry(
 				sampler,
 				PH3_SECTION_PX.left + entry.spec.leftInPh3,
 				entry.spec.width,
 				radialThickness,
 				faceHeight,
 			);
-			entry.mesh.geometry = built.geometry;
-			entry.bottomMidLocal.copy(built.bottomMidLocal);
 		}
 	}
 

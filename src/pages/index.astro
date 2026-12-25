@@ -1,17 +1,11 @@
 ---
-import CursorPill from "../components/CursorPill.astro";
+import Tooltips from "../components/Tooltips.astro";
 import BandContent from "../components/BandContent.astro";
 import cornerWordmarkSvg from "../assets/corner-wordmark.svg?raw";
 import endingMailSvg from "../assets/ending/mail.svg?raw";
 import endingXFrameSvg from "../assets/ending/x-frame.svg?raw";
 import endingXLogoSvg from "../assets/ending/x-logo.svg?raw";
 import endingLinkedinSvg from "../assets/ending/linkedin.svg?raw";
-import {
-    FIXED_PROJECT_POPOVERS,
-    HACKCLUB_POPOVER,
-    PROJECT_FACE_ANGLE,
-    type CardPopoverSpec,
-} from "../scripts/card-popover";
 
 // The ending's contact icons (Figma lLPGIMZ7pCCwwsWLF4vL7p 210:303).
 const ENDING_EMAIL = "mailto:me@manitej.com";
@@ -29,20 +23,6 @@ const inlineEndingSvg = (svg: string, className: string) => {
             `<svg class="${className}" aria-hidden="true" focusable="false" `,
         );
 };
-const popovers = [
-    {
-        id: "card-popover",
-        fixed: false,
-        cards: [["hover", HACKCLUB_POPOVER]] as const,
-    },
-    {
-        id: "project-popover",
-        fixed: true,
-        cards: Object.entries<CardPopoverSpec>(FIXED_PROJECT_POPOVERS),
-    },
-];
-const projectPrismCount = 18;
-const projectPrismDepth = 0.5 / Math.tan((PROJECT_FACE_ANGLE * Math.PI) / 360);
 // Temporarily disable the in-page All Projects view; clicking "All Projects ↗" widens the spiral gap below PH4 instead.
 const SHOW_ALL_PROJECTS_PAGE = false;
 const navSections = [
@@ -71,7 +51,7 @@ const navSections = [
 // The Purdue Hackers webring at the foot of the nav (Figma 166:2294): previous member, the ring's home, next member.
 const WEBRING = "https://ring.purduehackers.com";
 // Figma 166:2299: the All Projects view the coil turns away to reveal.
-// Bloom and Warp aren't in the frame yet, so they reuse their PJ popover art and have no icon or real copy.
+// Bloom and Warp aren't in the frame yet, so they reuse their preview art and have no icon or real copy.
 const HORIZONS_BLURB =
     "Horizons was a series of 6 hackathons around the world in San Francisco, Sydney, Berlin, Singapore, Toronto, and Cairo! We had 50 organizers and 350 attendees across all events. 650 teens worked for over 23,000 hours on over 1,700 approved technical projects as a part of Horizons.";
 const allProjects = [
@@ -79,7 +59,7 @@ const allProjects = [
         id: "horizons",
         title: "Hack Club Horizons",
         blurb: HORIZONS_BLURB,
-        image: "/images/projects/horizons.webp",
+        image: "/images/projects/horizons-card.webp",
         icon: "horizons",
         href: "https://hack.club/horizons",
     },
@@ -87,7 +67,7 @@ const allProjects = [
         id: "midnight",
         title: "Hack Club Midnight",
         href: "https://midnight.hackclub.com",
-        blurb: FIXED_PROJECT_POPOVERS.midnight.description,
+        blurb: "A murder mystery hackathon in Vienna hosted by Hack Club.",
         image: "/images/projects/midnight.webp",
         icon: "midnight",
     },
@@ -200,6 +180,15 @@ const WORDMARK_BIO =
                 font-family: "Allo Nav";
                 src: url("/fonts/allo-nav.ttf") format("truetype");
                 font-weight: 500;
+                font-style: normal;
+                font-display: swap;
+            }
+
+            /* The project overlay's copy (Figma 338:2049): Allo Variable Regular at opsz 14, ROND 14. */
+            @font-face {
+                font-family: "Allo Project Copy";
+                src: url("/fonts/allo-project-copy.ttf") format("truetype");
+                font-weight: 400;
                 font-style: normal;
                 font-display: swap;
             }
@@ -1129,347 +1118,6 @@ const WORDMARK_BIO =
                 }
             }
 
-            .ph4-popover {
-                position: fixed;
-                top: 0;
-                left: 0;
-                z-index: 25;
-                pointer-events: none;
-                transform: translate3d(-9999px, -9999px, 0);
-                transform-origin: top left;
-                will-change: transform;
-            }
-
-            /* Matches .cursor-pill-badge, with a blurb line underneath (Figma 225:891). */
-            .ph4-popover-surface {
-                width: max-content;
-                max-width: min(440px, calc(100vw - 16px));
-                box-sizing: border-box;
-                background: #000000;
-                border: 2px solid #ffffff;
-                border-radius: 10px;
-                padding: 6px 8px;
-                opacity: 0;
-                transform: translateY(4px) scale(0.92);
-                transform-origin: top left;
-                transition:
-                    opacity 120ms ease-out,
-                    transform 170ms cubic-bezier(0.22, 1, 0.36, 1);
-            }
-
-            .ph4-popover[data-visible="true"] .ph4-popover-surface {
-                opacity: 1;
-                transform: translateY(0) scale(1);
-            }
-
-            .ph4-popover-copy {
-                display: flex;
-                flex-direction: column;
-                gap: 2px;
-                font-family:
-                    "Allo",
-                    -apple-system,
-                    BlinkMacSystemFont,
-                    sans-serif;
-                font-weight: 500;
-            }
-
-            .ph4-popover-title {
-                margin: 0;
-                font-size: 20px;
-                line-height: 1.2;
-                color: #ffffff;
-                white-space: nowrap;
-            }
-
-            .ph4-popover-desc {
-                margin: 0;
-                font-family:
-                    "Allo About Regular",
-                    "Allo",
-                    -apple-system,
-                    BlinkMacSystemFont,
-                    sans-serif;
-                font-size: 15px;
-                font-weight: 400;
-                line-height: 1.2;
-                color: #999999;
-            }
-
-            .card-popover {
-                position: fixed;
-                top: 0;
-                left: 0;
-                z-index: 25;
-                pointer-events: none;
-                transform: translate3d(-9999px, -9999px, 0);
-                will-change: transform;
-            }
-
-            .card-popover[data-position="viewport"] {
-                top: 50%;
-                left: 50%;
-                transform: translate(-50%, min(0px, calc(50dvh - 100% - 12px)));
-            }
-
-            .card-popover-surface {
-                width: 482px;
-                max-width: calc(100vw - 24px);
-                box-sizing: border-box;
-                background: #ffffff;
-                border: 2px solid #000000;
-                border-radius: 12px;
-                padding: 7px;
-                display: grid;
-                grid-template-columns: minmax(0, 1fr);
-                overflow: hidden;
-                opacity: 0;
-                transform: translateY(-6px) scale(0.97);
-                transform-origin: top center;
-                transition:
-                    opacity 150ms ease-out,
-                    transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
-            }
-
-            .card-popover[data-visible="true"] .card-popover-surface {
-                opacity: 1;
-                transform: translateY(0) scale(1);
-            }
-
-            .card-popover-panel {
-                display: flex;
-                flex-direction: column;
-                gap: 8px;
-            }
-
-            .card-popover[data-position="viewport"] .card-popover-panel {
-                grid-area: 1 / 1;
-                opacity: 0;
-                transition: opacity 240ms ease-in-out;
-            }
-
-            .card-popover[data-position="viewport"]
-                .card-popover-panel[data-active="true"] {
-                opacity: 1;
-            }
-
-            @keyframes popover-content-swap {
-                0% {
-                    opacity: 0.5;
-                    transform: translateY(4px);
-                }
-                100% {
-                    opacity: 1;
-                    transform: translateY(0);
-                }
-            }
-
-            .card-popover-surface.is-swapping .card-popover-copy,
-            .card-popover-surface.is-swapping .card-popover-media {
-                animation: popover-content-swap 210ms
-                    cubic-bezier(0.22, 1, 0.36, 1);
-            }
-
-            .card-popover-copy {
-                display: flex;
-                flex-direction: column;
-                gap: 4px;
-                padding: 8px;
-                box-sizing: border-box;
-                width: 100%;
-                font-family:
-                    "Allo",
-                    -apple-system,
-                    BlinkMacSystemFont,
-                    sans-serif;
-                font-weight: 500;
-                overflow-wrap: break-word;
-            }
-
-            .card-popover-title {
-                margin: 0;
-                font-size: 24px;
-                font-weight: 500;
-                line-height: normal;
-                color: #000000;
-            }
-
-            .card-popover-desc {
-                margin: 0;
-                font-size: 16px;
-                font-weight: 500;
-                line-height: 20.114px;
-                color: #474747;
-            }
-
-            .card-popover-desc {
-                white-space: pre-line;
-            }
-
-            .card-popover-link {
-                margin: 0;
-                padding-top: 12px;
-                font-size: 16px;
-                font-weight: 500;
-                line-height: 20.114px;
-                color: #000000;
-            }
-
-            .card-popover-link u {
-                text-decoration: underline;
-                text-decoration-skip-ink: none;
-                text-underline-position: from-font;
-            }
-
-            .card-popover-media {
-                width: 100%;
-                aspect-ratio: 3356 / 2024;
-                border: 1px solid #000000;
-                border-radius: 4.47px;
-                overflow: hidden;
-                box-sizing: border-box;
-            }
-
-            .card-popover-media img {
-                display: block;
-                width: 100%;
-                height: 100%;
-                object-fit: cover;
-            }
-
-            .card-popover[data-layout="project"] .card-popover-surface {
-                width: 972px;
-                grid-template-columns: minmax(0, 420fr) minmax(0, 526fr);
-                align-items: start;
-                gap: 8px;
-            }
-
-            .card-popover[data-layout="project"] .card-popover-copy {
-                gap: 8px;
-            }
-
-            .card-popover-heading {
-                display: flex;
-                align-items: center;
-                gap: 8px;
-            }
-
-            .card-popover-badge {
-                flex: none;
-                box-sizing: border-box;
-                position: relative;
-                width: 30px;
-                height: 30px;
-            }
-
-            .card-popover-panel[data-card="midnight"] .card-popover-badge {
-                background: #f24b4b;
-                border: 0.833px solid #000;
-                border-radius: 7.2px;
-                overflow: hidden;
-            }
-
-            .card-popover-panel[data-card="midnight"] .card-popover-badge img {
-                position: absolute;
-                top: 4.9px;
-                left: 2.3px;
-                width: auto;
-                height: auto;
-            }
-
-            .project-popover-media {
-                position: relative;
-                grid-area: 1 / 2;
-                aspect-ratio: 526 / 317;
-                overflow: clip;
-                container-type: inline-size;
-            }
-
-            .project-popover-media .project-popover-still {
-                position: absolute;
-                inset: 0;
-                object-fit: contain;
-            }
-
-            .project-popover-media .project-popover-still[hidden] {
-                display: none;
-            }
-
-            .project-popover-media[data-flipping] .project-popover-still,
-            .project-popover-media:not([data-flipping])
-                .project-popover-billboard {
-                visibility: hidden;
-            }
-
-            .project-popover-billboard {
-                display: grid;
-                grid-template-columns: repeat(
-                    var(--prism-count),
-                    minmax(0, 1fr)
-                );
-                height: 100%;
-                --prism-width: calc(100cqw / var(--prism-count));
-                --prism-bleed: 1px;
-                --prism-depth: calc(
-                    var(--prism-width) * var(--prism-depth-factor)
-                );
-            }
-
-            .project-popover-column {
-                overflow: clip;
-                perspective: 900px;
-            }
-
-            .project-popover-prism {
-                height: 100%;
-                position: relative;
-                transform-style: preserve-3d;
-                translate: 0 0 calc(-1 * var(--prism-depth));
-            }
-
-            .project-popover-prism-face {
-                position: absolute;
-                /* Overlap face edges slightly as the prisms turn. */
-                inset: 0 calc(-1 * var(--prism-bleed));
-                overflow: hidden;
-                background: #fff;
-                backface-visibility: hidden;
-                transform: rotateY(var(--face-rotation))
-                    translateZ(var(--prism-depth));
-            }
-
-            .project-popover-prism-face img {
-                position: absolute;
-                top: 0;
-                left: calc(
-                    var(--prism-bleed) - var(--prism-width) *
-                        var(--prism-column)
-                );
-                width: 100cqw;
-                max-width: none;
-                object-fit: contain;
-            }
-
-            .project-popover-media
-                img:is(
-                    [data-card="midnight"],
-                    [data-card="bloom"],
-                    [data-card="warp"]
-                ) {
-                height: 100%;
-                object-fit: cover;
-            }
-
-            @media (max-width: 600px) {
-                .card-popover[data-layout="project"] .card-popover-surface {
-                    grid-template-columns: minmax(0, 1fr);
-                }
-
-                .project-popover-media {
-                    grid-area: 2 / 1;
-                }
-            }
-
             @media (prefers-reduced-motion: reduce) {
                 .projects-view,
                 .projects-back,
@@ -1482,14 +1130,8 @@ const WORDMARK_BIO =
                 .section-nav-item,
                 .section-nav-divider path,
                 .section-nav-footer-mark rect,
-                .section-nav-webring a,
-                .card-popover-surface,
-                .card-popover[data-position="viewport"] .card-popover-panel {
+                .section-nav-webring a {
                     transition: none;
-                }
-                .card-popover-surface.is-swapping .card-popover-copy,
-                .card-popover-surface.is-swapping .card-popover-media {
-                    animation: none;
                 }
             }
         </style>
@@ -1808,128 +1450,7 @@ const WORDMARK_BIO =
                 </div>
             </div>
         </div>
-        <div
-            id="ph4-popover"
-            class="ph4-popover"
-            data-visible="false"
-            aria-hidden="true"
-        >
-            <div class="ph4-popover-surface">
-                <div class="ph4-popover-copy">
-                    <p class="ph4-popover-title"></p>
-                    <p class="ph4-popover-desc"></p>
-                </div>
-            </div>
-        </div>
-        <CursorPill />
-        {popovers.map(({ id, fixed, cards }) => (
-            <div
-                id={id}
-                class="card-popover"
-                data-position={fixed ? "viewport" : undefined}
-                data-layout={fixed ? "project" : undefined}
-                aria-hidden="true"
-            >
-                <div class="card-popover-surface">
-                    {cards.map(([cardId, card]) => (
-                        <div
-                            class="card-popover-panel"
-                            data-card={cardId}
-                            aria-hidden={fixed ? "true" : undefined}
-                        >
-                            <div class="card-popover-copy">
-                                <div class="card-popover-heading">
-                                    {card.badgeSrc && (
-                                        <span class="card-popover-badge">
-                                            <img
-                                                src={card.badgeSrc}
-                                                alt=""
-                                                width="30"
-                                                height="30"
-                                            />
-                                        </span>
-                                    )}
-                                    <p class="card-popover-title">
-                                        {card.title}
-                                    </p>
-                                </div>
-                                {card.description && (
-                                    <p class="card-popover-desc">
-                                        {card.description}
-                                    </p>
-                                )}
-                                {!fixed && (
-                                    <p class="card-popover-link">
-                                        Click to visit <u>{card.linkLabel}</u>
-                                    </p>
-                                )}
-                            </div>
-                            {!fixed && card.imageSrc && (
-                                <div class="card-popover-media">
-                                    <img
-                                        src={card.imageSrc}
-                                        alt={card.imageAlt}
-                                    />
-                                </div>
-                            )}
-                        </div>
-                    ))}
-                    {fixed && (
-                        <div
-                            class="card-popover-media project-popover-media"
-                            role="img"
-                            aria-label={cards[0][1].imageAlt}
-                        >
-                            {cards.map(([cardId, card], index) => (
-                                <img
-                                    class="project-popover-still"
-                                    data-card={cardId}
-                                    src={card.imageSrc}
-                                    alt=""
-                                    hidden={index !== 0}
-                                />
-                            ))}
-                            <div
-                                class="project-popover-billboard"
-                                aria-hidden="true"
-                                style={`--prism-count: ${projectPrismCount}; --prism-depth-factor: ${projectPrismDepth}`}
-                            >
-                                {Array.from(
-                                    { length: projectPrismCount },
-                                    (_, column) => (
-                                        <div
-                                            class="project-popover-column"
-                                            style={`--prism-column: ${column}`}
-                                        >
-                                            <div class="project-popover-prism">
-                                                {cards.map(
-                                                    ([cardId, card], face) => (
-                                                        <div
-                                                            class="project-popover-prism-face"
-                                                            style={`--face-rotation: ${face * PROJECT_FACE_ANGLE}deg`}
-                                                        >
-                                                            <img
-                                                                data-card={
-                                                                    cardId
-                                                                }
-                                                                src={
-                                                                    card.imageSrc
-                                                                }
-                                                                alt=""
-                                                            />
-                                                        </div>
-                                                    ),
-                                                )}
-                                            </div>
-                                        </div>
-                                    ),
-                                )}
-                            </div>
-                        </div>
-                    )}
-                </div>
-            </div>
-        ))}
+        <Tooltips projects={allProjects} />
         <script>
             import { mountConicalHelix } from "../scripts/conical-helix";
 

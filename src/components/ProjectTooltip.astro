@@ -1,0 +1,168 @@
+---
+// An open PJ project's name, preview and blurb (Figma 383:1696); project-tooltip.ts runs it.
+import Tooltip from "./Tooltip.astro";
+
+export interface TooltipProject {
+    id: string;
+    title: string;
+    image: string;
+    blurb: string;
+}
+
+interface Props {
+    projects: readonly TooltipProject[];
+}
+const { projects } = Astro.props;
+/** Columns of prisms the preview turns on. */
+const PROJECT_PRISMS = 18;
+---
+
+<Tooltip id="project-tooltip" surface="tooltip-card project-tooltip-card">
+    <div class="project-tooltip-text">
+        {
+            projects.map(({ id, title }) => (
+                <p class="tooltip-name" data-card={id} hidden>
+                    {title.replace("Hack Club ", "")} ↗
+                </p>
+            ))
+        }
+    </div>
+    <div class="project-tooltip-media">
+        {
+            projects.map(({ id, image }) => (
+                <img
+                    class="project-tooltip-still"
+                    data-card={id}
+                    src={image}
+                    alt=""
+                    decoding="async"
+                    hidden
+                />
+            ))
+        }
+        <div
+            class="project-tooltip-billboard"
+            style={`--prism-count: ${PROJECT_PRISMS}`}
+        >
+            {
+                Array.from({ length: PROJECT_PRISMS }, (_, column) => (
+                    <div
+                        class="project-tooltip-column"
+                        style={`--prism-column: ${column}`}
+                    >
+                        <div class="project-tooltip-prism">
+                            {[0, 120, 240].map((angle) => (
+                                <div
+                                    class="project-tooltip-face"
+                                    style={`--face-rotation: ${angle}deg`}
+                                >
+                                    <img alt="" decoding="sync" />
+                                </div>
+                            ))}
+                        </div>
+                    </div>
+                ))
+            }
+        </div>
+    </div>
+    <div class="project-tooltip-text">
+        {
+            projects.map(({ id, blurb }) => (
+                <p class="tooltip-blurb" data-card={id} hidden>
+                    {blurb}
+                </p>
+            ))
+        }
+    </div>
+</Tooltip>
+
+<style>
+    /* On the shell's own element, which these styles don't reach. */
+    :global(.project-tooltip-card) {
+        width: 420px;
+    }
+
+    .project-tooltip-text {
+        position: relative;
+    }
+
+    .project-tooltip-text > :global([data-leaving="true"]) {
+        width: 100%;
+    }
+
+    .project-tooltip-media {
+        position: relative;
+        aspect-ratio: 3356 / 2024;
+        margin: 12px 0;
+        overflow: clip;
+        container-type: inline-size;
+    }
+
+    .project-tooltip-media img {
+        display: block;
+        height: 100%;
+        object-fit: cover;
+    }
+
+    .project-tooltip-still {
+        width: 100%;
+    }
+
+    .project-tooltip-media .project-tooltip-still[hidden] {
+        display: none;
+    }
+
+    /* The prisms stand in for the still picture only while they turn. */
+    .project-tooltip-media[data-flipping] .project-tooltip-still,
+    .project-tooltip-media:not([data-flipping])
+        .project-tooltip-billboard {
+        visibility: hidden;
+    }
+
+    .project-tooltip-billboard {
+        position: absolute;
+        inset: 0;
+        display: grid;
+        grid-template-columns: repeat(
+            var(--prism-count),
+            minmax(0, 1fr)
+        );
+        --prism-width: calc(100cqw / var(--prism-count));
+        --prism-bleed: 1px;
+        /* From a three-sided prism's axis to its faces. */
+        --prism-depth: calc(var(--prism-width) * 0.288675);
+    }
+
+    .project-tooltip-column {
+        overflow: clip;
+        perspective: 900px;
+    }
+
+    .project-tooltip-prism {
+        position: relative;
+        height: 100%;
+        transform-style: preserve-3d;
+        translate: 0 0 calc(-1 * var(--prism-depth));
+    }
+
+    .project-tooltip-face {
+        position: absolute;
+        /* Overlap face edges slightly as the prisms turn. */
+        inset: 0 calc(-1 * var(--prism-bleed));
+        overflow: hidden;
+        backface-visibility: hidden;
+        transform: rotateY(var(--face-rotation))
+            translateZ(var(--prism-depth));
+    }
+
+    .project-tooltip-face img {
+        position: absolute;
+        top: 0;
+        left: calc(
+            var(--prism-bleed) - var(--prism-width) *
+                var(--prism-column)
+        );
+        width: 100cqw;
+        max-width: none;
+    }
+</style>

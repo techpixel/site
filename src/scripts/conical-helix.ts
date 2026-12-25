@@ -4,7 +4,6 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
-import { placeAtPointer } from './cursor-pill';
 import {
 	HtmlRibbonRenderer,
 	PH2_SECTION_PX,
@@ -21,7 +20,7 @@ import { Ph2ArrowsOverlay } from './ph2-arrows';
 import { SocialStickersOverlay } from './social-stickers';
 import { PH3_CARDS_WIDTH_PX, PH3_SECTION_PX, Ph3CardsOverlay } from './ph3-cards';
 import { Ph3PapersOverlay } from './ph3-papers';
-import { FIXED_PROJECT_POPOVERS, PROJECT_FACE_ANGLE, type CardPopoverHover, type FixedProjectId } from './card-popover';
+import type { ProjectId } from './tooltip-content';
 import { SECTION_HEADER_PX, SectionHeaderOverlay } from './work-header';
 import { DVD1_SECTION_PX, DVD1_WINDOW_PX, StripeDividerOverlay } from './stripe-divider';
 import {
@@ -30,6 +29,7 @@ import {
 	MOSAIC_DITHER_GLSL,
 	PROJECT_MOSAIC_MASKS_GLSL,
 	PORTAL_HOLD_OPEN,
+	portalFacingGate,
 	projectMaskUniform,
 	revealForMorph,
 	stepPortalSpring,
@@ -42,7 +42,8 @@ import { RibbonProjectOverlay } from './ribbon-project-overlay';
 import { BacksideOverlay } from './backside-overlay';
 import { PH4_SECTION_PX, Ph4Overlay } from './ph4-bento';
 import { PH4_FOOTER_PX, Ph4FooterOverlay } from './ph4-footer';
-import { Ph4Popover } from './ph4-popover';
+import { ProjectTooltip } from './project-tooltip';
+import { TextTooltip } from './tooltip';
 import { Ph4Portal } from './ph4-portal';
 import { DVD2_HOLES_GLSL, DVD2_SECTION_PX, Dvd2FlipDotsOverlay } from './dvd2-flipdots';
 import { PH5_INTRO_WIDTH_PX, PH5_SECTION_PX, PH8_FRAME, Ph5Overlay, Ph8Overlay } from './ph5';
@@ -833,7 +834,11 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 	const projectMaskUniforms = createProjectMaskUniforms();
 	// The PH4 tile under the cursor morphs into a mini mosaic portal, like the PJ ones, using the last masks.
 	const ph4Portal = new Ph4Portal(renderer, helixGroup);
-	const ph4Popover = new Ph4Popover(document.querySelector<HTMLElement>('#ph4-popover'));
+	const projectTooltip = new ProjectTooltip('project-tooltip');
+	const labelTooltip = new TextTooltip('label-tooltip');
+	const videoTooltip = new TextTooltip('video-tooltip');
+	const workTooltip = new TextTooltip('work-tooltip');
+	const tooltips = [projectTooltip, labelTooltip, videoTooltip, workTooltip];
 
 	// Solid black outward face (opens a panel's 85px slot ONLY while that specific panel is mid-flip;
 	// discards inside the screen-parallel Horizons mosaic mask so the spiral reads as a wireframe)
@@ -1640,7 +1645,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		{ id: 'horizons', label: 'Horizons', portal: pj1Horizons, leftPx: PJ1_LEFT_PX, widthPx: PJ1_WIDTH_PX },
 		{ id: 'midnight', label: 'Midnight', portal: pj2Midnight, leftPx: PJ2_LEFT_PX, widthPx: PJ2_WIDTH_PX },
 		{ id: 'bloom', label: 'Bloom', portal: pj3Bloom, leftPx: PJ3_LEFT_PX, widthPx: PJ3_WIDTH_PX },
-		{ id: 'warp', label: 'WARP', portal: pj4Warp, leftPx: PJ4_LEFT_PX, widthPx: PJ4_WIDTH_PX },
+		{ id: 'warp', label: 'Warp', portal: pj4Warp, leftPx: PJ4_LEFT_PX, widthPx: PJ4_WIDTH_PX },
 	] as const).map(({ id, label, portal, leftPx, widthPx }) => ({
 		id,
 		label,
@@ -1701,12 +1706,16 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			portal.syncCamera(camera, renderer, revealForMorph(open));
 		}
 	};
-	/** The hovered project, if its card fits: the card sits at the middle of the viewport, so the window must be above it. */
-	const hoveredCardProject = (): FixedProjectId | null =>
-		hoveredPortal && hoveredPortal.portal.maskUniforms.uMaskReveal.value > 0 &&
-		hoveredPortal.portal.maskUniforms.uMaskCenter.value.y > renderer.domElement.height * 0.5
-			? hoveredPortal.id
-			: null;
+	/** The hovered project, while its portal shows. */
+	const hoveredCardProject = (): ProjectId | null =>
+		hoveredPortal && hoveredPortal.portal.maskUniforms.uMaskReveal.value > 0 ? hoveredPortal.id : null;
+	/**
+	 * Which tooltip the hovered project gets: the card where its portal opens, or just the name where it is turned towards
+	 * the coil's sides and stays shut or part open. Goes by the way it faces, which is known before the portal has moved, so
+	 * the right one shows at once.
+	 */
+	const projectTooltipKind = (): 'card' | 'name' | null =>
+		hoveredPortal && (portalFacingGate(hoveredPortal.portal.facing) > 0.85 ? 'card' : 'name');
 	syncProjectPortals();
 	stripeDivider.setScrollAngle(currentScrollAngle, camera);
 
@@ -2206,86 +2215,32 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 	let lastPointerPos: { x: number; y: number } | null = null;
 	let suppressHoverUntilMove: { x: number; y: number } | null = null;
 
-	const cursorPillEl = document.getElementById('cursor-pill');
-	const cursorBadgeEl =
-		cursorPillEl?.querySelector<HTMLElement>('.cursor-pill-badge') ?? null;
-	let activeCursorLabel: string | null = null;
+	let labelOnProject = false;
 	let copiedUntil = 0;
 
-	const cardPopoverEl = document.getElementById('card-popover');
-	const cardPopoverSurfaceEl =
-		cardPopoverEl?.querySelector<HTMLElement>('.card-popover-surface') ?? null;
-	const cardPopoverTitleEl =
-		cardPopoverEl?.querySelector<HTMLElement>('.card-popover-title') ?? null;
-	const cardPopoverDescEl =
-		cardPopoverEl?.querySelector<HTMLElement>('.card-popover-desc') ?? null;
-	const cardPopoverBadgeEl =
-		cardPopoverEl?.querySelector<HTMLImageElement>('.card-popover-badge img') ??
-		null;
-	const cardPopoverLinkEl =
-		cardPopoverEl?.querySelector<HTMLElement>('.card-popover-link u') ?? null;
-	const projectPopoverEl = document.getElementById('project-popover');
-	const projectPopoverPanels = projectPopoverEl?.querySelectorAll<HTMLElement>('.card-popover-panel');
-	const projectPopoverMedia = projectPopoverEl?.querySelector<HTMLElement>('.project-popover-media');
-	const projectPrisms = projectPopoverMedia?.querySelectorAll<HTMLElement>('.project-popover-prism');
-	const projectStills = projectPopoverMedia?.querySelectorAll<HTMLImageElement>('.project-popover-still');
-	const projectPopoverIds = Object.keys(FIXED_PROJECT_POPOVERS);
 	const reducedMotion =
 		typeof matchMedia === 'function' &&
 		matchMedia('(prefers-reduced-motion: reduce)').matches;
-	let fixedProjectId: FixedProjectId | null = null;
-	type PrismFlip = {
-		animation: Animation;
-		fromAngle: number;
-		toAngle: number;
-	};
-	let projectFlipAnimations: PrismFlip[] = [];
-	let activePopoverId: CardPopoverHover['id'] | null = null;
-	let popoverVisible = false;
-	let popoverHideTimer: number | null = null;
-	let popoverCurrentX = 0;
-	let popoverCurrentY = 0;
-	let popoverTargetX = 0;
-	let popoverTargetY = 0;
-	let popoverGliding = false;
-
-	const updateCursorPill = (
-		label: string | null,
-		clientX: number,
-		clientY: number,
-		scaleFactor = 1,
-	) => {
-		if (!cursorPillEl || !cursorBadgeEl) return;
-		if (label) {
-			if (label !== activeCursorLabel) {
-				cursorBadgeEl.textContent = label;
-				activeCursorLabel = label;
-			}
-			placeAtPointer(cursorPillEl, clientX, clientY, scaleFactor, cursorBadgeEl);
-			cursorPillEl.dataset.visible = 'true';
-		} else if (activeCursorLabel !== null) {
-			activeCursorLabel = null;
-			cursorPillEl.dataset.visible = 'false';
-		}
+	let activeProjectId: ProjectId | null = null;
+	const updateLabel = (name: string | null, x = 0, y = 0, onProject = false) => {
+		if (name) labelOnProject = onProject;
+		labelTooltip.update(name ? { name } : null, { x, y });
 	};
 
-	// The ending's contact icons are HTML over the canvas, so they show PH2's sticker pill ("X ↗") themselves,
-	// scaled down to sit proportionately beside the smaller footer icons.
-	const ENDING_PILL_SCALE = 0.7;
+	// The ending's contact icons are HTML over the canvas, so they show PH2's sticker label ("X ↗") themselves.
 	const endingIcons = endingContact.querySelectorAll<HTMLElement>('.ending-icon');
 	let endingIconHovered = false;
 	const onEndingIconMove = (e: PointerEvent) => {
 		endingIconHovered = true;
-		updateCursorPill(
+		updateLabel(
 			`${(e.currentTarget as HTMLElement).dataset.label} ↗`,
 			e.clientX,
 			e.clientY,
-			ENDING_PILL_SCALE,
 		);
 	};
 	const onEndingIconLeave = () => {
 		endingIconHovered = false;
-		updateCursorPill(null, 0, 0);
+		updateLabel(null);
 	};
 	for (const icon of endingIcons) {
 		icon.addEventListener('pointerenter', onEndingIconMove);
@@ -2295,192 +2250,28 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 
 	ph3Papers.onCopy = () => {
 		copiedUntil = performance.now() + 1400;
-		updateCursorPill('Copied ✓', lastPointerPos?.x ?? 0, lastPointerPos?.y ?? 0);
+		updateLabel('Copied ✓', lastPointerPos?.x ?? 0, lastPointerPos?.y ?? 0);
 		window.setTimeout(() => {
-			if (activeCursorLabel === 'Copied ✓') updateCursorPill(null, 0, 0);
+			if (labelTooltip.shown === 'Copied ✓') updateLabel(null);
 		}, 1400);
 	};
 
-	const clearPopoverHideTimer = () => {
-		if (popoverHideTimer !== null) {
-			window.clearTimeout(popoverHideTimer);
-			popoverHideTimer = null;
+	const updateActiveProject = (projectId: ProjectId | null) => {
+		if (projectId && !activeProjectId) {
+			workTooltip.hide();
+			dvd2?.clearHover();
+			ph4Portal.setHover(null);
+			ph4Footer?.setHover(false);
 		}
-	};
-
-	const updateCardPopover = (
-		card: CardPopoverHover | null,
-		immediateHide = false,
-	) => {
-		if (!cardPopoverEl || !cardPopoverSurfaceEl) return;
-		if (card) {
-			clearPopoverHideTimer();
-			const wasVisible = popoverVisible;
-			const switchedCard =
-				wasVisible && activePopoverId !== null && card.id !== activePopoverId;
-
-			if (card.id !== activePopoverId) {
-				if (cardPopoverTitleEl) {
-					cardPopoverTitleEl.textContent = card.popover.title;
-				}
-				if (cardPopoverDescEl) {
-				cardPopoverDescEl.textContent = card.popover.description ?? '';
-				}
-				if (cardPopoverBadgeEl && card.popover.badgeSrc) {
-					cardPopoverBadgeEl.src = card.popover.badgeSrc;
-				}
-				if (cardPopoverLinkEl) {
-					cardPopoverLinkEl.textContent = card.popover.linkLabel ?? '';
-				}
-				if (switchedCard && !reducedMotion) {
-					cardPopoverSurfaceEl.classList.remove('is-swapping');
-					void cardPopoverSurfaceEl.offsetWidth;
-					cardPopoverSurfaceEl.classList.add('is-swapping');
-				}
-				activePopoverId = card.id;
-			}
-
-			popoverVisible = true;
-			cardPopoverEl.dataset.visible = 'true';
-			cardPopoverEl.setAttribute('aria-hidden', 'false');
-
-			const pad = 12;
-			const popW = cardPopoverSurfaceEl.offsetWidth;
-			const popH = cardPopoverSurfaceEl.offsetHeight;
-			const x = THREE.MathUtils.clamp(
-				Math.round(card.anchorX - popW * 0.5),
-				pad,
-				Math.max(pad, window.innerWidth - popW - pad),
-			);
-			const y = THREE.MathUtils.clamp(
-				Math.round(card.anchorY + 2),
-				pad,
-				Math.max(pad, window.innerHeight - popH - pad),
-			);
-
-			popoverTargetX = x;
-			popoverTargetY = y;
-
-			if (!wasVisible || reducedMotion) {
-				popoverCurrentX = x;
-				popoverCurrentY = y;
-				popoverGliding = false;
-				cardPopoverEl.style.transform = `translate3d(${x}px, ${y}px, 0)`;
-			} else if (switchedCard || popoverGliding) {
-				popoverGliding = true;
-				scheduleFrame();
-			} else {
-				popoverCurrentX = x;
-				popoverCurrentY = y;
-				cardPopoverEl.style.transform = `translate3d(${x}px, ${y}px, 0)`;
-			}
-		} else if (immediateHide) {
-			clearPopoverHideTimer();
-			if (popoverVisible || activePopoverId !== null) {
-				popoverVisible = false;
-				popoverGliding = false;
-				activePopoverId = null;
-				cardPopoverEl.dataset.visible = 'false';
-				cardPopoverEl.setAttribute('aria-hidden', 'true');
-				cardPopoverSurfaceEl.classList.remove('is-swapping');
-			}
-		} else if (popoverVisible && popoverHideTimer === null) {
-			// Short grace window so moving across the 20px gap between Hack Club & Purdue Hackers
-			// glides the popover smoothly from one card to the other instead of disappearing
-			popoverHideTimer = window.setTimeout(() => {
-				popoverHideTimer = null;
-				popoverVisible = false;
-				popoverGliding = false;
-				activePopoverId = null;
-				cardPopoverEl.dataset.visible = 'false';
-				cardPopoverEl.setAttribute('aria-hidden', 'true');
-				cardPopoverSurfaceEl.classList.remove('is-swapping');
-			}, 160);
-		}
-	};
-
-	const currentPrismAngle = ({ animation, fromAngle, toAngle }: PrismFlip): number => {
-		const timing = animation.effect?.getComputedTiming();
-		const progress = timing?.progress;
-		if (typeof progress === 'number') {
-			return fromAngle + (toAngle - fromAngle) * progress;
-		}
-		const localTime = Number(timing?.localTime ?? 0);
-		const endTime = Number(timing?.endTime ?? Infinity);
-		return localTime >= endTime ? toAngle : fromAngle;
-	};
-
-	const updateFixedProjectPopover = (projectId: FixedProjectId | null) => {
-		if (projectId === fixedProjectId || !projectPopoverEl || !projectPopoverPanels) return;
-		const previousFlips = projectFlipAnimations;
-		const currentAngles = previousFlips.map(currentPrismAngle);
-		for (const { animation } of previousFlips) animation.cancel();
-		projectFlipAnimations = [];
-		projectPopoverMedia?.removeAttribute('data-flipping');
-		if (projectId) {
-			if (!fixedProjectId) {
-				updateCardPopover(null, true);
-				dvd2?.clearHover();
-				ph4Portal.setHover(null);
-				ph4Footer?.setHover(false);
-			}
-			for (const still of projectStills ?? []) still.hidden = still.dataset.card !== projectId;
-			const next = projectPopoverIds.indexOf(projectId);
-			const previous = fixedProjectId ? projectPopoverIds.indexOf(fixedProjectId) : -1;
-			if (projectPrisms && previous >= 0 && !reducedMotion) {
-				const targetAngle = -next * PROJECT_FACE_ANGLE;
-				const wasFlipping = currentAngles.length === projectPrisms.length;
-				const direction = next > previous ? 1 : -1;
-				const flips: PrismFlip[] = Array.from(projectPrisms, (prism, column) => {
-					const order = direction > 0 ? column : projectPrisms.length - 1 - column;
-					const fromAngle = wasFlipping ? currentAngles[column] : -previous * PROJECT_FACE_ANGLE;
-					const delta = Math.abs(targetAngle - fromAngle);
-					const baseDuration = wasFlipping
-						? Math.max(180, Math.min(420, (delta / PROJECT_FACE_ANGLE) * 280))
-						: Math.min(700, 520 + Math.max(0, Math.abs(next - previous) - 1) * 90);
-					const duration = wasFlipping ? baseDuration + order * 12 : baseDuration;
-					const delay = wasFlipping ? 0 : order * 8;
-					const animation = prism.animate(
-						[
-							{ transform: `rotateY(${fromAngle}deg)` },
-							{ transform: `rotateY(${targetAngle}deg)` },
-						],
-						{
-							duration,
-							delay,
-							easing: wasFlipping ? 'cubic-bezier(0.22, 0.61, 0.36, 1)' : 'cubic-bezier(0.4, 0, 0.2, 1)',
-							fill: 'both',
-						},
-					);
-					return { animation, fromAngle, toAngle: targetAngle };
-				});
-				projectFlipAnimations = flips;
-				projectPopoverMedia?.setAttribute('data-flipping', '');
-				void Promise.allSettled(flips.map(({ animation }) => animation.finished)).then(() => {
-					if (projectFlipAnimations !== flips) return;
-					projectPopoverMedia?.removeAttribute('data-flipping');
-					for (const { animation } of flips) animation.cancel();
-					projectFlipAnimations = [];
-				});
-			}
-			projectPopoverMedia?.setAttribute('aria-label', FIXED_PROJECT_POPOVERS[projectId].imageAlt ?? FIXED_PROJECT_POPOVERS[projectId].title);
-			for (const panel of projectPopoverPanels) {
-				const active = panel.dataset.card === projectId;
-				panel.dataset.active = String(active);
-				panel.setAttribute('aria-hidden', String(!active));
-			}
-		}
-		fixedProjectId = projectId;
-		projectPopoverEl.dataset.visible = String(projectId !== null);
-		projectPopoverEl.setAttribute('aria-hidden', String(projectId === null));
+		activeProjectId = projectId;
 	};
 
 	const onPointerDown = (e: PointerEvent) => {
 		if (
 			stripeDivider.handlePointerDown(e, canvas, camera, occluders)
 		) {
-			updateCursorPill(null, 0, 0);
-			updateCardPopover(null, true);
+			updateLabel(null);
+			workTooltip.hide();
 			canvas.style.cursor = 'grabbing';
 			pointerDownPos = null;
 			return;
@@ -2527,10 +2318,10 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			endingAnim.hover(e.clientX, e.clientY);
 			lastPointerPos = { x: e.clientX, y: e.clientY };
 			pendingHover = lastPointerPos;
-			if (activeCursorLabel !== null) {
-				updateCursorPill(activeCursorLabel, e.clientX, e.clientY);
-			}
-			ph4Popover.move(e.clientX, e.clientY);
+			scheduleFrame();
+		} else if (lastPointerPos) {
+			// With a button held what is hovered stays as it is, but its tooltip still goes along with the pointer.
+			lastPointerPos = { x: e.clientX, y: e.clientY };
 			scheduleFrame();
 		}
 	};
@@ -2556,7 +2347,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		pointerDownPos = null;
 		if (dist < 5) {
 			const clickArgs = [e.clientX, e.clientY, canvas, camera, occluders] as const;
-			if (e.button === 0 && fixedProjectId === null && ph4Footer?.hitTest(...clickArgs)) {
+			if (e.button === 0 && activeProjectId === null && ph4Footer?.hitTest(...clickArgs)) {
 				if (projectsViewEl) openAllProjects();
 				else setSpiralGapOpen(!spiralGapOpen);
 				return;
@@ -2592,8 +2383,8 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		hoveredPortal = null;
 		needsRender = true;
 		ph3Papers.clearHover();
-		updateCursorPill(null, 0, 0);
-		updateCardPopover(null, true);
+		updateLabel(null);
+		workTooltip.hide();
 		ph4Portal.setHover(null);
 		dvd2?.clearHover();
 		ph4Footer?.setHover(false);
@@ -2760,8 +2551,8 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		allProjectsOpen = true;
 		// Reduced motion skips the turn, so there is no frame to open the list from.
 		if (!screwTween) setProjectsViewOpen(true);
-		// Popovers hang off the coil, so they go when it does.
-		updateCardPopover(null, true);
+		// What it is about is on the coil, so it goes when that does.
+		workTooltip.hide();
 		ph4Portal.setHover(null);
 		sectionNav.hold('projects', 'more');
 		updateSectionNav();
@@ -2891,10 +2682,10 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		}
 		if (open) {
 			suppressHoverUntilMove = null;
-			updateCardPopover(null, true);
-			updateFixedProjectPopover(null);
+			workTooltip.hide();
+			updateActiveProject(null);
 			ph4Portal.setHover(null);
-			updateCursorPill(null, 0, 0);
+			updateLabel(null);
 			dvd2?.clearHover();
 			socialStickers.clearHover();
 			ph3Papers.clearHover();
@@ -2909,8 +2700,8 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			dvd2?.clearHover();
 			wordmarkWave.clearHover();
 			ph4Footer?.setHover(false);
-			updateCardPopover(null, true);
-			updateCursorPill(null, 0, 0);
+			workTooltip.hide();
+			updateLabel(null);
 			sectionNav.release();
 		}
 		if (projectsShelfEl) {
@@ -2955,6 +2746,11 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 	};
 	projectsShelfBackEl?.addEventListener('click', onProjectsShelfBackClick);
 	moreProjectsLink?.addEventListener('click', onMoreProjectsClick);
+	const trackPointer = (event: PointerEvent) => {
+		// From here rather than the canvas, so tooltips also keep up with a button held, and while they fade out over the page.
+		for (const tooltip of tooltips) tooltip.move({ x: event.clientX, y: event.clientY });
+	};
+	window.addEventListener('pointermove', trackPointer, true);
 	const onProjectsKey = (e: KeyboardEvent) => {
 		if (e.key === 'Escape') {
 			if (allProjectsOpen) closeAllProjects();
@@ -3132,7 +2928,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			if (spiralGapOpen || spiralStretch > 1e-3) {
 				const footerHovered = ph4Footer?.hitTest(...hoverArgs) === true;
 				ph4Footer?.setHover(footerHovered);
-				updateCursorPill(null, pendingHover.x, pendingHover.y);
+				updateLabel(null);
 				canvas.style.cursor = footerHovered ? 'pointer' : '';
 				pendingHover = null;
 			} else {
@@ -3148,19 +2944,19 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			const projectHovered = hoveredProject !== null;
 			// Off its window, an open portal still holds while the pointer stays on it.
 			hoveredPortal = hoveredProject ?? (onPortal ? lastPortal : null);
-			const projectLabel = hoveredProject ? `${hoveredProject.label} ↗` : null;
+			const projectLabel = hoveredProject && projectTooltipKind() === 'name' ? `${hoveredProject.label} ↗` : null;
 			const cardHover = stickerLabel === null && !projectHovered
 				? ph3Cards.handlePointerMove(...hoverArgs)
 				: null;
 			const dvd2LowerRung = dvd2CenterAngle - currentScrollAngle > Math.PI;
-			const ph4Hoverable = fixedProjectId === null && !dvd2LowerRung && !projectHovered;
+			const ph4Hoverable = activeProjectId === null && !dvd2LowerRung && !projectHovered;
 			// An open portal keeps the pointer while it is anywhere on it, even where it reaches over the next column, so
 			// two neighbours never trade back and forth at their edge.
 			const heldTile = ph4Hoverable && onPh4Portal ? ph4Portal.openKey : undefined;
 			const dvd2Surface = !ph4Hoverable ? null : heldTile && dvd2?.holdTile(heldTile) ? 'tile' : dvd2?.hitTest(...hoverArgs);
 			if (!ph4Hoverable) dvd2?.clearHover();
 			ph6.hover(...hoverArgs);
-			const footerHovered = fixedProjectId === null && ph4Footer?.hitTest(...hoverArgs) === true;
+			const footerHovered = activeProjectId === null && ph4Footer?.hitTest(...hoverArgs) === true;
 			wordmarkWave.hover(...hoverArgs);
 			ph4Footer?.setHover(footerHovered);
 			const overlayHovered = stickerLabel !== null || projectHovered || cardHover !== null ||
@@ -3179,18 +2975,19 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			// The corner's about-card trigger only takes coil space the coil has no use for.
 			wordmarkAbout?.coilHover(pendingHover.x, pendingHover.y, overlayHovered || stripesHovered || ribbonHovered);
 			const paperHoverLabel = ph3Papers.hover(...hoverArgs);
-			const paperLabel = stickerLabel === null && !projectHovered && cardHover === null
+			const paperLabel = stickerLabel === null && hoveredPortal === null && cardHover === null
 				? paperHoverLabel
 				: null;
 			const footerLabel = footerHovered && moreProjectsLink?.dataset.label
 				? `${moreProjectsLink.dataset.label} ↗`
 				: null;
-			updateCursorPill(
+			updateLabel(
 				performance.now() < copiedUntil
 					? 'Copied ✓'
 					: (stickerLabel ?? projectLabel ?? footerLabel ?? paperLabel),
 				pendingHover.x,
 				pendingHover.y,
+				projectLabel !== null && performance.now() >= copiedUntil,
 			);
 			// The footer strip still takes the pointer where a portal reaches over it.
 			if (dvd2 && dvd2Surface === 'tile' && !footerHovered) {
@@ -3199,11 +2996,8 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 				ph4Portal.setHover(null);
 				dvd2?.clearHover();
 			}
-			if (!fixedProjectId) {
-				updateCardPopover(
-					cardHover,
-					stickerLabel !== null || stripesHovered,
-				);
+			if (!activeProjectId) {
+				workTooltip.update(cardHover, lastPointerPos);
 			}
 			canvas.style.cursor = stripesHovered
 				? 'grab'
@@ -3214,22 +3008,17 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			}
 		}
 		if (socialStickers.update(dt)) needsRender = true;
-		updateFixedProjectPopover(hoveredCardProject());
-		ph4Popover.update(coilAway() ? null : ph4Portal.openWindow(), lastPointerPos);
-		if (popoverGliding && popoverVisible && cardPopoverEl) {
-			const dx = popoverTargetX - popoverCurrentX;
-			const dy = popoverTargetY - popoverCurrentY;
-			if (Math.hypot(dx, dy) <= 0.4) {
-				popoverCurrentX = popoverTargetX;
-				popoverCurrentY = popoverTargetY;
-				popoverGliding = false;
-			} else {
-				const blend = 1 - Math.exp(-16 * dt);
-				popoverCurrentX += dx * blend;
-				popoverCurrentY += dy * blend;
-			}
-			cardPopoverEl.style.transform = `translate3d(${popoverCurrentX}px, ${popoverCurrentY}px, 0)`;
+		updateActiveProject(hoveredCardProject());
+		// Only one tooltip shows at a time.
+		const tooltipKind = projectTooltipKind();
+		projectTooltip.update(tooltipKind === 'card' && hoveredPortal ? hoveredPortal.id : null, lastPointerPos);
+		if (projectTooltip.shown || (labelOnProject && tooltipKind !== 'name')) {
+			updateLabel(null);
+		} else if (tooltipKind === 'name' && hoveredPortal && lastPointerPos && labelTooltip.shown === null) {
+			updateLabel(`${hoveredPortal.label} ↗`, lastPointerPos.x, lastPointerPos.y, true);
 		}
+		const openVideo = coilAway() || projectTooltip.shown ? null : ph4Portal.openWindow();
+		videoTooltip.update(openVideo && { name: openVideo.title, blurb: openVideo.blurb }, lastPointerPos);
 		const marqueeActive = arrowsVisible || (headlineVisible && headlineDotMatrix.showsArrows);
 		if (headlineDotMatrix.update(now)) needsRender = true;
 		if (scrollHint.update(now, waveVisible)) needsRender = true;
@@ -3449,7 +3238,6 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			(spiralGapOpen && projectsShelfLenis !== null && (projectsShelfLenis.isScrolling || Math.abs(projectsShelfLenis.velocity) > 0.01)) ||
 			arrowsScrollActive ||
 			Math.abs(targetScrollAngle - currentScrollAngle) > 1e-6 ||
-			popoverGliding ||
 			portalsMoving ||
 			projectPortals.some((project) => project.open !== (project === hoveredPortal ? 1 : 0)) ||
 			socialStickers.isAnimating ||
@@ -3488,15 +3276,15 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		document.removeEventListener('visibilitychange', onVisibilityChange);
 		window.removeEventListener('wheel', onWheel);
 		window.removeEventListener('keydown', onProjectsKey);
+		window.removeEventListener('pointermove', trackPointer, true);
 		window.removeEventListener('resize', onResize);
 		canvas.removeEventListener('pointerdown', onPointerDown);
 		canvas.removeEventListener('pointermove', onPointerMove);
 		canvas.removeEventListener('pointerup', onPointerUp);
 		canvas.removeEventListener('pointercancel', onPointerCancel);
 		canvas.removeEventListener('pointerleave', onPointerLeave);
-		updateCursorPill(null, 0, 0);
-		updateCardPopover(null, true);
-		updateFixedProjectPopover(null);
+		for (const tooltip of tooltips) tooltip.hide();
+		updateActiveProject(null);
 		wordmarkAbout?.dispose();
 		disposeWordmarkFlip?.();
 		siteWordmarkEl?.removeEventListener('click', onWordmarkClick);
@@ -3551,7 +3339,6 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		dvd3.material.uniforms.uGap.value.dispose();
 		dvd3.material.dispose();
 		ph4Portal.dispose();
-		ph4Popover.hide();
 		for (const { portal } of projectPortals) portal.dispose();
 		backsideOverlay.dispose();
 		staticEdges.geometry.dispose();

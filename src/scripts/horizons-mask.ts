@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { FIXED_PROJECT_POPOVERS } from './card-popover';
+import { PROJECT_IDS } from './tooltip-content';
 
 export interface HorizonsMaskUniforms {
 	uMaskStartCenter: { value: THREE.Vector2 };
@@ -30,7 +30,7 @@ export function createHorizonsMaskUniforms(): HorizonsMaskUniforms {
 export const PH4_MASK_COUNT = 5;
 /** How opaque the spiral's wireframe, and the header dots drawn over it, stay where a PH4 portal covers them. */
 const PH4_WIREFRAME_OPACITY = 0.25;
-const PROJECT_MASK_COUNT = Object.keys(FIXED_PROJECT_POPOVERS).length + PH4_MASK_COUNT;
+const PROJECT_MASK_COUNT = PROJECT_IDS.length + PH4_MASK_COUNT;
 
 export function projectMaskUniform(uniforms: HorizonsMaskUniforms) {
 	return {
