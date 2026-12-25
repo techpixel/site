@@ -15,8 +15,8 @@ const MAX_SCALE = 1.6;
 const OFFSET = { x: 14, y: 16 } as const;
 /** Closest a tooltip gets to the window's edges. */
 const MARGIN = 8;
-/** Changing sides of the pointer, a tooltip glides over (easeOutQuart). */
-const SIDE_SWITCH = { duration: 400, easing: 'cubic-bezier(0.25, 1, 0.5, 1)' } as const;
+/** Changing sides of the pointer, a tooltip lerps over at this rate (1/s): about a fifth of the way left per 60Hz frame. */
+const SIDE_SWITCH_RATE = 13;
 /** Going straight from one thing to another, how long the contents and the size take to dither over. */
 const MORPH_MS = 420;
 
@@ -35,9 +35,10 @@ export abstract class Tooltip<Key extends string> {
 	/** What is still on the tooltip while it fades out. */
 	private leavingKey: Key | null = null;
 	private placedAt = '';
-	/** Which side of the pointer the tooltip is on, once placed, and its glide over from the other one. */
+	/** Which side of the pointer the tooltip is on, once placed, and how far it still has to glide from the other one. */
 	private onRight: boolean | null = null;
-	private sideSwitch: Animation | null = null;
+	private glide = 0;
+	private glideFrame = 0;
 	private morphFrame = 0;
 	/** The size on its way from one thing's to another's, which the edges only get to in dithered steps. */
 	private morphSize: Size | null = null;
@@ -76,7 +77,8 @@ export abstract class Tooltip<Key extends string> {
 			this.leavingKey = null;
 			if (next) {
 				if (!previous) {
-					this.sideSwitch?.cancel();
+					cancelAnimationFrame(this.glideFrame);
+					this.setGlide(0);
 					this.onRight = null;
 				}
 				if (next !== previous) this.changeTo(next, this.reducedMotion.matches ? null : previous);
@@ -188,12 +190,25 @@ export abstract class Tooltip<Key extends string> {
 		this.el.style.transform = transform;
 	}
 
-	/** Eases the surface in from `distance` px to the side, on top of its place at the pointer. */
+	/** Lerps the surface in from `distance` px to the side, on top of its place at the pointer. */
 	private glideFrom(distance: number) {
+		cancelAnimationFrame(this.glideFrame);
 		// Changing sides again mid-glide, it goes on from where it is.
-		const start = distance + (parseFloat(getComputedStyle(this.surface).translate) || 0);
-		this.sideSwitch?.cancel();
-		this.sideSwitch = this.surface.animate({ translate: [`${start}px`, '0px'] }, SIDE_SWITCH);
+		this.setGlide(this.glide + distance);
+		let last: number | null = null;
+		const step = (now: number) => {
+			const dt = last === null ? 1 / 60 : (now - last) / 1000;
+			last = now;
+			const next = this.glide * Math.exp(-SIDE_SWITCH_RATE * dt);
+			this.setGlide(Math.abs(next) < 0.25 ? 0 : next);
+			if (this.glide !== 0) this.glideFrame = requestAnimationFrame(step);
+		};
+		this.glideFrame = requestAnimationFrame(step);
+	}
+
+	private setGlide(glide: number) {
+		this.glide = glide;
+		this.surface.style.translate = glide === 0 ? '' : `${glide}px`;
 	}
 }
 
