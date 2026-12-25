@@ -11,6 +11,11 @@ export interface HorizonsMaskUniforms {
 	uMaskFeather: { value: number };
 	uMaskReveal: { value: number };
 	uMaskHeaderColor: { value: THREE.Color };
+	/**
+	 * The stretch of ribbon, from `x` to `y` in ribbon px, whose wireframe the portal shows: the near half of its own turn.
+	 * Before it only the ribbon's top edge carries on, around the bend and across the back; after it nothing does.
+	 */
+	uMaskWireframeSpan: { value: THREE.Vector2 };
 }
 
 export function createHorizonsMaskUniforms(): HorizonsMaskUniforms {
@@ -23,6 +28,7 @@ export function createHorizonsMaskUniforms(): HorizonsMaskUniforms {
 		uMaskFeather: { value: 11 },
 		uMaskReveal: { value: 0 },
 		uMaskHeaderColor: { value: new THREE.Color(0x333333) },
+		uMaskWireframeSpan: { value: new THREE.Vector2(-1e6, 1e6) },
 	};
 }
 
@@ -42,6 +48,7 @@ export function projectMaskUniform(uniforms: HorizonsMaskUniforms) {
 		get pixelSize() { return uniforms.uMaskPixelSize.value; },
 		get feather() { return uniforms.uMaskFeather.value; },
 		get reveal() { return uniforms.uMaskReveal.value; },
+		wireframeSpan: uniforms.uMaskWireframeSpan.value,
 	};
 }
 
@@ -119,6 +126,21 @@ export function computePortalBgParallax(
 	const sinAzimuth = THREE.MathUtils.clamp(worldNormal.dot(_parallaxCamRight), -1, 1);
 	const shiftX = -sinAzimuth * PORTAL_BG_PARALLAX_X;
 	return out.set(shiftX, shiftX * PORTAL_BG_PARALLAX_Y_RATIO);
+}
+
+const _axisPoint = new THREE.Vector3();
+const _axisForward = new THREE.Vector3();
+/** Clears the back of the coil (radius 7.4, plus its thickness and the camera's tilt). */
+const PORTAL_BACKDROP_BEHIND_AXIS = 12;
+
+/**
+ * View depth for a portal's backdrop: behind the whole coil, measured from its axis level with `centerLocal`, a point on
+ * the ribbon in `mesh`'s frame. Any nearer and the backdrop's depth cuts the ribbon's edges off mid-air where they curve
+ * around the back. The wireframe's depth-only occluder still hides the edges behind the ribbon's faces.
+ */
+export function portalBackdropDepth(camera: THREE.Camera, mesh: THREE.Object3D, centerLocal: THREE.Vector3): number {
+	mesh.localToWorld(_axisPoint.set(0, centerLocal.y, 0));
+	return _axisPoint.sub(camera.position).dot(camera.getWorldDirection(_axisForward)) + PORTAL_BACKDROP_BEHIND_AXIS;
 }
 
 // The pixel mask's building blocks: hash, value noise and the 4x4 Bayer threshold. Also used on their own by the
@@ -236,6 +258,7 @@ struct ProjectMask {
 	float pixelSize;
 	float feather;
 	float reveal;
+	vec2 wireframeSpan;
 };
 uniform ProjectMask uProjectMasks[${PROJECT_MASK_COUNT}];
 
@@ -255,6 +278,16 @@ float projectMosaicCoverage(vec2 fragCoord) {
 bool projectMosaicPh4Covered(vec2 fragCoord) {
 	for (int i = ${PROJECT_MASK_COUNT - PH4_MASK_COUNT}; i < ${PROJECT_MASK_COUNT}; i++) {
 		if (projectMosaicMask(fragCoord, uProjectMasks[i]) > 0.5) return true;
+	}
+	return false;
+}
+
+// Whether a portal covering this pixel hides the wireframe at ribbonPx along the ribbon (see uMaskWireframeSpan).
+bool projectMosaicHidesWireframe(vec2 fragCoord, float ribbonPx, bool topEdge) {
+	for (int i = 0; i < ${PROJECT_MASK_COUNT}; i++) {
+		vec2 span = uProjectMasks[i].wireframeSpan;
+		bool outside = ribbonPx > span.y || (ribbonPx < span.x && !topEdge);
+		if (outside && projectMosaicMask(fragCoord, uProjectMasks[i]) > 0.5) return true;
 	}
 	return false;
 }

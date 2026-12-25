@@ -113,8 +113,12 @@ interface HelixMeshData {
 	otherFacesGeometry: THREE.BufferGeometry;
 	outwardSampler: OutwardSurfaceSampler;
 	staticEdgePositions: number[];
+	/** Three values per static edge: how far along the ribbon it starts and ends, in ribbon px, and 1 if it is on the top. */
+	staticEdgePx: number[];
 	centerline: THREE.Vector3[];
 	segmentCenterY: Float32Array;
+	/** How far along the ribbon each segment starts, in ribbon px. */
+	segmentPx: number[];
 	rings: THREE.Vector3[][];
 	segmentRings: THREE.Vector3[][];
 	quadNormals: THREE.Vector3[][];
@@ -460,7 +464,9 @@ function buildConicalHelixData(cfg: HelixConfig): HelixMeshData {
 	const otherPos: number[] = [];
 	const segmentRings: THREE.Vector3[][] = [];
 	const segmentCenterYList: number[] = [];
+	const segmentPx: number[] = [];
 	const staticEdgePositions: number[] = [];
+	const staticEdgePx: number[] = [];
 	const quadNormals: THREE.Vector3[][] = [[], [], [], []];
 	const quadCenters: THREE.Vector3[][] = [[], [], [], []];
 	const edge1 = new THREE.Vector3();
@@ -475,7 +481,8 @@ function buildConicalHelixData(cfg: HelixConfig): HelixMeshData {
 		target.push(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z);
 	};
 
-	const pushEdge = (a: THREE.Vector3, b: THREE.Vector3) => {
+	const pushEdge = (a: THREE.Vector3, b: THREE.Vector3, aPx: number, bPx: number, top: boolean) => {
+		staticEdgePx.push(aPx, bPx, top ? 1 : 0);
 		staticEdgePositions.push(a.x, a.y, a.z, b.x, b.y, b.z);
 	};
 
@@ -506,6 +513,7 @@ function buildConicalHelixData(cfg: HelixConfig): HelixMeshData {
 			const r1 = sr1.ring;
 			segmentRings.push(r0);
 			segmentCenterYList.push(sr0.centerY);
+			segmentPx.push(sr0.sPx);
 
 			for (let f = 0; f < 4; f++) {
 				const k0 = f;
@@ -546,7 +554,7 @@ function buildConicalHelixData(cfg: HelixConfig): HelixMeshData {
 			}
 
 			for (let c = 0; c < 4; c++) {
-				pushEdge(r0[c], r1[c]);
+				pushEdge(r0[c], r1[c], sr0.sPx, sr1.sPx, c === sr0.topOuterIdx || c === sr0.topInnerIdx);
 			}
 		}
 	}
@@ -557,10 +565,11 @@ function buildConicalHelixData(cfg: HelixConfig): HelixMeshData {
 		const c = to.ring[innerIdx];
 		const d = from.ring[innerIdx];
 		pushOrientedQuad(a, b, c, d, wantNormal);
-		pushEdge(a, b);
-		pushEdge(b, c);
-		pushEdge(c, d);
-		pushEdge(d, a);
+		const top = outerIdx === from.topOuterIdx;
+		pushEdge(a, b, from.sPx, from.sPx, top);
+		pushEdge(b, c, from.sPx, from.sPx, top);
+		pushEdge(c, d, from.sPx, from.sPx, top);
+		pushEdge(d, a, from.sPx, from.sPx, top);
 	};
 
 	// Step caps at every boundary where the top or the bottom of the spiral steps out or back in.
@@ -585,14 +594,14 @@ function buildConicalHelixData(cfg: HelixConfig): HelixMeshData {
 
 	// End cap (t = 1, outward normal = +T) -> WHITE
 	const lastSpan = spans[spans.length - 1];
-	const endRing = lastSpan.rings[lastSpan.rings.length - 1].ring;
+	const { ring: endRing, sPx: endPx } = lastSpan.rings[lastSpan.rings.length - 1];
 	pushTri(otherPos, endRing[0], endRing[1], endRing[2]);
 	pushTri(otherPos, endRing[0], endRing[2], endRing[3]);
 
 	for (let c = 0; c < 4; c++) {
 		const next = (c + 1) & 3;
-		pushEdge(startRing[c], startRing[next]);
-		pushEdge(endRing[c], endRing[next]);
+		pushEdge(startRing[c], startRing[next], 0, 0, false);
+		pushEdge(endRing[c], endRing[next], endPx, endPx, false);
 	}
 
 	const outwardGeometry = new THREE.BufferGeometry();
@@ -619,8 +628,10 @@ function buildConicalHelixData(cfg: HelixConfig): HelixMeshData {
 		otherFacesGeometry,
 		outwardSampler,
 		staticEdgePositions,
+		staticEdgePx,
 		centerline,
 		segmentCenterY,
+		segmentPx,
 		rings,
 		segmentRings,
 		quadNormals,
@@ -947,16 +958,24 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 	edgeMaterial.resolution.set(initialSize.width, initialSize.height);
 	// Edges inside a project mask flip to white when that project's header is light (PJ4 Warp).
 	edgeMaterial.uniforms.uProjectMasks = projectMaskUniforms.uProjectMasks;
-	edgeMaterial.uniforms.uPh4AxisDepth = { value: 1 };
+	// Each edge carries how far along the ribbon it is, so a portal can leave out the rest of the coil.
+	edgeMaterial.vertexShader = edgeMaterial.vertexShader.replace(
+		'void main() {',
+		'attribute vec3 ribbonPx;\nvarying vec2 vRibbonPx;\nvoid main() {\n\tvRibbonPx = vec2(position.y < 0.5 ? ribbonPx.x : ribbonPx.y, ribbonPx.z);',
+	);
 	edgeMaterial.fragmentShader = edgeMaterial.fragmentShader
-		.replace('void main() {', `${PROJECT_MOSAIC_MASKS_GLSL}\nuniform float uPh4AxisDepth;\nvoid main() {`)
+		.replace(
+			'void main() {',
+			`${PROJECT_MOSAIC_MASKS_GLSL}\nvarying vec2 vRibbonPx;\nvoid main() {\n\tif (projectMosaicHidesWireframe(gl_FragCoord.xy, vRibbonPx.x, vRibbonPx.y > 0.5)) discard;`,
+		)
 		.replace(
 			'gl_FragColor = vec4( diffuseColor.rgb, alpha );',
-			`// Inside a PH4 portal only the near half of the spiral keeps its wireframe.
-			if (projectMosaicPh4Covered(gl_FragCoord.xy) && gl_FragCoord.z > uPh4AxisDepth) discard;
+			`float edgeOpacity = projectMosaicEdgeOpacity(gl_FragCoord.xy);
+			// Where the lines are see-through, the round caps would overlap into darker beads at every joint.
+			if (edgeOpacity < 1.0 && abs(vUv.y) > 1.0) discard;
 			vec3 maskTone = projectMosaicHeaderColor(gl_FragCoord.xy, diffuseColor.rgb);
 			vec3 edgeRgb = dot(maskTone, vec3(0.299, 0.587, 0.114)) > 0.5 ? vec3(1.0) : diffuseColor.rgb;
-			gl_FragColor = vec4( edgeRgb, alpha * projectMosaicEdgeOpacity(gl_FragCoord.xy) );`,
+			gl_FragColor = vec4( edgeRgb, alpha * edgeOpacity );`,
 		);
 	edgeMaterial.needsUpdate = true;
 
@@ -1008,6 +1027,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 
 	const staticEdgeGeo = new LineSegmentsGeometry();
 	staticEdgeGeo.setPositions(data.staticEdgePositions);
+	staticEdgeGeo.setAttribute('ribbonPx', new THREE.InstancedBufferAttribute(Float32Array.from(data.staticEdgePx), 3));
 	const staticEdges = new LineSegments2(staticEdgeGeo, edgeMaterial);
 	staticEdges.renderOrder = 1;
 	helixGroup.add(
@@ -1432,11 +1452,13 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 				// Perceptual sRGB luminance (un-linearized): creases ~0.15-0.25, skin midtones ~0.35-0.5, highlights ~0.6-0.8.
 				float lum = dot(cutout.rgb, vec3(0.299, 0.587, 0.114));
 				float bright = smoothstep(0.12, 0.72, lum);
-				// Pre-snap (white bg): the whole hand stays a solid charcoal-to-mid-gray mass, so lit skin never
-				// dissolves into the page and the silhouette reads as one shape.
-				// Post-snap (black bg): silver-to-white hand popping out of black.
-				float darkBgLightness = mix(0.26, 0.98, bright);
-				float lightBgLightness = mix(0.04, 0.6, bright);
+				// Pre-snap (white bg): charcoal-to-light-gray, mids lifted. Half of each cell is page white, so the
+				// dots' range reads at half strength: at 0.04..0.6 the darker half of the shading crushed to black
+				// and the lit skin stayed mid-gray, and the form didn't read. Lit skin still stops short of the page.
+				// Post-snap (black bg): gray-to-silver. At 0.26..0.98 the lit knuckles glowed white against black and
+				// the shading read harsh, so both ends come in and the mids are eased down a little.
+				float darkBgLightness = mix(0.3, 0.84, pow(bright, 1.15));
+				float lightBgLightness = mix(0.02, 0.77, pow(bright, 0.65));
 				float lightness = mix(lightBgLightness, darkBgLightness, invertAmt);
 
 				// Subtle 1-dot outer rim so the hand stays crisp against both white and black backgrounds.
@@ -1654,6 +1676,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		id,
 		label,
 		portal,
+		centerPx: leftPx + widthPx * 0.5,
 		centerAngle: angleAtRibbonPosition(leftPx + widthPx * 0.5),
 		/** How far hovering has morphed the window into the portal, 0-1, and how fast that is changing. */
 		open: 0,
@@ -1705,9 +1728,25 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 	];
 	let spiralStretch = 0;
 	let spiralGapOpen = false;
+	/**
+	 * Sets the stretch of wireframe a portal centred at `centerPx` along the ribbon shows: a quarter turn either side of the
+	 * point facing the camera on its own turn. On the right the ribbon has curved out of sight behind its own face by then;
+	 * on the left its top stays in view around the bend, so its top edge carries on across the portal.
+	 */
+	const setWireframeSpan = (span: THREE.Vector2, centerPx: number, centerAngle: number) => {
+		const turned = centerAngle - currentScrollAngle;
+		const fromFacing = turned - Math.round(turned / fullTurn) * fullTurn;
+		const facingPx = centerPx - fromFacing * RIBBON_PX_PER_RAD;
+		const quarterTurnPx = (Math.PI / 2) * RIBBON_PX_PER_RAD;
+		span.set(facingPx - quarterTurnPx, facingPx + quarterTurnPx);
+	};
 	const syncProjectPortals = () => {
-		for (const { portal, open } of projectPortals) {
+		for (const { portal, open, centerPx, centerAngle } of projectPortals) {
 			portal.syncCamera(camera, renderer, revealForMorph(open));
+			setWireframeSpan(portal.maskUniforms.uMaskWireframeSpan.value, centerPx, centerAngle);
+		}
+		for (const mask of ph4Portal.maskUniforms) {
+			setWireframeSpan(mask.uMaskWireframeSpan.value, PH4_SECTION_PX.left + PH4_SECTION_PX.width / 2, dvd2CenterAngle);
 		}
 	};
 	/** The hovered project, while its portal shows. */
@@ -1803,6 +1842,8 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 	const silPositions = new Float32Array(MAX_SIL_SEGMENTS * 6);
 	const silGeo = new LineSegmentsGeometry();
 	silGeo.setPositions(silPositions);
+	const silRibbonPx = new THREE.InstancedBufferAttribute(new Float32Array(MAX_SIL_SEGMENTS * 3), 3);
+	silGeo.setAttribute('ribbonPx', silRibbonPx);
 	silGeo.instanceCount = 0;
 	const silBuffer = (
 		silGeo.getAttribute('instanceStart') as THREE.InterleavedBufferAttribute
@@ -2007,6 +2048,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 						silPositions[off + 3] = b.x;
 						silPositions[off + 4] = b.y + dy;
 						silPositions[off + 5] = b.z;
+						silRibbonPx.setXYZ(segCount, data.segmentPx[i], data.segmentPx[i], 0);
 						segCount++;
 					}
 				}
@@ -2021,6 +2063,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		silhouetteEdges.visible = segCount > 0;
 		if (segCount > 0) {
 			silBuffer.needsUpdate = true;
+			silRibbonPx.needsUpdate = true;
 		}
 	};
 
@@ -2400,7 +2443,6 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 	canvas.addEventListener('pointerup', onPointerUp);
 	canvas.addEventListener('pointercancel', onPointerCancel);
 	canvas.addEventListener('pointerleave', onPointerLeave);
-
 	const frustum = new THREE.Frustum();
 	const projScreenMatrix = new THREE.Matrix4();
 

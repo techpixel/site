@@ -3,6 +3,7 @@ import {
 	computePortalBgParallax,
 	createHorizonsMaskUniforms,
 	HORIZONS_MOSAIC_MASK_GLSL,
+	portalBackdropDepth,
 	portalFacingGate,
 	PORTAL_BG_BLEED_PX,
 	type HorizonsMaskUniforms,
@@ -40,7 +41,6 @@ const MASK_SPEC = {
 	halfWidthRibbonPx: 448,
 	halfHeightRibbonPx: 254,
 	pixelRibbonPx: 4.5,
-	backdropDepthOffset: 3.2,
 	foregroundDepthOffset: -0.45,
 } as const;
 
@@ -838,7 +838,7 @@ export class Pj2MidnightOverlay {
 			this.portalBgMesh,
 			camera,
 			zMid,
-			MASK_SPEC.backdropDepthOffset,
+			portalBackdropDepth(camera, this.windowMesh, this.midCenterLocal) - zMid,
 			halfW,
 			halfH,
 			marginPx,

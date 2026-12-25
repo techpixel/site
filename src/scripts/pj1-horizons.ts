@@ -3,6 +3,7 @@ import {
 	computePortalBgParallax,
 	createHorizonsMaskUniforms,
 	HORIZONS_MOSAIC_MASK_GLSL,
+	portalBackdropDepth,
 	portalFacingGate,
 	type HorizonsMaskUniforms,
 } from './horizons-mask';
@@ -44,8 +45,6 @@ const MASK_SPEC = {
 	halfHeightRibbonPx: 254,
 	// Dither cell size in ribbon-px (crisp screen-aligned mosaic squares)
 	pixelRibbonPx: 4.5,
-	// Depth behind PJ1's front center for the flat cream backdrop (behind entire front coil wireframe, ahead of back coil)
-	backdropDepthOffset: 3.2,
 	// Depth ahead of PJ1's front center for the flat foreground (stripes, wordmark, mascots)
 	foregroundDepthOffset: -0.45,
 } as const;
@@ -457,7 +456,7 @@ export class Pj1HorizonsOverlay {
 		this.plaidWindowMesh.renderOrder = 0.5;
 
 		// Backdrop plane: AlwaysDepth layers cleanly over spiral fills while still
-		// enabling GL_DEPTH_TEST so depthWrite actually writes zMid+3.2 (hiding the backside spiral)
+		// enabling GL_DEPTH_TEST so depthWrite actually writes its depth, behind the whole coil
 		this.portalBgMaterial = new THREE.ShaderMaterial({
 			vertexShader: VERT_SHADER,
 			fragmentShader: PORTAL_BG_FRAG_SHADER,
@@ -850,7 +849,7 @@ export class Pj1HorizonsOverlay {
 			this.portalBgMesh,
 			camera,
 			zMid,
-			MASK_SPEC.backdropDepthOffset,
+			portalBackdropDepth(camera, this.plaidWindowMesh, this.midCenterLocal) - zMid,
 			halfW,
 			halfH,
 			marginPx,

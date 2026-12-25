@@ -299,19 +299,6 @@ export class Ph4Overlay {
 		return 'tile';
 	}
 
-	/**
-	 * Window depth (what `gl_FragCoord.z` holds) of the spiral's axis beside the last hovered tile. The wireframe past it
-	 * belongs to the far half of the coil, which the PH4 portal hides.
-	 */
-	axisDepth(camera: THREE.Camera) {
-		const worldPerPx = this.faceHeight / RIBBON_HEIGHT_PX;
-		const [x, , w] = this.hoveredRect;
-		const { center } = this.sampler.sampleAtOutwardArc((PH4_SECTION_PX.left + x + w / 2) * worldPerPx);
-		this.mesh.updateWorldMatrix(true, false);
-		const axis = this.mesh.localToWorld(new THREE.Vector3(0, center.y, 0)).project(camera);
-		return axis.z * 0.5 + 0.5;
-	}
-
 	/** Screen-space bounds (client px, centre and half size) of the hovered column's box, projected through the curved ribbon. */
 	hoveredTileBounds(canvas: HTMLCanvasElement, camera: THREE.Camera) {
 		return this.projectRect(this.hoveredRect, canvas, camera);
