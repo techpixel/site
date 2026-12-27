@@ -48,11 +48,12 @@ const PH7_CAROUSEL = {
 	/** How far a tile rises: the frame's height, so the leaving tile clears the top and the arriving one starts below. */
 	travelPx: PH7_FRAME.h,
 	/** The heading fades to black as the wave begins (finishing before the first tile reaches it), and fades back in
-	 * with the next word as the leaving tiles sweep past it so it emerges right behind them. */
+	 * with the next word only once the leaving tiles have cleared it, so the two never overlap. */
 	fadeOutS: 0.18,
 	fadeInS: 0.28,
-	/** Fraction of a tile's rise at which the next heading starts fading in behind the leaving tile. */
-	fadeInClearFrac: 0.48,
+	/** Fraction of a tile's rise time after which its bottom edge is above the heading's letters (eased, it has then
+	 * risen ~165 of the 168px, leaving only a ~3px sliver at the top of the frame). */
+	fadeInClearFrac: 0.75,
 } as const;
 /** From the start of the wave to the last tile settling. */
 const PH7_MOVE_TOTAL_S = PH7_CAROUSEL.moveS + (PH7_SLOTS.count - 1) * PH7_CAROUSEL.staggerS;
