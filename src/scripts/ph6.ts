@@ -137,6 +137,7 @@ const TITLE_BAR_FILLS = [PEACH, PINK, BLUE];
 // the recolouring to the box's end, so the letters pick it up on their way into the bars too. A video can stand in for
 // the image later: it is re-sampled on every LED step while it shows.
 const TITLE_MEDIA_URL = '/images/ph5/album.png';
+const ALBUM_URL = 'https://open.spotify.com/album/3J8mi01ldw6yQef6XnNVEb';
 const TITLE_MEDIA_COL = Math.max(0, Math.floor((Math.min(...TITLE_BARS.map((bar) => bar.x)) - TITLE_RECOLOR_LEAD - TITLE_BOX.x) / TITLE_PITCH_X));
 const TITLE_MEDIA_COLS = Math.ceil((TITLE_BARS_END - TITLE_BOX.x) / TITLE_PITCH_X) - TITLE_MEDIA_COL;
 const TITLE_MEDIA_ROWS = TITLE_LINES * TITLE_ROW_PITCH;
@@ -883,6 +884,22 @@ export class Ph6Overlay {
 		const [occluder] = this.raycaster.intersectObjects(occluders, false);
 		if (occluder && occluder.distance < hit.distance - 1e-4) return null;
 		return { x: hit.uv.x * PH5_SECTION_PX.width, y: (1 - hit.uv.y) * RIBBON_HEIGHT_PX };
+	}
+
+	/** Whether the pointer is on the album cover: the bars, while they show it. */
+	albumHovered(clientX: number, clientY: number, canvas: HTMLCanvasElement, camera: THREE.Camera, occluders: THREE.Object3D[]) {
+		if (!this.titleMediaOn || !this.titleMediaPixels) return false;
+		const point = this.pick(clientX, clientY, canvas, camera, occluders);
+		if (!point || point.x >= TITLE_BARS_END || this.noteAt(point.x, point.y) !== -1) return false;
+		const row = Math.floor((point.y - TITLE_GRID_TOP) / (TITLE_ROW_PITCH * TITLE_PITCH_Y));
+		return row >= 0 && row < TITLE_BARS.length && point.x >= TITLE_BARS[row].x;
+	}
+
+	/** Opens the album on Spotify if its cover was clicked. */
+	handleClick(...args: Parameters<Ph6Overlay['albumHovered']>) {
+		if (!this.albumHovered(...args)) return false;
+		window.open(ALBUM_URL, '_blank', 'noopener,noreferrer');
+		return true;
 	}
 
 	/** Lifts the sticky note under the pointer, if any. */

@@ -2506,7 +2506,8 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 				(hoveredPortal && portalCovers(hoveredPortal, e.clientX, e.clientY) || ph4Portal.covers(e.clientX, e.clientY) || !socialStickers.handleClick(...clickArgs)) &&
 				!projectPortals.some(({ portal }) => portal.handleClick(...clickArgs)) &&
 				(e.button !== 0 || !ph3Papers.handleClick(...clickArgs)) &&
-				!ph3Cards.handleClick(...clickArgs)
+				!ph3Cards.handleClick(...clickArgs) &&
+				(e.button !== 0 || !ph6.handleClick(...clickArgs))
 			) {
 				htmlRibbon?.handleClick(...clickArgs);
 			}
@@ -3186,6 +3187,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 				Boolean(dvd2Surface) || footerHovered || flipDots.hitTest(...hoverArgs) !== null || ph3Papers.hitTest(...hoverArgs);
 			// DVD1's stripes and PH6's striped block can both be grabbed.
 			const blockHovered = ph6.blockHovered(...hoverArgs);
+			const albumHovered = !overlayHovered && ph6.albumHovered(...hoverArgs);
 			const stripesHovered =
 				!overlayHovered && (stripeDivider.handleHover(...hoverArgs) || blockHovered);
 			const ribbonHovered =
@@ -3205,7 +3207,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			updateLabel(
 				performance.now() < copiedUntil
 					? 'Copied ✓'
-					: (stickerLabel ?? projectLabel ?? footerLabel ?? paperLabel),
+					: (stickerLabel ?? projectLabel ?? footerLabel ?? paperLabel ?? (albumHovered ? 'Spotify ↗' : null)),
 				pendingHover.x,
 				pendingHover.y,
 				projectLabel !== null && performance.now() >= copiedUntil,
@@ -3222,7 +3224,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			}
 			canvas.style.cursor = stripesHovered
 				? 'grab'
-				: footerHovered || (overlayHovered && dvd2Surface !== 'tile') || ribbonHovered
+				: footerHovered || (overlayHovered && dvd2Surface !== 'tile') || albumHovered || ribbonHovered
 					? 'pointer'
 					: '';
 			pendingHover = null;
