@@ -16,6 +16,10 @@ import * as THREE from 'three';
 
 const HAND_BANDS = 24;
 
+// Size of the per-dot texture. About 56 rows are on screen at once; the columns go all the way round the wall.
+const CELL_ROWS = 96;
+const CELL_MAX_COLS = 512;
+
 // Dots thin out toward page text (the corner wordmark and section nav): gone behind it, then back to full strength over
 // a distance that wanders in soft lobes and varies from dot to dot, so no outline forms. It depends only on where a dot
 // is, so it can't trail the scroll. All in CSS pixels.
@@ -47,7 +51,12 @@ const VERTEX_SHADER = /* glsl */ `
 	}
 `;
 
-const FRAGMENT_SHADER = /* glsl */ `
+/**
+ * Everything that is the same all over a dot (its blob cluster, colors, flip and fades), worked out once per dot into a
+ * small texture: one texel per dot, a column per dot column and a row per visible dot row. Doing it per screen pixel
+ * took most of the page's GPU time.
+ */
+const CELL_FRAGMENT_SHADER = /* glsl */ `
 	const float PI = 3.14159265359;
 	const float TWO_PI = 6.28318530718;
 
@@ -63,14 +72,11 @@ const FRAGMENT_SHADER = /* glsl */ `
 	// World-space curved surface parameters: x^2 + z^2 + uCurveY * (y - uTargetY)^2 = uRadius^2
 	uniform float uRadius;
 	uniform float uCurveY;
-	uniform float uShading;
 	uniform float uColsAround;
 	uniform float uScaleToGrid;
 
 	// Texture controls (defaults match Figma 251:2509)
 	uniform float uOpacity;
-	uniform float uDotRadius;
-	uniform float uDotSoftness;
 	uniform float uBlobClump;
 	uniform float uBlobScale;
 	uniform float uBlobFill;
@@ -106,11 +112,13 @@ const FRAGMENT_SHADER = /* glsl */ `
 	uniform float uFlipDuration;
 	uniform float uScrollGlimmer;
 	uniform float uGlimmerClock;
-	uniform float uExtrudePx;
-	uniform float uPixelRatio;
 	uniform float uRimShade;
 
-	varying vec2 vNdc;
+	uniform float uRowBase; // the dot row in the texture's first row
+
+	layout(location = 0) out vec4 outFace; // the visible face's color, and the flip as a share of a half turn
+	layout(location = 1) out vec4 outRimFront; // the edge's front half: color, and strength before lighting
+	layout(location = 2) out vec4 outRimBack;
 
 	// Artifact-free 2D hash (Dave Hoskins)
 	float cellRand(vec2 c, float seed) {
@@ -233,53 +241,17 @@ const FRAGMENT_SHADER = /* glsl */ `
 		return val;
 	}
 
+	// How strongly a dot's edge shows, before the lighting around it
+	float rimStrength(vec3 color, float shade, float lightnessFade) {
+		float contrast = max(length(uBgColor - color) / 1.7320508, 0.16);
+		return max(0.35, shade) * lightnessFade * uOpacity * mix(1.0, 1.0 / contrast, 0.72) * uRimShade;
+	}
+
 	void main() {
-		// Exact world-space ray from the Three.js camera
-		vec3 dir = normalize(
-			uCamForward +
-			vNdc.x * (uAspect * uFovTan) * uCamRight +
-			vNdc.y * uFovTan * uCamUp
-		);
-
-		// Intersect ray with world-space cylinder/barrel:
-		//     x^2 + z^2 + uCurveY * (y - uTargetY)^2 = uRadius^2
-		vec3 relOrigin = vec3(uCameraPos.x, uCameraPos.y - uTargetY, uCameraPos.z);
+		// This texel's dot; its column is already wrapped at the +/-PI seam.
+		vec2 cell = floor(gl_FragCoord.xy) + vec2(0.0, uRowBase);
+		vec2 cellId = cell;
 		float ky = max(uCurveY, 0.0);
-
-		float A = dir.x * dir.x + dir.z * dir.z + ky * dir.y * dir.y;
-		float B = 2.0 * (relOrigin.x * dir.x + relOrigin.z * dir.z + ky * relOrigin.y * dir.y);
-		float C = relOrigin.x * relOrigin.x + relOrigin.z * relOrigin.z + ky * relOrigin.y * relOrigin.y - uRadius * uRadius;
-
-		float disc = max(B * B - 4.0 * A * C, 0.0);
-		// Far (+) root always selects the concave interior wall behind the spiral
-		float t = (-B + sqrt(disc)) / max(2.0 * A, 1e-6);
-		vec3 hit = uCameraPos + t * dir;
-
-		// Seam-free 360-degree cylindrical azimuth coordinate in integer columns
-		float worldTheta = atan(hit.x, hit.z); // [-PI, PI]
-		float uCol = (worldTheta / TWO_PI + 0.5) * uColsAround;
-
-		// True world-space vertical arc coordinate along the curved wall
-		float dyRel = hit.y - uTargetY;
-		float rHoriz = max(length(hit.xz), 1e-4);
-		float worldArcY = hit.y;
-		if (ky > 1e-4) {
-			float sk = sqrt(ky);
-			float phi = atan(sk * dyRel, rHoriz);
-			worldArcY = uTargetY + (uRadius / sk) * phi;
-		}
-		float vRow = worldArcY * uScaleToGrid;
-
-		vec2 cell = floor(vec2(uCol, vRow));
-		vec2 local = fract(vec2(uCol, vRow)) - 0.5;
-		// Wrap column index cleanly across the +/-PI seam
-		vec2 cellId = vec2(mod(cell.x, uColsAround), cell.y);
-
-		// Branch-cut-free derivative for crisp AA across the +/-PI seam
-		vec2 unitXZ = hit.xz / rHoriz;
-		float duCol = length(fwidth(unitXZ)) * (uColsAround / TWO_PI);
-		float dvRow = fwidth(vRow);
-		float baseAa = max(max(duCol, dvRow) * 0.75, 0.0025);
 
 		// Reconstruct the exact 3D world position of THIS CELL'S CENTER so both blob density
 		// and vertical lightness vary uniformly per dot rather than overlaying a gradient across a dot.
@@ -442,6 +414,126 @@ const FRAGMENT_SHADER = /* glsl */ `
 			}
 		}
 
+		float c = cos(flipTheta);
+		float s = sin(flipTheta);
+
+		// Per-dot vertical lightness profile: darker at top/bottom edges, lighter in center (no center fade-out)
+		float tTop = clamp((cellScreenY - 0.5) * 2.0, 0.0, 1.0);
+		float tBot = clamp((0.5 - cellScreenY) * 2.0, 0.0, 1.0);
+		float lightnessFade = cellScreenY >= 0.5
+			? mix(uCenterStrength, uTopStrength, pow(tTop, uFadeCurve))
+			: mix(uCenterStrength, uBottomStrength, pow(tBot, uFadeCurve));
+
+		lightnessFade *= textFade(cellId, vec2(cellScreenX, 1.0 - cellScreenY) * uViewport);
+
+		// Face color & uniform lightness (tilted face deepens subtly as it turns)
+		bool showingBack = c < 0.0;
+		bool faceIsWhite = showingBack ? backIsWhite : frontIsWhite;
+		vec3 faceColor = showingBack ? backColor : frontColor;
+		float faceShade = showingBack ? backShade : frontShade;
+		float faceStrength = 0.0;
+		if (!faceIsWhite) {
+			float faceContrast = max(length(uBgColor - faceColor) / 1.7320508, 0.16);
+			float faceBalance = mix(1.0, 1.0 / faceContrast, 0.72);
+			float faceTiltBoost = 1.0 + 0.25 * s;
+			faceStrength = clamp(faceShade * lightnessFade * uOpacity * faceBalance * faceTiltBoost, 0.0, 1.0);
+		}
+
+		// As a share of a half turn, so a finished flip is stored exactly.
+		outFace = vec4(mix(uBgColor, faceColor, faceStrength), flipTheta / PI);
+		outRimFront = vec4(frontColor * 0.78, frontIsWhite ? 0.0 : rimStrength(frontColor, frontShade, lightnessFade));
+		outRimBack = vec4(backColor * 0.78, backIsWhite ? 0.0 : rimStrength(backColor, backShade, lightnessFade));
+	}
+`;
+
+const FRAGMENT_SHADER = /* glsl */ `
+	const float PI = 3.14159265359;
+	const float TWO_PI = 6.28318530718;
+
+	// Live world-space camera basis
+	uniform vec3 uCameraPos;
+	uniform vec3 uCamRight;
+	uniform vec3 uCamUp;
+	uniform vec3 uCamForward;
+	uniform float uAspect;
+	uniform float uFovTan;
+	uniform float uTargetY;
+
+	// World-space curved surface parameters: x^2 + z^2 + uCurveY * (y - uTargetY)^2 = uRadius^2
+	uniform float uRadius;
+	uniform float uCurveY;
+	uniform float uColsAround;
+	uniform float uScaleToGrid;
+
+	// Texture controls (defaults match Figma 251:2509)
+	uniform float uDotRadius;
+	uniform float uDotSoftness;
+	uniform vec3 uBgColor;
+
+	// Random infrequent subtle dot flipping + scroll glimmer (1px 3D extruded Y-axis flip)
+	uniform float uExtrudePx;
+	uniform float uPixelRatio;
+
+	// Per-dot values from CELL_FRAGMENT_SHADER
+	uniform sampler2D uFaceMap;
+	uniform sampler2D uRimFrontMap;
+	uniform sampler2D uRimBackMap;
+	uniform float uRowBase;
+
+	varying vec2 vNdc;
+
+	void main() {
+		// Exact world-space ray from the Three.js camera
+		vec3 dir = normalize(
+			uCamForward +
+			vNdc.x * (uAspect * uFovTan) * uCamRight +
+			vNdc.y * uFovTan * uCamUp
+		);
+
+		// Intersect ray with world-space cylinder/barrel:
+		//     x^2 + z^2 + uCurveY * (y - uTargetY)^2 = uRadius^2
+		vec3 relOrigin = vec3(uCameraPos.x, uCameraPos.y - uTargetY, uCameraPos.z);
+		float ky = max(uCurveY, 0.0);
+
+		float A = dir.x * dir.x + dir.z * dir.z + ky * dir.y * dir.y;
+		float B = 2.0 * (relOrigin.x * dir.x + relOrigin.z * dir.z + ky * relOrigin.y * dir.y);
+		float C = relOrigin.x * relOrigin.x + relOrigin.z * relOrigin.z + ky * relOrigin.y * relOrigin.y - uRadius * uRadius;
+
+		float disc = max(B * B - 4.0 * A * C, 0.0);
+		// Far (+) root always selects the concave interior wall behind the spiral
+		float t = (-B + sqrt(disc)) / max(2.0 * A, 1e-6);
+		vec3 hit = uCameraPos + t * dir;
+
+		// Seam-free 360-degree cylindrical azimuth coordinate in integer columns
+		float worldTheta = atan(hit.x, hit.z); // [-PI, PI]
+		float uCol = (worldTheta / TWO_PI + 0.5) * uColsAround;
+
+		// True world-space vertical arc coordinate along the curved wall
+		float dyRel = hit.y - uTargetY;
+		float rHoriz = max(length(hit.xz), 1e-4);
+		float worldArcY = hit.y;
+		if (ky > 1e-4) {
+			float sk = sqrt(ky);
+			float phi = atan(sk * dyRel, rHoriz);
+			worldArcY = uTargetY + (uRadius / sk) * phi;
+		}
+		float vRow = worldArcY * uScaleToGrid;
+
+		vec2 cell = floor(vec2(uCol, vRow));
+		vec2 local = fract(vec2(uCol, vRow)) - 0.5;
+		// Wrap column index cleanly across the +/-PI seam
+		vec2 cellId = vec2(mod(cell.x, uColsAround), cell.y);
+
+		// Branch-cut-free derivative for crisp AA across the +/-PI seam
+		vec2 unitXZ = hit.xz / rHoriz;
+		float duCol = length(fwidth(unitXZ)) * (uColsAround / TWO_PI);
+		float dvRow = fwidth(vRow);
+		float baseAa = max(max(duCol, dvRow) * 0.75, 0.0025);
+
+		ivec2 texel = ivec2(cellId.x, clamp(cell.y - uRowBase, 0.0, ${(CELL_ROWS - 1).toFixed(1)}));
+		vec4 face = texelFetch(uFaceMap, texel, 0);
+		float flipTheta = face.a * PI;
+
 		// Analytical 3D extruded circular disc rotated by flipTheta around the vertical Y-axis
 		float c = cos(flipTheta);
 		float s = sin(flipTheta);
@@ -495,62 +587,34 @@ const FRAGMENT_SHADER = /* glsl */ `
 			rimLight = clamp(dot(rimNormal, lightDir) * 0.5 + 0.5, 0.0, 1.0);
 		}
 
-		// Per-dot vertical lightness profile: darker at top/bottom edges, lighter in center (no center fade-out)
-		float tTop = clamp((cellScreenY - 0.5) * 2.0, 0.0, 1.0);
-		float tBot = clamp((0.5 - cellScreenY) * 2.0, 0.0, 1.0);
-		float lightnessFade = cellScreenY >= 0.5
-			? mix(uCenterStrength, uTopStrength, pow(tTop, uFadeCurve))
-			: mix(uCenterStrength, uBottomStrength, pow(tBot, uFadeCurve));
-
-		lightnessFade *= textFade(cellId, vec2(cellScreenX, 1.0 - cellScreenY) * uViewport);
-
-		// Optional subtle 3D curvature shading from analytical surface normal
-		vec3 baseCol = uBgColor;
-		if (uShading > 0.001) {
-			vec3 normal = normalize(vec3(-hit.x, -ky * dyRel, -hit.z));
-			float ndv = clamp(dot(normal, -dir), 0.0, 1.0);
-			baseCol = mix(uBgColor, uBgColor * (0.68 + 0.32 * ndv), uShading);
+		vec3 rimRgb = uBgColor;
+		// A resting dot shows a little of it too, in its antialiased outline.
+		if (capMask < 1.0) {
+			// Extruded 3D rim color (front half = front color, back half = back color, with 3D cylindrical lighting)
+			vec4 rim = rimZNorm < 0.0 ? texelFetch(uRimBackMap, texel, 0) : texelFetch(uRimFrontMap, texel, 0);
+			rimRgb = mix(uBgColor, rim.rgb, clamp(rim.a * mix(1.35, 0.72, rimLight), 0.0, 1.0));
 		}
-
-		// Face color & uniform lightness (tilted face deepens subtly as it turns)
-		bool showingBack = c < 0.0;
-		bool faceIsWhite = showingBack ? backIsWhite : frontIsWhite;
-		vec3 faceColor = showingBack ? backColor : frontColor;
-		float faceShade = showingBack ? backShade : frontShade;
-		float faceStrength = 0.0;
-		if (!faceIsWhite) {
-			float faceContrast = max(length(baseCol - faceColor) / 1.7320508, 0.16);
-			float faceBalance = mix(1.0, 1.0 / faceContrast, 0.72);
-			float faceTiltBoost = 1.0 + 0.25 * s;
-			faceStrength = clamp(faceShade * lightnessFade * uOpacity * faceBalance * faceTiltBoost, 0.0, 1.0);
-		}
-		vec3 faceRgb = mix(baseCol, faceColor, faceStrength);
-
-		// Extruded 3D rim color (front half = frontColor, back half = backColor, with 3D cylindrical lighting)
-		bool rimOnBack = rimZNorm < 0.0;
-		bool rimIsWhite = rimOnBack ? backIsWhite : frontIsWhite;
-		vec3 rimColor = rimOnBack ? backColor : frontColor;
-		float rimStrength = 0.0;
-		if (!rimIsWhite) {
-			float rimShadeVal = max(0.35, rimOnBack ? backShade : frontShade);
-			float rimContrast = max(length(baseCol - rimColor) / 1.7320508, 0.16);
-			float rimBalance = mix(1.0, 1.0 / rimContrast, 0.72);
-			float rimLighting = mix(1.35, 0.72, rimLight);
-			rimStrength = clamp(rimShadeVal * lightnessFade * uOpacity * rimBalance * uRimShade * rimLighting, 0.0, 1.0);
-		}
-		vec3 rimRgb = mix(baseCol, rimColor * 0.78, rimStrength);
 
 		// Composite extruded rim behind visible face
 		float coinMask = max(capMask, rimMask);
-		vec3 coinRgb = mix(rimRgb, faceRgb, capMask);
-		vec3 finalColor = mix(baseCol, coinRgb, coinMask);
-		gl_FragColor = vec4(finalColor, 1.0);
+		vec3 coinRgb = mix(rimRgb, face.rgb, capMask);
+		gl_FragColor = vec4(mix(uBgColor, coinRgb, coinMask), 1.0);
 	}
 `;
 
 export class CurvedBackground {
 	readonly mesh: THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial>;
 	private readonly material: THREE.ShaderMaterial;
+	private readonly cellMaterial: THREE.ShaderMaterial;
+	private readonly cellTarget = new THREE.WebGLRenderTarget(CELL_MAX_COLS, CELL_ROWS, {
+		count: 3,
+		type: THREE.HalfFloatType,
+		minFilter: THREE.NearestFilter,
+		magFilter: THREE.NearestFilter,
+		depthBuffer: false,
+	});
+	private readonly cellScene = new THREE.Scene();
+	private readonly cellCamera = new THREE.Camera();
 
 	private readonly camRight = new THREE.Vector3();
 	private readonly camUp = new THREE.Vector3();
@@ -599,7 +663,6 @@ export class CurvedBackground {
 
 				uRadius: { value: 11 },
 				uCurveY: { value: 0 },
-				uShading: { value: 0 },
 				uColsAround: { value: 204 },
 				uScaleToGrid: { value: 2.96 },
 
@@ -642,12 +705,31 @@ export class CurvedBackground {
 				uExtrudePx: { value: 1 },
 				uPixelRatio: { value: typeof window !== 'undefined' ? Math.min(window.devicePixelRatio || 1, 2) : 1 },
 				uRimShade: { value: 2.4 },
+
+				uRowBase: { value: 0 },
+				uFaceMap: { value: this.cellTarget.textures[0] },
+				uRimFrontMap: { value: this.cellTarget.textures[1] },
+				uRimBackMap: { value: this.cellTarget.textures[2] },
 			},
 		});
 
 		this.material.uniforms.uHandBands.value = this.handBands;
 		this.material.uniforms.uTextBoxes.value = this.textBoxes;
 		this.material.uniforms.uTextShown.value = this.textShown;
+		// The per-dot pass takes the same uniforms, minus its own output.
+		const { uFaceMap, uRimFrontMap, uRimBackMap, ...cellUniforms } = this.material.uniforms;
+		this.cellMaterial = new THREE.ShaderMaterial({
+			glslVersion: THREE.GLSL3,
+			vertexShader: 'void main() { gl_Position = vec4(position.xy, 0.0, 1.0); }',
+			fragmentShader: CELL_FRAGMENT_SHADER,
+			depthTest: false,
+			depthWrite: false,
+			blending: THREE.NoBlending,
+			uniforms: cellUniforms,
+		});
+		const cellMesh = new THREE.Mesh(geometry, this.cellMaterial);
+		cellMesh.frustumCulled = false;
+		this.cellScene.add(cellMesh);
 		this.mesh = new THREE.Mesh(geometry, this.material);
 		this.mesh.frustumCulled = false;
 		this.mesh.renderOrder = -100;
@@ -815,7 +897,7 @@ export class CurvedBackground {
 		// Keep apparent dot row height matching gridRows across radius and screen sizes
 		const refHalfHeight = (camDist + radius) * fovTan;
 		const scaleToGrid = (this.gridRows * 0.5) / Math.max(refHalfHeight, 1e-4);
-		const colsAround = Math.max(12, Math.round(2 * Math.PI * radius * scaleToGrid));
+		const colsAround = Math.min(CELL_MAX_COLS, Math.max(12, Math.round(2 * Math.PI * radius * scaleToGrid)));
 
 		(u.uCameraPos.value as THREE.Vector3).copy(camera.position);
 		(u.uCamRight.value as THREE.Vector3).copy(this.camRight);
@@ -889,10 +971,26 @@ export class CurvedBackground {
 		u.uRadius.value = radius;
 		u.uColsAround.value = colsAround;
 		u.uScaleToGrid.value = scaleToGrid;
+		// The rows on screen, centred on the one the camera looks at.
+		const forwardXZ = Math.max(1e-4, Math.hypot(this.camForward.x, this.camForward.z));
+		const centerY = camera.position.y + (this.camForward.y / forwardXZ) * (Math.hypot(ox, oz) + radius);
+		u.uRowBase.value = Math.floor(centerY * scaleToGrid) - CELL_ROWS / 2;
+		this.cellTarget.viewport.set(0, 0, colsAround, CELL_ROWS);
+	}
+
+	/** Works out every dot for this frame. Call after syncCamera, before drawing the scene. */
+	renderCells(renderer: THREE.WebGLRenderer): void {
+		if (!this.mesh.visible) return;
+		const target = renderer.getRenderTarget();
+		renderer.setRenderTarget(this.cellTarget);
+		renderer.render(this.cellScene, this.cellCamera);
+		renderer.setRenderTarget(target);
 	}
 
 	dispose(): void {
 		this.mesh.geometry.dispose();
 		this.material.dispose();
+		this.cellMaterial.dispose();
+		this.cellTarget.dispose();
 	}
 }

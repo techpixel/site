@@ -76,14 +76,9 @@ const COIL_CONFIG: HelixConfig = {
 };
 
 const EDGE_WIDTH = 2;
-/**
- * The coil draws at most this often (ms) while something is happening. With only ambient loops playing (background flips,
- * stripes, papers, marquees), or while another app has focus, it draws less often so the tab doesn't hog the GPU.
- */
+/** The coil draws at most this often (ms), and less often while another app has focus so the tab doesn't hog the GPU. */
 const FRAME_MS = 1000 / 60;
-const IDLE_FRAME_MS = 1000 / 30;
-/** How long (ms) after the last input the coil drops to its idle rate; transitions hold the full rate only while they run. */
-const IDLE_AFTER_MS = 1000;
+const UNFOCUSED_FRAME_MS = 1000 / 30;
 /** Most device pixels the coil renders; a bigger window renders below its devicePixelRatio and is scaled up. */
 const MAX_RENDER_PIXELS = 5_000_000;
 const renderPixelRatio = (width: number, height: number) =>
@@ -1332,7 +1327,9 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 	// square on the 10.4 x 11.94 plane, before HAND_SCALE (and the sheet's 360:414 frames).
 	const HAND_GRID_COLS = 165;
 	const HAND_GRID_ROWS = 189;
-	const handCutoutTex = new THREE.TextureLoader().load('/images/hand-cutout-sheet.png', () => {
+	const handCutoutTex = new THREE.TextureLoader().load('/images/hand-cutout-sheet.png', (texture) => {
+		// Upload it now rather than in the frame the hand first shows.
+		renderer.initTexture(texture);
 		requestRender();
 	});
 	// Keep raw sRGB values (NoColorSpace) so ShaderMaterial samples perceptual brightness directly without x^2.2 crushing.
@@ -1918,9 +1915,30 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			: new Promise((resolve) => window.addEventListener('load', resolve, { once: true })),
 		document.fonts.ready,
 		backsideOverlay.artReady,
-	]).then(() => {
+	]).then(async () => {
+		if (disposed) return;
+		await renderer.compileAsync(scene, camera);
+		if (disposed) return;
+		warmUp();
 		siteLoaded = true;
 	});
+	/**
+	 * Draws everything once, hidden or not, so no section's shaders and textures are first set up as it scrolls into view,
+	 * which froze the scroll for 50-100ms. The real view is drawn over it at once, so it never shows.
+	 */
+	const warmUp = () => {
+		const changed: { object: THREE.Object3D; visible: boolean; frustumCulled: boolean }[] = [];
+		scene.traverse((object) => {
+			if (object.visible && !object.frustumCulled) return;
+			changed.push({ object, visible: object.visible, frustumCulled: object.frustumCulled });
+			object.visible = true;
+			object.frustumCulled = false;
+		});
+		renderer.render(scene, camera);
+		for (const { object, visible, frustumCulled } of changed) Object.assign(object, { visible, frustumCulled });
+		renderView();
+		requestRender();
+	};
 	/** Fades the spinner out if it has come in by now. The intro is still black meanwhile. */
 	const removeSpinner = () => {
 		const spinner = document.getElementById('preload-spinner');
@@ -1950,6 +1968,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		const toClimb = introClimb ? climbLeft(performance.now() - introClimb.startedAt) : 0;
 		const rise = introClimb ? introClimb.startRise * toClimb : 0;
 		if (toClimb === 0) introClimb = null;
+		curvedBackground.renderCells(renderer);
 		camera.position.y += rise;
 		renderer.render(scene, camera);
 		camera.position.y -= rise;
@@ -2592,11 +2611,6 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		return shown;
 	};
 
-	let lastInputTime = performance.now();
-	let inMotion = true;
-	const noteActivity = () => { lastInputTime = performance.now(); };
-	const activityEvents = ['pointermove', 'pointerdown', 'wheel', 'keydown'] as const;
-	for (const type of activityEvents) window.addEventListener(type, noteActivity, { capture: true, passive: true });
 
 	let lastFrameTime: number | null = null;
 	let lastPapersScrollAngle = currentScrollAngle;
@@ -2984,7 +2998,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 	function animate(now: number) {
 		rafId = null;
 		// Everything steps by elapsed time, so skipping frames only lowers the frame rate, not the motion.
-		const frameMs = document.hasFocus() && (inMotion || now - lastInputTime < IDLE_AFTER_MS) ? FRAME_MS : IDLE_FRAME_MS;
+		const frameMs = document.hasFocus() ? FRAME_MS : UNFOCUSED_FRAME_MS;
 		if (lastFrameTime !== null && now - lastFrameTime < frameMs - 1) {
 			scheduleFrame();
 			return;
@@ -3454,7 +3468,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			renderView();
 		}
 		// Input-driven motion and one-off transitions, as opposed to the ambient loops below.
-		inMotion = Boolean(
+		const inMotion = Boolean(
 			transitioning ||
 			controls.autoRotate ||
 			introPhase === 'opening' ||
@@ -3511,7 +3525,6 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		disposed = true;
 		if (rafId !== null) cancelAnimationFrame(rafId);
 		document.removeEventListener('visibilitychange', onVisibilityChange);
-		for (const type of activityEvents) window.removeEventListener(type, noteActivity, { capture: true });
 		introDots.remove();
 		window.removeEventListener('wheel', onWheel);
 		window.removeEventListener('keydown', onProjectsKey);

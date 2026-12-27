@@ -653,6 +653,8 @@ export class Ph6Overlay {
 	private blockClock = 0;
 	/** Seconds the bars' blobs have drifted for. */
 	private titleTime = 0;
+	private blobs: { x: number; y: number; rr: number }[] = [];
+	private blobsAt = NaN;
 	/** How far the title rows have slid right, in LED columns, within one period: whole columns, and the time toward the next. */
 	private titleShift = 0;
 	private titleClock = 0;
@@ -1283,6 +1285,20 @@ export class Ph6Overlay {
 		this.titleMediaPixels = ctx.getImageData(0, 0, TITLE_MEDIA_COLS, TITLE_MEDIA_ROWS).data;
 	}
 
+	/** Where the liquid's blobs are right now, worked out once per repaint rather than for every LED. */
+	private blobsNow() {
+		if (this.blobsAt !== this.titleTime) {
+			this.blobsAt = this.titleTime;
+			const t = this.titleTime;
+			this.blobs = TITLE_BLOBS.map((blob) => ({
+				x: blob.x + blob.ax * Math.sin(t * blob.wx + blob.p),
+				y: blob.y + blob.ay * Math.sin(t * blob.wy + blob.p * 1.7),
+				rr: blob.r * blob.r,
+			}));
+		}
+		return this.blobs;
+	}
+
 	/** Which of peach (0), pink (1) or blue (2) the bars' liquid shows at an LED right now. */
 	private blobColor(col: number, row: number): 0 | 1 | 2 {
 		const t = this.titleTime;
@@ -1293,10 +1309,10 @@ export class Ph6Overlay {
 		y += 10 * Math.sin(x * 0.035 - t * 1.1);
 		x += wx;
 		let field = 0.25 * Math.sin(x * 0.025 - t * 0.9);
-		for (const blob of TITLE_BLOBS) {
-			const dx = x - (blob.x + blob.ax * Math.sin(t * blob.wx + blob.p));
-			const dy = y - (blob.y + blob.ay * Math.sin(t * blob.wy + blob.p * 1.7));
-			field += (blob.r * blob.r) / (dx * dx + dy * dy + blob.r * blob.r);
+		for (const blob of this.blobsNow()) {
+			const dx = x - blob.x;
+			const dy = y - blob.y;
+			field += blob.rr / (dx * dx + dy * dy + blob.rr);
 		}
 		const level = field * TITLE_BLOB_BANDS - t * TITLE_BLOB_FLOW + (cellHash(col, row, 1) - 0.5) * TITLE_BLOB_DITHER;
 		return THREE.MathUtils.euclideanModulo(Math.floor(level), 3) as 0 | 1 | 2;
