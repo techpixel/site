@@ -103,6 +103,13 @@ const SWEEP_FLIP_MS = SWEEP_FLIP_STEPS * 1000 / SWEEP_DOTS_PER_SEC;
 // Every wave is chevron shaped: the middle row leads and each row away from it trails by one dot.
 const MID_ROW = (DVD2_GRID.rows - 1) / 2;
 const chevronOffset = (row: number) => Math.abs(row - MID_ROW);
+/** How far the blackout's front travels, in dots: the grid plus the outer rows' trail. */
+const BLACKOUT_TRAVEL = DVD2_GRID.cols - 1 + MID_ROW;
+/** Where the middle of the blackout's chevron is as it starts and ends, in px from the section's left. */
+export const DVD2_FADE_PX = {
+	from: DVD2_GRID.x - MID_ROW / 2 * DVD2_GRID.pitch,
+	to: DVD2_GRID.x + (BLACKOUT_TRAVEL - MID_ROW / 2) * DVD2_GRID.pitch,
+} as const;
 /** A sweep flip's half-turns (0-1) after `steps` sweep steps: closing over the first, edge-on, then opening over the last. */
 const sweepTurn = (steps: number) =>
 	steps < 1 ? easeInOut(steps) / 2 : steps < SWEEP_HOLD_STEPS + 1 ? 0.5 : 0.5 + easeInOut(steps - SWEEP_HOLD_STEPS - 1) / 2;
@@ -485,7 +492,7 @@ export class Dvd2FlipDotsOverlay {
 	private moveBlackout(progress: number) {
 		const next = THREE.MathUtils.clamp(progress, 0, 1);
 		if (next === this.blackProgress) return;
-		const travel = DVD2_GRID.cols - 1 + MID_ROW;
+		const travel = BLACKOUT_TRAVEL;
 		const now = performance.now();
 		const sinceMs = now - this.lastBlackoutAt;
 		if (sinceMs > 200 || this.blackProgress < 0) this.blackFrontSpeed = 0;
@@ -744,7 +751,7 @@ export class Dvd2FlipDotsOverlay {
 			if (dot.blacked) this.flipTo(dot, BLACK, now);
 		});
 		this.blackProgress = -1;
-		const travel = DVD2_GRID.cols - 1 + MID_ROW;
+		const travel = BLACKOUT_TRAVEL;
 		this.moveBlackout((travel - SETTLED_BLACKOUT_FRONT) / travel);
 	}
 

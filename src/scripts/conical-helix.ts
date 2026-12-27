@@ -44,7 +44,7 @@ import { PH4_FOOTER_PX, Ph4FooterOverlay } from './ph4-footer';
 import { ProjectTooltip } from './project-tooltip';
 import { TextTooltip } from './tooltip';
 import { Ph4Portal } from './ph4-portal';
-import { DVD2_HOLES_GLSL, DVD2_SECTION_PX, Dvd2FlipDotsOverlay } from './dvd2-flipdots';
+import { DVD2_HOLES_GLSL, DVD2_FADE_PX, DVD2_SECTION_PX, Dvd2FlipDotsOverlay } from './dvd2-flipdots';
 import { PH5_INTRO_WIDTH_PX, PH5_SECTION_PX, PH8_FRAME, Ph5Overlay, Ph8Overlay } from './ph5';
 import { PH6_ALBUM_FOCUS_PX, Ph6Overlay } from './ph6';
 import { PH7_FRAME, Ph7Overlay } from './ph7';
@@ -1733,9 +1733,9 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 	const flipDotsCenterAngle = angleAtRibbonPosition(DVD2_SECTION_PX.left + DVD2_SECTION_PX.width / 2);
 	const flipDotsSectionSpan = DVD2_SECTION_PX.width / RIBBON_PX_PER_RAD;
 	const flipDotsSectionStartAngle = flipDotsCenterAngle - flipDotsSectionSpan / 2;
-	// The fade begins 15% of the section before its start and finishes 26% of the section past its middle.
-	const flipDotsBlackoutSpan = 0.91 * flipDotsSectionSpan;
-	const flipDotsBlackoutStartAngle = flipDotsSectionStartAngle - 0.15 * flipDotsSectionSpan;
+	// The fade's chevron stays at the middle of the screen: its front is always on the dots facing the camera.
+	const flipDotsBlackoutStartAngle = angleAtRibbonPosition(DVD2_SECTION_PX.left + DVD2_FADE_PX.from);
+	const flipDotsBlackoutSpan = angleAtRibbonPosition(DVD2_SECTION_PX.left + DVD2_FADE_PX.to) - flipDotsBlackoutStartAngle;
 	const ph5CenterAngle = angleAtRibbonPosition(PH5_SECTION_PX.left + PH5_SECTION_PX.width / 2);
 	const ph5CenterPx = PH5_SECTION_PX.left + PH5_SECTION_PX.width / 2;
 	// The bars show the album cover while the stretch from their second half to the album panel faces the camera.
