@@ -2623,7 +2623,6 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		return shown;
 	};
 
-
 	let lastFrameTime: number | null = null;
 	let lastPapersScrollAngle = currentScrollAngle;
 	let waveVisible = true;
@@ -3480,8 +3479,10 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			}
 			renderView();
 		}
-		// Input-driven motion and one-off transitions, as opposed to the ambient loops below.
-		const inMotion = Boolean(
+		if (coveredByIntro()) {
+			lastFrameTime = null;
+			pacer.pause();
+		} else if (
 			transitioning ||
 			controls.autoRotate ||
 			introPhase === 'opening' ||
@@ -3500,17 +3501,6 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			snapOutroActive ||
 			endingAnim.isAnimating ||
 			pj1Horizons.needsAnimation() ||
-			// With nothing on screen these report only their intros, hovers and springs.
-			wordmarkWave.needsAnimation(false) ||
-			scrollHint.needsAnimation(false) ||
-			ph4Footer?.needsAnimation(false) ||
-			stripeDivider.needsAnimation(false),
-		);
-		if (coveredByIntro()) {
-			lastFrameTime = null;
-			pacer.pause();
-		} else if (
-			inMotion ||
 			ph6.isAnimating ||
 			ph7.isAnimating ||
 			ph8.isAnimating ||
