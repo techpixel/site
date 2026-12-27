@@ -105,6 +105,24 @@ const WORDMARK_SWEEP_MS = 850;
 // The last letter starts about 400ms in.
 const wordmarkFlipDelay = (i: number) =>
     Math.round(WORDMARK_SWEEP_MS * (1 - (1 - i / WORDMARK_LETTERS.length) ** (1 / 4)));
+/** How bright the preload spinner's spots are, clockwise from the top. */
+const PRELOAD_LIGHTS = [1, 0.9, 0.8, 0.7, 0.6, 0.5, 0.4, 0.2];
+/** Where they are around its middle, in px: on the intro's matrix (intro-dots-core.ts), 5px apart with a dot in the middle. */
+const PRELOAD_SPOTS = [[0, -35], [25, -25], [35, 0], [25, 25], [0, 35], [-25, 25], [-35, 0], [-25, -25]];
+/**
+ * Each spot is a chevron in 3 by 3 dots, pointing on round the ring, counterclockwise: the top one's and the next one's, turned
+ * for the rest. Both are open right angles; five dots in the straight one would make it a U.
+ */
+const PRELOAD_ARROWS = [
+    [".#.", "#..", ".#."],
+    ["###", "#..", "#.."],
+].map((rows) => rows.flatMap((row, y) => [...row].flatMap((dot, x) => (dot === "#" ? [[(x - 1) * 5, (y - 1) * 5]] : []))));
+const preloadArrow = (i: number) =>
+    PRELOAD_ARROWS[i % 2].map((dot) => {
+        let [x, y] = dot;
+        for (let turn = 0; turn < Math.floor(i / 2); turn++) [x, y] = [-y, x];
+        return [x, y];
+    });
 ---
 
 <!doctype html>
@@ -396,8 +414,58 @@ const wordmarkFlipDelay = (i: number) =>
                 width: 100vw;
                 height: 100vh;
             }
-            body:not([data-intro]) .intro-dots {
+            body:not([data-intro]) :is(.intro-dots, .preload-spinner) {
                 display: none;
+            }
+            /* Black under the intro's canvas, which is see-through until it has first been drawn. Gone once it opens. */
+            body[data-intro=""]::before {
+                content: "";
+                position: fixed;
+                inset: 0;
+                z-index: 14;
+                background: black;
+            }
+            /*
+             * The spinner (Figma 400:1892, as arrows in a dot matrix), there from the start. The intro takes it away as it starts
+             * (conical-helix.ts). Its brightness turns towards the brightest arrow, the way they point; the matrix stays put.
+             * Its middle is the screen's, as the intro's matrix has a dot there, so the dots of the two line up.
+             */
+            .preload-spinner {
+                position: fixed;
+                top: calc(50vh - 45px);
+                left: calc(50vw - 45px);
+                z-index: 15;
+                width: 90px;
+                height: 90px;
+                pointer-events: none;
+                animation: preload-fade-in 250ms ease-out backwards;
+            }
+            .preload-spinner svg {
+                position: absolute;
+                inset: 0;
+                fill: #d9d9d9;
+                animation: preload-turn 800ms step-end infinite;
+            }
+            @keyframes preload-fade-in {
+                from {
+                    opacity: 0;
+                }
+            }
+            /* PRELOAD_LIGHTS, one after another. */
+            @keyframes preload-turn {
+                0% { opacity: 1; }
+                12.5% { opacity: 0.9; }
+                25% { opacity: 0.8; }
+                37.5% { opacity: 0.7; }
+                50% { opacity: 0.6; }
+                62.5% { opacity: 0.5; }
+                75% { opacity: 0.4; }
+                87.5% { opacity: 0.2; }
+            }
+            @media (prefers-reduced-motion: reduce) {
+                .preload-spinner svg {
+                    animation: none;
+                }
             }
 
             .more-projects-link:not(:focus-visible) {
@@ -1077,6 +1145,15 @@ const wordmarkFlipDelay = (i: number) =>
                 if (sessionStorage.getItem("intro-played") && !reloaded) document.body.removeAttribute("data-intro");
             } catch {}
         </script>
+        <div id="preload-spinner" class="preload-spinner" aria-hidden="true">
+            {
+                PRELOAD_SPOTS.map(([x, y], i) => (
+                    <svg width="90" height="90" viewBox="-45 -45 90 90" style={`opacity: ${PRELOAD_LIGHTS[i]}; animation-delay: ${i * -100}ms`}>
+                        {preloadArrow(i).map(([dx, dy]) => <circle cx={x + dx} cy={y + dy} r="2" />)}
+                    </svg>
+                ))
+            }
+        </div>
         <div class="band-staging">
             <BandContent />
         </div>

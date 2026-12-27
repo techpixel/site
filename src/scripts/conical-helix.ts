@@ -1907,6 +1907,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 	const PREPARE_MAX_MS = 8000;
 	const CALM_FRAMES = 6;
 	const CALM_FRAME_MS = 50;
+	const SPINNER_FADE_OUT_MS = 250;
 	let siteLoaded = false;
 	let sitePrepared = !introDots.plays;
 	let calmFrames = 0;
@@ -1920,6 +1921,14 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 	]).then(() => {
 		siteLoaded = true;
 	});
+	/** Fades the spinner out if it has come in by now. The intro is still black meanwhile. */
+	const removeSpinner = () => {
+		const spinner = document.getElementById('preload-spinner');
+		if (!spinner) return;
+		const { opacity } = getComputedStyle(spinner);
+		if (opacity === '0') spinner.remove();
+		else spinner.animate({ opacity: [Number(opacity), 0] }, { duration: SPINNER_FADE_OUT_MS, fill: 'forwards' }).onfinish = () => spinner.remove();
+	};
 	const updatePrepare = (now: number) => {
 		if (sitePrepared) return false;
 		calmFrames = siteLoaded && now - lastPrepareAt < CALM_FRAME_MS ? calmFrames + 1 : 0;
@@ -1929,6 +1938,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			// Sent only now, as it copies the backside's artwork.
 			sendIntroCoil();
 			introDots.post({ type: 'start', instant: reducedMotion });
+			removeSpinner();
 		}
 		return true;
 	};
@@ -2937,6 +2947,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 	introDots.onReadyToOpen((startRise) => {
 		if (introPhase !== 'covered') return;
 		introPhase = 'opening';
+		document.body.setAttribute('data-intro', 'opening');
 		introDots.markPlayed();
 		introOpenedAt = performance.now();
 		showSiteWordmark();
