@@ -705,6 +705,21 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			? distance * (1.15 / Math.max(0.5, camera.aspect))
 			: distance;
 
+	/** Clear space between the section nav's right edge and the coil's left edge, in CSS pixels. */
+	const NAV_GAP_PX = 12;
+	/** The closest the camera can be with the whole coil clear of the section nav; 0 where the nav is hidden (small screens). */
+	const getNavClearDist = (fovTan: number) => {
+		const nav = document.querySelector('.section-nav-list')?.getBoundingClientRect();
+		if (!nav || nav.width === 0) return 0;
+		const halfWidth = getViewportSize().width / 2;
+		const coilHalfWidth = halfWidth - nav.right - NAV_GAP_PX;
+		if (coilHalfWidth <= 0) return 0;
+		// The coil's side edges are where sight lines graze its outer cylinder: tan(asin(radius / distance)) = slope.
+		const slope = fovTan * camera.aspect * (coilHalfWidth / halfWidth);
+		const outerRadius = COIL_CONFIG.radius + COIL_CONFIG.radialThickness / 2;
+		return (outerRadius * Math.sqrt(1 + slope * slope)) / slope;
+	};
+
 	const applyAxisLock = (locked: boolean, polarAngle?: number) => {
 		if (locked) {
 			const phi = polarAngle ?? controls.getPolarAngle();
@@ -771,9 +786,9 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 	) => {
 		const fovDeg = perspToFov(perspectiveStrength);
 		const fovTan = Math.tan((fovDeg * Math.PI) / 360);
-		const halfViewHeight = getResponsiveDist(distance) * REF_FOV_TAN;
 		// Dolly-zoom: adjust actual distance with FOV so apparent coil size stays constant
-		const actualDist = halfViewHeight / fovTan;
+		const actualDist = Math.max((getResponsiveDist(distance) * REF_FOV_TAN) / fovTan, getNavClearDist(fovTan));
+		const halfViewHeight = actualDist * fovTan;
 
 		camera.fov = fovDeg;
 		camera.near = Math.max(0.1, actualDist - 25);
