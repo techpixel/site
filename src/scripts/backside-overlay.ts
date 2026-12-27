@@ -361,6 +361,9 @@ export class BacksideOverlay {
 	private purdueHackersImg: HTMLImageElement | null = null;
 	private disposed = false;
 
+	/** Once the logos and fonts are painted. */
+	readonly artReady: Promise<void>;
+
 	constructor(
 		renderer: THREE.WebGLRenderer,
 		sampler: OutwardSurfaceSampler,
@@ -522,8 +525,41 @@ export class BacksideOverlay {
 		this.paintProjectCard(midnight);
 		this.paintProjectCard(bloom);
 		this.paintProjectCard(warp);
-		void this.loadAssets();
-		void this.loadProjectArtwork(horizons, midnight, bloom, warp);
+		this.artReady = Promise.all([this.loadAssets(), this.loadProjectArtwork(horizons, midnight, bloom, warp)]).then(() => {});
+	}
+
+	/** What is painted black in a part of the ribbon (ribbon px, within one section), as solid upright bars: x0, y0, x1, y1 each. */
+	ink(x: number, y: number, w: number, h: number): number[] {
+		const section = this.sections.find((s) => s.heightPx === RIBBON_HEIGHT_PX && x >= s.startPx && x + w <= s.startPx + s.widthPx);
+		const step = 4;
+		const cols = Math.floor(w / step);
+		const rows = Math.floor(h / step);
+		const canvas = document.createElement('canvas');
+		canvas.width = cols;
+		canvas.height = rows;
+		const ctx = canvas.getContext('2d', { willReadFrequently: true });
+		const bars: number[] = [];
+		if (!section || !ctx) return bars;
+		const scaleX = section.canvas.width / section.widthPx;
+		const scaleY = section.canvas.height / section.heightPx;
+		// The backside is painted as seen from inside, so it runs the other way along the ribbon.
+		const right = section.startPx + section.widthPx;
+		ctx.imageSmoothingQuality = 'high';
+		ctx.translate(cols, 0);
+		ctx.scale(-1, 1);
+		ctx.drawImage(section.canvas, (right - x - w) * scaleX, y * scaleY, w * scaleX, h * scaleY, 0, 0, cols, rows);
+		const { data } = ctx.getImageData(0, 0, cols, rows);
+		for (let col = 0; col < cols; col++) {
+			for (let row = 0, from = -1; row <= rows; row++) {
+				if (row < rows && data[(row * cols + col) * 4] < 150) {
+					if (from < 0) from = row;
+				} else if (from >= 0) {
+					bars.push(x + col * step, y + from * step, x + (col + 1) * step, y + row * step);
+					from = -1;
+				}
+			}
+		}
+		return bars;
 	}
 
 	// Figma 86:9837: the five carousel columns outlined, mirrored across the section like the other backs.

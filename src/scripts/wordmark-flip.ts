@@ -6,6 +6,8 @@ export function initWordmarkFlip(link: HTMLElement): () => void {
 
 	const onEnter = (e: PointerEvent) => {
 		if (e.pointerType === 'touch' || reducedMotion.matches) return;
+		// Still flipping in: the hover flip would snap the letters upright first.
+		if (lastLetter?.getAnimations().length) return;
 		link.dataset.flipping = 'true';
 	};
 	const stop = () => {

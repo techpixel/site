@@ -53,6 +53,9 @@ import { SectionNav } from './section-nav';
 import { PostSpiralLabel } from './dot-pixel-label';
 import { CHAR_LIFT, CHAR_SWIPE, DotPixelLabelAnimator } from './dot-pixel-label-animation';
 import { CurvedBackground } from './curved-background';
+import { introDots } from './intro-dots';
+import { introMarks } from './intro-marks';
+import { climbLeft, OPEN_AT_MS } from './intro-dots-core';
 
 // The section nav's "About" lands with this much of PH5 (its photo and bio) past the front of the coil.
 const PH5_INTRO_FOCUS_PX = 650;
@@ -119,6 +122,8 @@ interface HelixMeshData {
 	segmentCenterY: Float32Array;
 	/** How far along the ribbon each segment starts, in ribbon px. */
 	segmentPx: number[];
+	/** The ribbon with no section stepping out of it, from the top down. */
+	plainRings: { ring: THREE.Vector3[]; sPx: number }[];
 	rings: THREE.Vector3[][];
 	segmentRings: THREE.Vector3[][];
 	quadNormals: THREE.Vector3[][];
@@ -632,6 +637,7 @@ function buildConicalHelixData(cfg: HelixConfig): HelixMeshData {
 		centerline,
 		segmentCenterY,
 		segmentPx,
+		plainRings: collectSpanRings(0, 1, 0, false, false),
 		rings,
 		segmentRings,
 		quadNormals,
@@ -838,6 +844,31 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		CAMERA_CONFIG.offsetY,
 		(CAMERA_CONFIG.startRot * Math.PI) / 180,
 	);
+
+	// The page opens on the intro: the coil fades in upward, in dots on black (intro-dots-core.ts), then the black opens onto the site.
+	const INTRO_OPEN_MS = 1000;
+	/** When the banner's own opening starts. Its first dots take about 500ms to show, which is when the last of the black leaves. */
+	const BANNER_OPENS_AT_MS = 350;
+	let introPhase: 'covered' | 'opening' | 'done' = introDots.plays ? 'covered' : 'done';
+	let introOpenedAt = 0;
+	/** The last of the intro's climb, which settles in the site: how far above its own place the camera started, and when it started. */
+	let introClimb: { startRise: number; startedAt: number } | null = null;
+	const sendIntroCamera = () => {
+		camera.updateMatrixWorld();
+		const axis = (column: number) => new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, column).toArray();
+		introDots.post({
+			type: 'camera',
+			camera: {
+				position: camera.position.toArray(),
+				target: controls.target.toArray(),
+				right: axis(0),
+				up: axis(1),
+				back: axis(2),
+				halfHeight: Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2),
+			},
+		});
+	};
+	sendIntroCamera();
 
 	const helixGroup = new THREE.Group();
 	scene.add(helixGroup);
@@ -1766,13 +1797,16 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 	const sectionNavEl = document.getElementById('section-nav');
 	const siteWordmarkCornerEl = document.getElementById('site-wordmark-corner');
 	const disposeWordmarkFlip = siteWordmarkEl ? initWordmarkFlip(siteWordmarkEl) : null;
-	// The corner wordmark and section nav fade in from halfway through the banner's shrink, wherever the coil is scrolled.
-	const showSiteChrome = () => {
-		if (siteWordmarkEl) {
-			siteWordmarkEl.dataset.visible = 'true';
-			siteWordmarkEl.setAttribute('aria-hidden', 'false');
-			siteWordmarkEl.tabIndex = 0;
-		}
+	// The corner wordmark flips in as the intro's black starts opening, from the top.
+	const showSiteWordmark = () => {
+		if (!siteWordmarkEl) return;
+		siteWordmarkEl.dataset.visible = 'true';
+		siteWordmarkEl.setAttribute('aria-hidden', 'false');
+		siteWordmarkEl.tabIndex = 0;
+	};
+	if (!introDots.plays) showSiteWordmark();
+	// The section nav fades in from halfway through the banner's shrink, wherever the coil is scrolled.
+	const showSectionNav = () => {
 		if (sectionNavEl) sectionNavEl.dataset.visible = 'true';
 	};
 
@@ -1810,10 +1844,11 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		COIL_CONFIG.faceHeight,
 		(now) => headlineDotMatrix.start(now),
 		(now) => scrollHint.start(now),
-		showSiteChrome,
+		showSectionNav,
 	);
 	hideUnderPortals(wordmarkWave.mesh.material, projectMaskUniforms);
 	helixGroup.add(wordmarkWave.mesh);
+	wordmarkWave.holdOpening = introDots.plays;
 
 	const WORDMARK_LED_GAP_PX = 19;
 	const syncWordmarkClip = () => {
@@ -1853,6 +1888,62 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 	silhouetteEdges.frustumCulled = false;
 	silhouetteEdges.visible = false;
 	helixGroup.add(silhouetteEdges);
+
+	const reducedMotion =
+		typeof matchMedia === 'function' &&
+		matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+	// The intro is drawn by introDots, over this canvas. It stays black until the site behind it has loaded
+	// and been drawn a few times without a hitch, so nothing is left to set up once the spiral starts fading in.
+	const sendIntroCoil = () => {
+		// From the bottom up, and without the sections' steps, so the spiral is one unbroken band.
+		const rings = data.plainRings.toReversed();
+		const corners = new Float32Array(rings.flatMap(({ ring }) => ring.flatMap((corner) => corner.toArray())));
+		const px = new Float32Array(rings.map(({ sPx }) => rings[0].sPx - sPx));
+		const marks = introMarks(rings[0].sPx, wordmarkWave.shape(), (...part) => backsideOverlay.ink(...part));
+		const aheadFrom = DVD1_SECTION_PX.left + DVD1_SECTION_PX.width;
+		introDots.post({ type: 'coil', coil: { corners, px, marks, aheadFrom } });
+	};
+	const PREPARE_MAX_MS = 8000;
+	const CALM_FRAMES = 6;
+	const CALM_FRAME_MS = 50;
+	let siteLoaded = false;
+	let sitePrepared = !introDots.plays;
+	let calmFrames = 0;
+	let lastPrepareAt = -Infinity;
+	void Promise.all([
+		document.readyState === 'complete'
+			? null
+			: new Promise((resolve) => window.addEventListener('load', resolve, { once: true })),
+		document.fonts.ready,
+		backsideOverlay.artReady,
+	]).then(() => {
+		siteLoaded = true;
+	});
+	const updatePrepare = (now: number) => {
+		if (sitePrepared) return false;
+		calmFrames = siteLoaded && now - lastPrepareAt < CALM_FRAME_MS ? calmFrames + 1 : 0;
+		lastPrepareAt = now;
+		if (calmFrames >= CALM_FRAMES || performance.now() - introDots.createdAt >= PREPARE_MAX_MS) {
+			sitePrepared = true;
+			// Sent only now, as it copies the backside's artwork.
+			sendIntroCoil();
+			introDots.post({ type: 'start', instant: reducedMotion });
+		}
+		return true;
+	};
+	/** Hidden behind the intro, the site is only drawn to get it ready. */
+	const coveredByIntro = () => introPhase === 'covered' && sitePrepared;
+	const renderView = () => {
+		if (coveredByIntro()) return;
+		// The two spirals stay lined up across the opening's edge, and the site's goes on settling after it.
+		const toClimb = introClimb ? climbLeft(performance.now() - introClimb.startedAt) : 0;
+		const rise = introClimb ? introClimb.startRise * toClimb : 0;
+		if (toClimb === 0) introClimb = null;
+		camera.position.y += rise;
+		renderer.render(scene, camera);
+		camera.position.y -= rise;
+	};
 
 	let lastSilHash = -1;
 	const lastSilCamPos = new THREE.Vector3(Infinity, Infinity, Infinity);
@@ -2127,6 +2218,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			CAMERA_CONFIG.perspective,
 			CAMERA_CONFIG.offsetY,
 		);
+		if (introPhase !== 'done') sendIntroCamera();
 		camera.updateMatrixWorld();
 		projectsShelfLenis?.resize();
 		syncProjectPortals();
@@ -2227,6 +2319,10 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 	siteWordmarkEl?.addEventListener('click', onWordmarkClick);
 
 	const onWheel = (e: WheelEvent) => {
+		if (introPhase !== 'done') {
+			e.preventDefault();
+			return;
+		}
 		// The All Projects views scroll on their own (Lenis handles the shelf); the coil isn't there to turn.
 		if (allProjectsOpen) return;
 		if (spiralGapOpen) {
@@ -2264,9 +2360,6 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 	let labelOnProject = false;
 	let copiedUntil = 0;
 
-	const reducedMotion =
-		typeof matchMedia === 'function' &&
-		matchMedia('(prefers-reduced-motion: reduce)').matches;
 	let activeProjectId: ProjectId | null = null;
 	const updateLabel = (name: string | null, x = 0, y = 0, onProject = false) => {
 		if (name) labelOnProject = onProject;
@@ -2841,6 +2934,29 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		}
 	};
 	window.addEventListener('keydown', onProjectsKey);
+	introDots.onReadyToOpen((startRise) => {
+		if (introPhase !== 'covered') return;
+		introPhase = 'opening';
+		introDots.markPlayed();
+		introOpenedAt = performance.now();
+		showSiteWordmark();
+		if (!reducedMotion) introClimb = { startRise, startedAt: introOpenedAt - OPEN_AT_MS };
+		introDots.post({ type: 'open', ms: reducedMotion ? 0 : INTRO_OPEN_MS });
+		scheduleFrame();
+	});
+	function updateIntro() {
+		if (introPhase !== 'opening') return false;
+		// By the clock rather than the frame's time, as the dots are.
+		const elapsed = performance.now() - introOpenedAt;
+		const opened = reducedMotion || elapsed >= INTRO_OPEN_MS;
+		if (opened) {
+			introPhase = 'done';
+			introDots.remove();
+			document.body.removeAttribute('data-intro');
+		}
+		if (opened || elapsed >= BANNER_OPENS_AT_MS) wordmarkWave.holdOpening = false;
+		return true;
+	}
 	function updateCoilScrew(now: number) {
 		if (!screwTween) return false;
 		const { from, to, start, ms, ease } = screwTween;
@@ -2900,6 +3016,8 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			controls.update(dt);
 			needsRender = true;
 		}
+		if (updateIntro() || introClimb) needsRender = true;
+		if (updatePrepare(now)) needsRender = true;
 		if (updateCoilScrew(now)) needsRender = true;
 		if (updateSpiralGap(now)) needsRender = true;
 		if (coilAway()) hoveredPortal = null;
@@ -3320,12 +3438,15 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			} else if (frontCanvas && frontCanvas.style.display !== 'none') {
 				frontCanvas.style.display = 'none';
 			}
-			renderer.render(scene, camera);
+			renderView();
 		}
 		// Input-driven motion and one-off transitions, as opposed to the ambient loops below.
 		inMotion = Boolean(
 			transitioning ||
 			controls.autoRotate ||
+			introPhase === 'opening' ||
+			introClimb !== null ||
+			!sitePrepared ||
 			screwTween !== null ||
 			spiralGapTween !== null ||
 			(spiralGapOpen && projectsShelfLenis !== null && (projectsShelfLenis.isScrolling || Math.abs(projectsShelfLenis.velocity) > 0.01)) ||
@@ -3345,7 +3466,9 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			ph4Footer?.needsAnimation(false) ||
 			stripeDivider.needsAnimation(false),
 		);
-		if (
+		if (coveredByIntro()) {
+			lastFrameTime = null;
+		} else if (
 			inMotion ||
 			ph6.isAnimating ||
 			ph7.isAnimating ||
@@ -3376,6 +3499,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		if (rafId !== null) cancelAnimationFrame(rafId);
 		document.removeEventListener('visibilitychange', onVisibilityChange);
 		for (const type of activityEvents) window.removeEventListener(type, noteActivity, { capture: true });
+		introDots.remove();
 		window.removeEventListener('wheel', onWheel);
 		window.removeEventListener('keydown', onProjectsKey);
 		window.removeEventListener('pointermove', trackPointer, true);

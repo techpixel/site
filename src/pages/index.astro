@@ -99,12 +99,12 @@ const WORDMARK_LETTERS = [
     const x = Math.min(...xs);
     return { d, x, width: Math.max(...xs) - x };
 });
-// When each letter starts its hover flip. The sweep is eased, not evenly spaced: the first letters go almost together
-// and the gaps widen to the right, so it rushes off and settles into the last letter.
-const WORDMARK_SWEEP_MS = 400;
-const WORDMARK_SWEEP_EASE = 1.6;
+// When each letter starts its flip, both flipping in and on hover: the sweep rushes off and settles into the last letter.
+const WORDMARK_SWEEP_MS = 850;
+// easeOutQuart (1 - (1 - t)^4) turned around: when the sweep, crossing the whole word, reaches each letter's near edge.
+// The last letter starts about 400ms in.
 const wordmarkFlipDelay = (i: number) =>
-    Math.round(WORDMARK_SWEEP_MS * (i / (WORDMARK_LETTERS.length - 1)) ** WORDMARK_SWEEP_EASE);
+    Math.round(WORDMARK_SWEEP_MS * (1 - (1 - i / WORDMARK_LETTERS.length) ** (1 / 4)));
 ---
 
 <!doctype html>
@@ -385,6 +385,21 @@ const wordmarkFlipDelay = (i: number) =>
                 text-decoration: none;
             }
 
+            /* The intro, over the site until its black has opened. It keeps the pointer off what is behind it. */
+            body[data-intro] {
+                background: black;
+            }
+            .intro-dots {
+                position: fixed;
+                inset: 0;
+                z-index: 14;
+                width: 100vw;
+                height: 100vh;
+            }
+            body:not([data-intro]) .intro-dots {
+                display: none;
+            }
+
             .more-projects-link:not(:focus-visible) {
                 clip-path: inset(50%);
             }
@@ -410,7 +425,7 @@ const wordmarkFlipDelay = (i: number) =>
                     visibility 0s linear 850ms;
             }
 
-            /* Fades in from halfway through the banner's shrink, with the corner wordmark, over the shrink's 850ms (MORPH.durationMs). */
+            /* Fades in from halfway through the banner's shrink, over the shrink's 850ms (MORPH.durationMs). */
             .section-nav[data-visible="true"] {
                 opacity: 1;
                 visibility: visible;
@@ -624,9 +639,6 @@ const wordmarkFlipDelay = (i: number) =>
                 color: #000000;
                 text-decoration: none;
                 pointer-events: none;
-                opacity: 0;
-                /* As long as the banner's shrink (MORPH.durationMs). */
-                transition: opacity 850ms ease-out;
             }
 
             .site-wordmark-letters {
@@ -641,6 +653,14 @@ const wordmarkFlipDelay = (i: number) =>
                 position: absolute;
                 top: 0;
                 overflow: visible;
+                /* Edge-on, so unseen, until the wordmark flips in: a quarter turn the same way as the hover flip, swept
+                   across the letters by the same delays. */
+                transform: perspective(120px) rotateX(-90deg);
+                transition: transform 560ms cubic-bezier(0.3, 0.05, 0.15, 1) var(--flip-delay);
+            }
+
+            .site-wordmark[data-visible="true"] .site-wordmark-letter {
+                transform: perspective(120px) rotateX(0deg);
             }
 
             .site-wordmark[data-flipping="true"] .site-wordmark-letter {
@@ -658,7 +678,6 @@ const wordmarkFlipDelay = (i: number) =>
             }
 
             .site-wordmark[data-visible="true"] {
-                opacity: 1;
                 pointer-events: auto;
                 cursor: pointer;
             }
@@ -1037,6 +1056,7 @@ const wordmarkFlipDelay = (i: number) =>
                 .projects-back,
                 .projects-shelf,
                 .site-wordmark,
+                .site-wordmark-letter,
                 .section-nav,
                 .section-nav-section,
                 .section-nav-item,
@@ -1048,7 +1068,15 @@ const wordmarkFlipDelay = (i: number) =>
             }
         </style>
     </head>
-    <body>
+    <body data-intro>
+        <!-- The intro plays on a tab's first visit and on a reload, but not on coming back to the page, nor when the browser
+             itself reloads a tab it had put away while idle. -->
+        <script is:inline>
+            try {
+                const reloaded = performance.getEntriesByType("navigation")[0]?.type === "reload" && !document.wasDiscarded;
+                if (sessionStorage.getItem("intro-played") && !reloaded) document.body.removeAttribute("data-intro");
+            } catch {}
+        </script>
         <div class="band-staging">
             <BandContent />
         </div>
@@ -1057,6 +1085,11 @@ const wordmarkFlipDelay = (i: number) =>
             aria-label="Downward conical helix rectangular prism"
         ></canvas>
         <canvas id="helix-front-canvas" aria-hidden="true"></canvas>
+        <!-- The intro: the spiral fading in, in dots on black, which then opens onto the site (intro-dots.ts). -->
+        <canvas id="intro-dots" class="intro-dots" aria-hidden="true"></canvas>
+        <script>
+            import "../scripts/intro-dots";
+        </script>
         <div id="ending-contact" class="ending-contact" inert>
             <div class="ending-contact-row">
                 <p class="ending-contact-title">

@@ -22,7 +22,7 @@ const MORPH = {
 	shrinkStartMs: 830, // Overlap shrink with the dot morph so the full banner doesn't linger
 	durationMs: 850,
 	revealHeadlineAt: 0.22, // Start dot-matrix slide-in as the card edge sweeps across the headline
-	revealChromeAt: 0.5, // Start the corner wordmark & section nav fade halfway through the shrink
+	revealChromeAt: 0.5, // Start the section nav's fade halfway through the shrink
 } as const;
 
 const SCROLL_EXTEND = {
@@ -336,6 +336,16 @@ function buildMorphOverlayGeometry(
 	return geometry;
 }
 
+/** The banner and its letters as they stand, in ribbon px; the letters as solid upright bars (x0, y0, x1, y1 each). */
+export interface WordmarkShape {
+	card: { x: number; y: number; w: number; h: number };
+	/** With the middle of each. */
+	letters: { x: number; y: number; bars: number[] }[];
+}
+
+/** The size of the pieces `shape` cuts the letters into, in full-size wordmark px. */
+const SHAPE_STEP = { x: 4, y: 2 } as const;
+
 export class WordmarkWaveOverlay {
 	readonly mesh: THREE.Mesh;
 	readonly readyPromise: Promise<void>;
@@ -357,6 +367,8 @@ export class WordmarkWaveOverlay {
 	private scrollTravel = 0;
 	private introColorDone = false;
 	private morphDone = false;
+	/** Keeps the banner full, white and still, before its opening, for as long as it is set. */
+	holdOpening = false;
 	private revealFired = false;
 	private midwayFired = false;
 	private doneFired = false;
@@ -667,6 +679,48 @@ export class WordmarkWaveOverlay {
 		edges[last + 1] = poses[last].x + halfWidthAt(last) + 4;
 	}
 
+	/** For the intro's wireframe to draw. */
+	shape(): WordmarkShape {
+		const u = this.material.uniforms;
+		const cardWidth = u.uCardWidth.value as number;
+		const scale = (u.uWordmarkWidth.value as number) / MORPH.startWordmarkWidth;
+		const toX = (x: number) => MORPH.left + (u.uWordmarkCenterX.value as number) + x * scale;
+		const toY = (y: number) => MORPH.top + MORPH.height / 2 + y * scale;
+
+		const canvas = document.createElement('canvas');
+		canvas.width = WAVE_CANVAS.width / SHAPE_STEP.x;
+		canvas.height = WAVE_CANVAS.height / SHAPE_STEP.y;
+		const ctx = canvas.getContext('2d', { willReadFrequently: true });
+		const letters: WordmarkShape['letters'] = this.letterCenters.map((x) => ({
+			x: toX(x),
+			y: toY(this.waveOffsetAt(x)),
+			bars: [],
+		}));
+		if (ctx) {
+			ctx.drawImage(this.texture.image as HTMLCanvasElement, 0, 0, canvas.width, canvas.height);
+			const { data } = ctx.getImageData(0, 0, canvas.width, canvas.height);
+			const inked = (col: number, row: number) => row < canvas.height && data[(row * canvas.width + col) * 4 + 3] > 127;
+			for (let col = 0; col < canvas.width; col++) {
+				const x = (col + 0.5) * SHAPE_STEP.x - WAVE_CANVAS.width / 2;
+				const letter = letters[this.letterEdges.findLastIndex((edge) => x >= edge)];
+				if (!letter) continue;
+				const wave = this.waveOffsetAt(x) - WAVE_CANVAS.height / 2;
+				for (let row = 0, from = -1; row <= canvas.height; row++) {
+					if (inked(col, row)) {
+						if (from < 0) from = row;
+					} else if (from >= 0) {
+						letter.bars.push(
+							toX(x - SHAPE_STEP.x / 2), toY(from * SHAPE_STEP.y + wave),
+							toX(x + SHAPE_STEP.x / 2), toY(row * SHAPE_STEP.y + wave),
+						);
+						from = -1;
+					}
+				}
+			}
+		}
+		return { card: { x: MORPH.left, y: MORPH.top, w: cardWidth, h: MORPH.height }, letters };
+	}
+
 	get cardRightPx(): number {
 		return MORPH.left + (this.material.uniforms.uCardWidth.value as number);
 	}
@@ -845,7 +899,9 @@ export class WordmarkWaveOverlay {
 		// 1. Two-stage intro:
 		//    (a) Full-width white banner dot-morphs to red/pink C2 (PALETTE[0] -> PALETTE[1])
 		//    (b) Red banner then scales down from 1689px -> 656px, revealing the headline & scroll hint
-		if (!this.morphDone) {
+		if (!this.morphDone && this.holdOpening) {
+			this.lastMorphNow = -Infinity;
+		} else if (!this.morphDone) {
 			const dt =
 				this.lastMorphNow >= 0
 					? Math.min(Math.max(0, now - this.lastMorphNow), 33)
@@ -974,7 +1030,7 @@ export class WordmarkWaveOverlay {
 		if (this.updateLetters(now)) dirty = true;
 
 		// 3. Ambient 30fps wave morph (clamped dt so pausing/scrolling never snaps)
-		if (!visible) {
+		if (!visible || this.holdOpening) {
 			this.lastWaveRenderTime = -Infinity;
 			return dirty;
 		}
