@@ -93,6 +93,8 @@ const PH7_BLOCK_SCALE_Y = TITLE_BOX.h / (RIBBON_HEIGHT_PX - 2 * TITLE_GRID_TOP);
 // physics as there and DVD1's: pulled after the pointer by a spring (PULL, DAMP), never faster than TOP, coasting back
 // to the drift over COAST_MS once let go. A drag of (dx, dy) shifts them by dx + dy.
 const BLOCK_STRIPES = { tile: 43.5, lit: 22.63, driftPxPerMs: 43.5 / 2500, pull: 0.00012, damp: 0.018, coastMs: 900, top: 0.8 } as const;
+/** The block's first LED column. */
+const TITLE_BLOCK_COL = Math.floor((TITLE_BLOCK.x - TITLE_BOX.x) / TITLE_PITCH_X);
 function stripeLit(x: number, y: number, phase: number) {
 	return THREE.MathUtils.euclideanModulo(x + y - phase, BLOCK_STRIPES.tile) < BLOCK_STRIPES.lit;
 }
@@ -158,6 +160,9 @@ const TITLE_BLOBS: { x: number; y: number; r: number; ax: number; ay: number; wx
 	{ x: 2500, y: 130, r: 75, ax: 70, ay: 50, wx: 0.19, wy: 0.26, p: 2.7 },
 	{ x: 2800, y: 60, r: 70, ax: 80, ay: 45, wx: 0.23, wy: 0.17, p: 4.6 },
 ];
+// The liquid is worked out for thousands of LEDs a repaint, so whatever depends only on a column or a row is kept in tables.
+const LED_X = Float64Array.from({ length: TITLE_DOT_COLS }, (_, col) => TITLE_BOX.x + (col + 0.5) * TITLE_PITCH_X);
+const LED_Y = Float64Array.from({ length: TITLE_DOT_ROWS }, (_, row) => TITLE_GRID_TOP + (row + 0.5) * TITLE_PITCH_Y);
 /** Contour bands per unit of field, and how fast they flow outward (bands a second). */
 const TITLE_BLOB_BANDS = 3.2;
 const TITLE_BLOB_FLOW = 0.35;
@@ -184,6 +189,8 @@ const TITLE_ROW_DOT = TITLE_ROWS.map((_, n) => n * TITLE_ROW_PITCH);
 // Like PH1's headline, scrolling also slides the rows right (LED columns per section px scrolled), each at its own rate
 // so they drift apart a little, on top of their steady slide right.
 const TITLE_ROW_SCROLL = [0.1, 0.14, 0.08, 0.12];
+/** LED columns painted past the ones facing the camera, so scrolling a little needs no repaint. */
+const TITLE_SPARE_COLS = 60;
 
 // Sticky notes. Their contents are laid out for a 144.989px note; Figma now draws them 1.1× that.
 const NOTE_SPEC_SCALE = 1.1;
@@ -516,6 +523,8 @@ function visitTitleLeds(
 	shift: number,
 	scrollCols: readonly number[],
 	visit: (col: number, row: number, n: number, bar: boolean, copy: number, glyphCol: number, fade: number) => void,
+	/** Only these columns, from the first up to the last, and the block. */
+	[colFrom, colTo]: readonly [number, number] = [0, TITLE_DOT_COLS],
 ) {
 	const { glyphs, band, strokeDist, boldMax, fromMiddle } = bake;
 	for (let row = 0; row < TITLE_DOT_ROWS; row++) {
@@ -525,7 +534,9 @@ function visitTitleLeds(
 		const line = TITLE_ROWS[n];
 		const glyphRow = row - TITLE_ROW_DOT[n];
 		const bar = TITLE_BARS[n];
-		for (let col = 0; col < TITLE_DOT_COLS; col++) {
+		for (let col = Math.min(colFrom, TITLE_BLOCK_COL); col < TITLE_DOT_COLS; col++) {
+			// The block is also drawn elsewhere on the ribbon, as PH7's.
+			if (col >= colTo && col < TITLE_BLOCK_COL) col = TITLE_BLOCK_COL;
 			const morph = TITLE_ROW_MORPH[n][col];
 			if (morph >= 1) {
 				const x = TITLE_BOX.x + (col + 0.5) * TITLE_PITCH_X;
@@ -653,8 +664,25 @@ export class Ph6Overlay {
 	private blockClock = 0;
 	/** Seconds the bars' blobs have drifted for. */
 	private titleTime = 0;
+	/** How far (section px) either side of the front of the coil the ribbon faces outward toward the camera. */
+	private facingReachPx = Infinity;
+	/** The LED columns last painted; those round the back of the coil are left out. */
+	private titlePaintedCols: readonly [number, number] = [0, TITLE_DOT_COLS];
 	private blobs: { x: number; y: number; rr: number }[] = [];
-	private blobsAt = NaN;
+	/** The liquid's per-column and per-row parts (see `stepLiquid`), and the drift time they are for. */
+	private liquidAt = NaN;
+	private readonly liquid = {
+		rowWave: new Float64Array(TITLE_DOT_ROWS),
+		colLift: new Float64Array(TITLE_DOT_COLS),
+		colSin: new Float64Array(TITLE_DOT_COLS),
+		colCos: new Float64Array(TITLE_DOT_COLS),
+		rowSin: LED_Y.map((y) => Math.sin(y * 0.021)),
+		rowCos: LED_Y.map((y) => Math.cos(y * 0.021)),
+		dither: Float64Array.from(
+			{ length: TITLE_DOT_COLS * TITLE_DOT_ROWS },
+			(_, i) => (cellHash(i % TITLE_DOT_COLS, Math.floor(i / TITLE_DOT_COLS), 1) - 0.5) * TITLE_BLOB_DITHER,
+		),
+	};
 	/** How far the title rows have slid right, in LED columns, within one period: whole columns, and the time toward the next. */
 	private titleShift = 0;
 	private titleClock = 0;
@@ -763,6 +791,19 @@ export class Ph6Overlay {
 		this.titleScrollPx = px;
 	}
 
+	/** Tell the overlay how much of the strip faces the camera, in section px either side of the front of the coil. */
+	setFacingReach(px: number) {
+		this.facingReachPx = this.reducedMotion ? Infinity : px;
+	}
+
+	/** The LED columns that may face the camera now. */
+	private facingCols(): [number, number] {
+		if (this.facingReachPx === Infinity) return [0, TITLE_DOT_COLS];
+		const front = PH5_SECTION_PX.width / 2 + (this.forwardIsRight ? this.titleScrollPx : -this.titleScrollPx) - TITLE_BOX.x;
+		const col = (px: number) => THREE.MathUtils.clamp(Math.round(px / TITLE_PITCH_X), 0, TITLE_DOT_COLS);
+		return [col(front - this.facingReachPx), col(front + this.facingReachPx)];
+	}
+
 	/** Tell the overlay how far the scroll is past the middle of the album's stretch (section px), for the parallax. */
 	setAlbumScroll(px: number) {
 		this.titleMediaScrollPx = px;
@@ -821,7 +862,9 @@ export class Ph6Overlay {
 			}
 			this.titleClock += dt * TITLE_DOT_COLS_PER_SEC;
 			const scrolled = TITLE_ROW_SCROLL.some((rate, n) => Math.round(this.titleScrollPx * rate) !== this.titleScrollCols[n]);
-			if (this.titleClock >= 1 || scrolled || mixChanged) {
+			const [from, to] = this.facingCols();
+			const uncovered = from < this.titlePaintedCols[0] || to > this.titlePaintedCols[1];
+			if (this.titleClock >= 1 || scrolled || mixChanged || uncovered) {
 				this.titleShift = (this.titleShift + Math.floor(this.titleClock)) % TITLE_PERIOD_DOTS;
 				this.titleClock %= 1;
 				this.titleScrollCols = TITLE_ROW_SCROLL.map((rate) => Math.round(this.titleScrollPx * rate));
@@ -1086,6 +1129,8 @@ export class Ph6Overlay {
 	private paintTitle() {
 		const { leds, texture } = this.title;
 		leds.fill(0);
+		const [from, to] = this.facingCols();
+		this.titlePaintedCols = [Math.max(0, from - TITLE_SPARE_COLS), Math.min(TITLE_DOT_COLS, to + TITLE_SPARE_COLS)];
 		const bake = this.titleBake;
 		if (bake) {
 			visitTitleLeds(bake, this.titleShift, this.titleScrollCols, (col, row, n, bar, copy, glyphCol, fade) => {
@@ -1123,7 +1168,7 @@ export class Ph6Overlay {
 				leds[i + 1] = g;
 				leds[i + 2] = b;
 				leds[i + 3] = 255 * fade;
-			});
+			}, this.titlePaintedCols);
 		}
 		texture.needsUpdate = true;
 	}
@@ -1285,37 +1330,41 @@ export class Ph6Overlay {
 		this.titleMediaPixels = ctx.getImageData(0, 0, TITLE_MEDIA_COLS, TITLE_MEDIA_ROWS).data;
 	}
 
-	/** Where the liquid's blobs are right now, worked out once per repaint rather than for every LED. */
-	private blobsNow() {
-		if (this.blobsAt !== this.titleTime) {
-			this.blobsAt = this.titleTime;
-			const t = this.titleTime;
-			this.blobs = TITLE_BLOBS.map((blob) => ({
-				x: blob.x + blob.ax * Math.sin(t * blob.wx + blob.p),
-				y: blob.y + blob.ay * Math.sin(t * blob.wy + blob.p * 1.7),
-				rr: blob.r * blob.r,
-			}));
+	/** Everything about the liquid that is shared between LEDs, worked out once per repaint. */
+	private stepLiquid() {
+		const t = this.titleTime;
+		this.liquidAt = t;
+		this.blobs = TITLE_BLOBS.map((blob) => ({
+			x: blob.x + blob.ax * Math.sin(t * blob.wx + blob.p),
+			y: blob.y + blob.ay * Math.sin(t * blob.wy + blob.p * 1.7),
+			rr: blob.r * blob.r,
+		}));
+		const { rowWave, colLift, colSin, colCos } = this.liquid;
+		for (let row = 0; row < TITLE_DOT_ROWS; row++) rowWave[row] = 14 * Math.sin(LED_Y[row] * 0.07 + t * 1.3);
+		for (let col = 0; col < TITLE_DOT_COLS; col++) {
+			colLift[col] = 10 * Math.sin(LED_X[col] * 0.035 - t * 1.1);
+			colSin[col] = 9 * Math.sin(LED_X[col] * 0.021 - t * 0.8);
+			colCos[col] = 9 * Math.cos(LED_X[col] * 0.021 - t * 0.8);
 		}
-		return this.blobs;
 	}
 
 	/** Which of peach (0), pink (1) or blue (2) the bars' liquid shows at an LED right now. */
 	private blobColor(col: number, row: number): 0 | 1 | 2 {
 		const t = this.titleTime;
-		let x = TITLE_BOX.x + (col + 0.5) * TITLE_PITCH_X;
-		let y = TITLE_GRID_TOP + (row + 0.5) * TITLE_PITCH_Y;
-		// Ripple the plane so the bands wobble like liquid rather than holding round.
-		const wx = 14 * Math.sin(y * 0.07 + t * 1.3) + 9 * Math.sin((x + y) * 0.021 - t * 0.8);
-		y += 10 * Math.sin(x * 0.035 - t * 1.1);
-		x += wx;
+		if (this.liquidAt !== t) this.stepLiquid();
+		const { rowWave, colLift, colSin, colCos, rowSin, rowCos, dither } = this.liquid;
+		// Ripple the plane so the bands wobble like liquid rather than holding round: 9 sin((x + y) 0.021 - 0.8t), split
+		// into its column and row parts, plus the row's own wave.
+		const x = LED_X[col] + rowWave[row] + colSin[col] * rowCos[row] + colCos[col] * rowSin[row];
+		const y = LED_Y[row] + colLift[col];
 		let field = 0.25 * Math.sin(x * 0.025 - t * 0.9);
-		for (const blob of this.blobsNow()) {
-			const dx = x - blob.x;
-			const dy = y - blob.y;
-			field += blob.rr / (dx * dx + dy * dy + blob.rr);
+		for (const { x: blobX, y: blobY, rr } of this.blobs) {
+			const dx = x - blobX;
+			const dy = y - blobY;
+			field += rr / (dx * dx + dy * dy + rr);
 		}
-		const level = field * TITLE_BLOB_BANDS - t * TITLE_BLOB_FLOW + (cellHash(col, row, 1) - 0.5) * TITLE_BLOB_DITHER;
-		return THREE.MathUtils.euclideanModulo(Math.floor(level), 3) as 0 | 1 | 2;
+		const level = Math.floor(field * TITLE_BLOB_BANDS - t * TITLE_BLOB_FLOW + dither[row * TITLE_DOT_COLS + col]);
+		return (((level % 3) + 3) % 3) as 0 | 1 | 2;
 	}
 
 	/** Where a point of the section lands on the ribbon face, `depth` world units off it. */

@@ -65,14 +65,9 @@ const SLIDE_PX = COLUMN_H + COLUMN_GAP;
 const easeInOut = (t: number) => t * t * (3 - 2 * t);
 const wrap = (n: number) => ((n % COLUMN_COUNT) + COLUMN_COUNT) % COLUMN_COUNT;
 
-function roundedRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {
-	const radius = Math.min(r, w / 2, h / 2);
-	ctx.beginPath();
-	ctx.roundRect(x, y, w, h, radius);
-}
-
 export class Ph4Overlay {
 	readonly mesh: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
+	/** Every project's thumbnail, cropped to a tile, side by side. The shader slides and rounds them, so it is only drawn as they load. */
 	private readonly canvas = document.createElement('canvas');
 	private readonly ctx: CanvasRenderingContext2D;
 	private readonly texture: THREE.CanvasTexture;
@@ -85,7 +80,7 @@ export class Ph4Overlay {
 		const image = new Image();
 		image.onload = () => {
 			if (this.disposed) return;
-			this.paint();
+			this.paintThumbnails();
 			this.requestRender();
 		};
 		image.src = thumbnail;
@@ -112,6 +107,7 @@ export class Ph4Overlay {
 	private readonly columns: Column[] = Array.from({ length: COLUMN_COUNT }, (_, i) => ({
 		tile: { project: i % PLACEHOLDER_PROJECTS.length }, leaving: null, startMs: 0, settle: null, hoveredMs: -Infinity,
 	}));
+	private readonly columnUniforms = Array.from({ length: COLUMN_COUNT }, () => new THREE.Vector4());
 	/** Swaps started so far; the next one is for column `swaps % 5`. */
 	private swaps = 1;
 	/** When the next column swap is due. */
@@ -131,8 +127,8 @@ export class Ph4Overlay {
 		this.radialThickness = radialThickness;
 		this.faceHeight = faceHeight;
 		const { width } = PH4_SECTION_PX;
-		this.canvas.width = width * TEXTURE_SCALE;
-		this.canvas.height = RIBBON_HEIGHT_PX * TEXTURE_SCALE;
+		this.canvas.width = PLACEHOLDER_PROJECTS.length * COLUMN_W * TEXTURE_SCALE;
+		this.canvas.height = COLUMN_H * TEXTURE_SCALE;
 		this.ctx = this.canvas.getContext('2d')!;
 		this.texture = new THREE.CanvasTexture(this.canvas);
 		this.texture.minFilter = THREE.LinearFilter;
@@ -149,20 +145,45 @@ export class Ph4Overlay {
 			`,
 			fragmentShader: /* glsl */ `
 				uniform sampler2D uMap;
+				uniform vec4 uColumns[${COLUMN_COUNT}]; // its tile's project and top (px), then the leaving tile's (project -1 for none)
 				varying vec2 vUv;
+				const vec2 TILE = vec2(${COLUMN_W.toFixed(1)}, ${COLUMN_H.toFixed(1)});
+				const float RADIUS = ${CARD_RADIUS.toFixed(1)};
+				const float SCALE = ${TEXTURE_SCALE.toFixed(1)};
+
+				// Draws a project's tile over the colour so far; p is in px from the tile's top left.
+				vec3 tileOver(vec3 under, vec2 p, float project) {
+					if (project < 0.0) return under;
+					vec2 corner = abs(p - TILE * 0.5) - (TILE * 0.5 - RADIUS);
+					float outside = length(max(corner, 0.0)) + min(max(corner.x, corner.y), 0.0) - RADIUS;
+					vec2 inside = clamp(p, vec2(0.5 / SCALE), TILE - 0.5 / SCALE);
+					vec3 image = texture2D(uMap, vec2((project * TILE.x + inside.x) / (TILE.x * ${PLACEHOLDER_PROJECTS.length.toFixed(1)}), 1.0 - inside.y / TILE.y)).rgb;
+					return mix(under, image, clamp(0.5 - outside * SCALE, 0.0, 1.0));
+				}
 				${PROJECT_MOSAIC_MASKS_GLSL}
 				void main() {
 					if (projectMosaicCoverage(gl_FragCoord.xy) > 0.5) discard;
-					gl_FragColor = vec4(texture2D(uMap, vUv).rgb, 1.0);
+					vec2 p = vec2(vUv.x * ${PH4_SECTION_PX.width.toFixed(1)} - ${PH4_LEADING_GAP.toFixed(1)}, (1.0 - vUv.y) * ${RIBBON_HEIGHT_PX.toFixed(1)});
+					vec3 color = vec3(0.0);
+					// Figma "clip bound" 70:9445: tiles sliding in or out are cut off at the edge of the content area.
+					if (p.y > ${COLUMN_TOP.toFixed(1)} && p.y < ${(COLUMN_TOP + COLUMN_H).toFixed(1)}) {
+						int slot = clamp(int(floor(p.x / ${COLUMN_PITCH.toFixed(1)})), 0, ${COLUMN_COUNT - 1});
+						p.x -= float(slot) * ${COLUMN_PITCH.toFixed(1)};
+						vec4 column = uColumns[slot];
+						color = tileOver(color, vec2(p.x, p.y - column.y), column.x);
+						color = tileOver(color, vec2(p.x, p.y - column.w), column.z);
+					}
+					gl_FragColor = vec4(color, 1.0);
 				}
 			`,
-			uniforms: { uMap: { value: this.texture }, ...maskUniforms },
+			uniforms: { uMap: { value: this.texture }, uColumns: { value: this.columnUniforms }, ...maskUniforms },
 			polygonOffset: true,
 			polygonOffsetFactor: 1,
 			polygonOffsetUnits: 1,
 		});
 		this.mesh = new THREE.Mesh(geometry, material);
-		this.paint();
+		this.paintThumbnails();
+		this.placeTiles();
 	}
 
 	private mediaFor(project: number): PortalMedia {
@@ -173,16 +194,6 @@ export class Ph4Overlay {
 	private slideProgress({ leaving, startMs, settle }: Column) {
 		if (!leaving) return 1;
 		return settle ? settle.open : easeInOut(THREE.MathUtils.clamp((this.timeMs - startMs) / SLIDE_MS, 0, 1));
-	}
-
-	/** Tiles of a column as drawn now: the incoming one, plus the outgoing one while it is still sliding out. */
-	private drawnTiles(slot: number) {
-		const column = this.columns[slot];
-		// The column moves as one sheet, so every gap stays constant.
-		const progress = this.slideProgress(column);
-		const drawn = [{ tile: column.tile, y: COLUMN_TOP + (1 - progress) * SLIDE_PX }];
-		if (column.leaving) drawn.push({ tile: column.leaving, y: COLUMN_TOP - progress * SLIDE_PX });
-		return drawn;
 	}
 
 	/** Holds a column under the pointer. If it is mid-swap, it settles on `tile` from where it is, at the speed it has. */
@@ -203,44 +214,38 @@ export class Ph4Overlay {
 		return this.columns.findIndex(({ tile, leaving }) => tile === key || leaving === key);
 	}
 
-	private paint() {
+	private paintThumbnails() {
 		const { ctx } = this;
-		const { width } = PH4_SECTION_PX;
+		const [w, h] = [COLUMN_W, COLUMN_H];
 		ctx.setTransform(TEXTURE_SCALE, 0, 0, TEXTURE_SCALE, 0, 0);
-		ctx.fillStyle = '#000';
-		ctx.fillRect(0, 0, width, RIBBON_HEIGHT_PX);
-
-		// Figma "clip bound" 70:9445: tiles sliding in or out are cut off at the edge of the content area.
-		ctx.save();
-		ctx.beginPath();
-		ctx.rect(PH4_LEADING_GAP, COLUMN_TOP, width - 2 * PH4_LEADING_GAP, COLUMN_H);
-		ctx.clip();
-		for (let slot = 0; slot < COLUMN_COUNT; slot++) {
-			const [x, , w, h] = slotRect(slot);
-			for (const { tile, y } of this.drawnTiles(slot)) {
-				const image = this.thumbnails[tile.project];
-				if (y >= COLUMN_TOP + COLUMN_H || y + h <= COLUMN_TOP) continue;
-				ctx.fillStyle = TILE_FILL;
-				roundedRect(ctx, x, y, w, h, CARD_RADIUS);
-				ctx.fill();
-				if (image.naturalWidth > 0) {
-					const scale = Math.max(w / image.naturalWidth, h / image.naturalHeight);
-					const sw = w / scale;
-					const sh = h / scale;
-					const focusY = PLACEHOLDER_PROJECTS[tile.project].focusY * image.naturalHeight;
-					const sy = THREE.MathUtils.clamp(focusY - sh / 2, 0, image.naturalHeight - sh);
-					ctx.save();
-					ctx.clip();
-					ctx.drawImage(image, (image.naturalWidth - sw) / 2, sy, sw, sh, x, y, w, h);
-					ctx.restore();
-				}
-			}
-		}
-		ctx.restore();
+		ctx.fillStyle = TILE_FILL;
+		ctx.fillRect(0, 0, PLACEHOLDER_PROJECTS.length * w, h);
+		this.thumbnails.forEach((image, i) => {
+			if (!image.naturalWidth) return;
+			const scale = Math.max(w / image.naturalWidth, h / image.naturalHeight);
+			const sw = w / scale;
+			const sh = h / scale;
+			const focusY = PLACEHOLDER_PROJECTS[i].focusY * image.naturalHeight;
+			const sy = THREE.MathUtils.clamp(focusY - sh / 2, 0, image.naturalHeight - sh);
+			ctx.drawImage(image, (image.naturalWidth - sw) / 2, sy, sw, sh, i * w, 0, w, h);
+		});
 		this.texture.needsUpdate = true;
 	}
 
-	/** Advances the column swaps, repainting only while one moves; true if it repainted. */
+	/** Puts each column's tile, and the one sliding out ahead of it, where they are now. The column moves as one sheet, so every gap stays constant. */
+	private placeTiles() {
+		this.columns.forEach((column, slot) => {
+			const progress = this.slideProgress(column);
+			this.columnUniforms[slot].set(
+				column.tile.project,
+				COLUMN_TOP + (1 - progress) * SLIDE_PX,
+				column.leaving?.project ?? -1,
+				COLUMN_TOP - progress * SLIDE_PX,
+			);
+		});
+	}
+
+	/** Advances the column swaps; true while one moves. */
 	update(dt: number): boolean {
 		this.timeMs += dt * 1000;
 		if (this.hoveredSlot !== null) this.columns[this.hoveredSlot].hoveredMs = this.timeMs;
@@ -255,10 +260,10 @@ export class Ph4Overlay {
 				this.nextSwapMs = this.timeMs + STEP_MS;
 			}
 		}
-		let repaint = false;
+		let moved = false;
 		for (const column of this.columns) {
 			if (!column.leaving) continue;
-			repaint = true;
+			moved = true;
 			const { settle } = column;
 			if (settle) stepPortalSpring(settle, settle.to === 1, dt, false);
 			if (settle ? settle.open !== settle.to : this.timeMs - column.startMs < SLIDE_MS) continue;
@@ -267,8 +272,8 @@ export class Ph4Overlay {
 			column.leaving = null;
 			column.settle = null;
 		}
-		if (repaint) this.paint();
-		return repaint;
+		if (moved) this.placeTiles();
+		return moved;
 	}
 
 	private pick(clientX: number, clientY: number, canvas: HTMLCanvasElement, camera: THREE.Camera, occluders: THREE.Object3D[]) {

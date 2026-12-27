@@ -44,6 +44,7 @@ import { PH4_FOOTER_PX, Ph4FooterOverlay } from './ph4-footer';
 import { ProjectTooltip } from './project-tooltip';
 import { TextTooltip } from './tooltip';
 import { Ph4Portal } from './ph4-portal';
+import { FramePacer } from './frame-pacer';
 import { DVD2_HOLES_GLSL, DVD2_FADE_PX, DVD2_SECTION_PX, Dvd2FlipDotsOverlay } from './dvd2-flipdots';
 import { PH5_INTRO_WIDTH_PX, PH5_SECTION_PX, PH8_FRAME, Ph5Overlay, Ph8Overlay } from './ph5';
 import { PH6_ALBUM_FOCUS_PX, Ph6Overlay } from './ph6';
@@ -76,13 +77,15 @@ const COIL_CONFIG: HelixConfig = {
 };
 
 const EDGE_WIDTH = 2;
-/** The coil draws at most this often (ms), and less often while another app has focus so the tab doesn't hog the GPU. */
-const FRAME_MS = 1000 / 60;
-const UNFOCUSED_FRAME_MS = 1000 / 30;
 /** Most device pixels the coil renders; a bigger window renders below its devicePixelRatio and is scaled up. */
 const MAX_RENDER_PIXELS = 5_000_000;
-const renderPixelRatio = (width: number, height: number) =>
-	Math.min(window.devicePixelRatio || 1, 2, Math.sqrt(MAX_RENDER_PIXELS / Math.max(1, width * height)));
+/** However slow the machine, no fewer device pixels per CSS pixel than this. */
+const MIN_PIXEL_RATIO = 0.75;
+/** `scale` is the frame pacer's share of the full resolution. */
+const renderPixelRatio = (width: number, height: number, scale = 1) => {
+	const full = Math.min(window.devicePixelRatio || 1, 2, Math.sqrt(MAX_RENDER_PIXELS / Math.max(1, width * height)));
+	return Math.min(full, Math.max(MIN_PIXEL_RATIO, full * scale));
+};
 
 const CAMERA_CONFIG = {
 	perspective: 0.4,
@@ -2234,11 +2237,19 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 	const pitchPerRad =
 		COIL_CONFIG.height / (Math.PI * 2 * Math.max(0.5, COIL_CONFIG.turns));
 
+	let renderScale = 1;
+	const pacer = new FramePacer((scale) => {
+		renderScale = scale;
+		const { width, height } = getViewportSize();
+		renderer.setPixelRatio(renderPixelRatio(width, height, scale));
+		placeEndingLabel();
+		needsRender = true;
+	});
 	const onResize = () => {
 		const { width, height } = getViewportSize();
 		camera.aspect = width / height;
 		camera.updateProjectionMatrix();
-		renderer.setPixelRatio(renderPixelRatio(width, height));
+		renderer.setPixelRatio(renderPixelRatio(width, height, renderScale));
 		renderer.setSize(width, height, false);
 		edgeMaterial.resolution.set(width, height);
 		setCameraSpherical(
@@ -2574,6 +2585,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			if (rafId !== null) cancelAnimationFrame(rafId);
 			rafId = null;
 			lastFrameTime = null;
+			pacer.pause();
 		} else {
 			requestRender();
 		}
@@ -2998,8 +3010,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 	function animate(now: number) {
 		rafId = null;
 		// Everything steps by elapsed time, so skipping frames only lowers the frame rate, not the motion.
-		const frameMs = document.hasFocus() ? FRAME_MS : UNFOCUSED_FRAME_MS;
-		if (lastFrameTime !== null && now - lastFrameTime < frameMs - 1) {
+		if (!pacer.tick(now, document.hasFocus(), introPhase === 'done' && siteLoaded)) {
 			scheduleFrame();
 			return;
 		}
@@ -3134,6 +3145,8 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		ph6.setOnScreen(ph5OnScreen);
 		ph6.setAlbumFocus(currentScrollAngle >= ph6AlbumFocusAngles[0] && currentScrollAngle <= ph6AlbumFocusAngles[1]);
 		ph6.setScroll((currentScrollAngle - ph5CenterAngle) * RIBBON_PX_PER_RAD);
+		// Turned by hand, as on the All Projects page, the coil can show any of it.
+		ph6.setFacingReach(coilAway() ? Infinity : (Math.PI / 2) * RIBBON_PX_PER_RAD);
 		ph6.setAlbumScroll((currentScrollAngle - (ph6AlbumFocusAngles[0] + ph6AlbumFocusAngles[1]) / 2) * RIBBON_PX_PER_RAD);
 		ph6.setWind(scrollRadPerSec);
 		ph6.setDvd3Mix(THREE.MathUtils.smoothstep(currentScrollAngle, dvd3Span.start, dvd3RecolorEnd));
@@ -3495,6 +3508,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		);
 		if (coveredByIntro()) {
 			lastFrameTime = null;
+			pacer.pause();
 		} else if (
 			inMotion ||
 			ph6.isAnimating ||
@@ -3517,6 +3531,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			scheduleFrame();
 		} else {
 			lastFrameTime = null;
+			pacer.pause();
 		}
 	}
 	scheduleFrame();
