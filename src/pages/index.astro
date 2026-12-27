@@ -99,7 +99,7 @@ const WORDMARK_LETTERS = [
     const x = Math.min(...xs);
     return { d, x, width: Math.max(...xs) - x };
 });
-// When each letter starts its flip, both flipping in and on hover: the sweep rushes off and settles into the last letter.
+// When each letter starts flipping in: the sweep rushes off and settles into the last letter.
 const WORDMARK_SWEEP_MS = 850;
 // easeOutQuart (1 - (1 - t)^4) turned around: when the sweep, crossing the whole word, reaches each letter's near edge.
 // The last letter starts about 400ms in.
@@ -722,27 +722,13 @@ const preloadArrow = (i: number) =>
                 top: 0;
                 overflow: visible;
                 /* Edge-on, so unseen, until the wordmark flips in: a quarter turn the same way as the hover flip, swept
-                   across the letters by the same delays. */
+                   across the letters from the left. */
                 transform: perspective(120px) rotateX(-90deg);
                 transition: transform 560ms cubic-bezier(0.3, 0.05, 0.15, 1) var(--flip-delay);
             }
 
             .site-wordmark[data-visible="true"] .site-wordmark-letter {
                 transform: perspective(120px) rotateX(0deg);
-            }
-
-            .site-wordmark[data-flipping="true"] .site-wordmark-letter {
-                animation: site-wordmark-flip 560ms cubic-bezier(0.3, 0.05, 0.15, 1) var(--flip-delay) both;
-            }
-
-            /* A full turn, so each letter lands the right way up. */
-            @keyframes site-wordmark-flip {
-                from {
-                    transform: perspective(120px) rotateX(0deg);
-                }
-                to {
-                    transform: perspective(120px) rotateX(360deg);
-                }
             }
 
             .site-wordmark[data-visible="true"] {
