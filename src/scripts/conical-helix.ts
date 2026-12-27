@@ -2636,6 +2636,8 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 	let stripesVisible = false;
 	let dvd2Visible = false;
 	let flipDotsVisible = false;
+	/** Shown on any turn of the coil, not just the front one. */
+	let flipDotsFacing = false;
 	let ph5OnScreen = false;
 	let ph7Visible = false;
 	let ph8Visible = false;
@@ -3085,6 +3087,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 				Math.abs(dvd2Azimuth) < Math.PI / 2 + PH4_SECTION_PX.width / 2 / RIBBON_PX_PER_RAD;
 			// The reveal plays once the dots' middle turns toward the camera, but they only rearm once every dot has
 			// turned out of sight: rearming parks the discs flat, which would show as a snap while any are on screen.
+			flipDotsFacing = facesCamera(flipDots.mesh);
 			const flipDotsInFrustum = frustum.intersectsObject(flipDots.mesh);
 			const flipDotsFromFront = Math.abs(currentScrollAngle - flipDotsCenterAngle);
 			if (!flipDotsVisible && flipDotsInFrustum && flipDotsFromFront < Math.PI / 2) {
@@ -3094,8 +3097,10 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 				flipDotsVisible = false;
 				if (currentScrollAngle < flipDotsCenterAngle) flipDots.rearm();
 			}
+			// It also plays while seen from the turn above or below, where the album stays hidden (see `setAlbumFocus`).
 			ph5OnScreen = frustum.intersectsObject(ph5.mesh)
-				&& Math.abs(currentScrollAngle - ph5CenterAngle) < Math.PI / 2 + PH5_SECTION_PX.width / 2 / RIBBON_PX_PER_RAD;
+				&& (Math.abs(currentScrollAngle - ph5CenterAngle) < Math.PI / 2 + PH5_SECTION_PX.width / 2 / RIBBON_PX_PER_RAD
+					|| (!coilAway() && facesCamera(ph5.mesh)));
 			// PH6's striped block borrows DVD3's drifting colors, so they run while either is on screen.
 			dvd3Visible = ph5OnScreen || facesCamera(dvd3);
 			// On a coil turn above or below, PH7 and PH8 just rest in place while they face the camera (rearming, out of
@@ -3138,14 +3143,15 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			// Seen from another turn of the coil, the wall's slides are just background motion.
 			if (Math.abs(currentScrollAngle - dvd2CenterAngle) < Math.PI / 2) transitioning = true;
 		}
-		flipDots.setLooping(flipDotsVisible);
+		// The chevrons also sweep while the dots are seen from the turn above or below.
+		flipDots.setLooping(flipDotsVisible || flipDotsFacing);
 		flipDots.setBlackout((currentScrollAngle - flipDotsBlackoutStartAngle) / flipDotsBlackoutSpan);
 		if (flipDots.update()) needsRender = true;
 		ph6.setOnScreen(ph5OnScreen);
 		ph6.setAlbumFocus(currentScrollAngle >= ph6AlbumFocusAngles[0] && currentScrollAngle <= ph6AlbumFocusAngles[1]);
 		ph6.setScroll((currentScrollAngle - ph5CenterAngle) * RIBBON_PX_PER_RAD);
 		// Turned by hand, as on the All Projects page, the coil can show any of it.
-		ph6.setFacingReach(coilAway() ? Infinity : (Math.PI / 2) * RIBBON_PX_PER_RAD);
+		ph6.setFacingReach(coilAway() ? Infinity : (Math.PI / 2) * RIBBON_PX_PER_RAD, fullTurn * RIBBON_PX_PER_RAD);
 		ph6.setAlbumScroll((currentScrollAngle - (ph6AlbumFocusAngles[0] + ph6AlbumFocusAngles[1]) / 2) * RIBBON_PX_PER_RAD);
 		ph6.setWind(scrollRadPerSec);
 		ph6.setDvd3Mix(THREE.MathUtils.smoothstep(currentScrollAngle, dvd3Span.start, dvd3RecolorEnd));

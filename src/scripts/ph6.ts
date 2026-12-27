@@ -666,6 +666,8 @@ export class Ph6Overlay {
 	private titleTime = 0;
 	/** How far (section px) either side of the front of the coil the ribbon faces outward toward the camera. */
 	private facingReachPx = Infinity;
+	/** One turn of the coil, in section px. */
+	private turnPx = Infinity;
 	/** The LED columns last painted; those round the back of the coil are left out. */
 	private titlePaintedCols: readonly [number, number] = [0, TITLE_DOT_COLS];
 	private blobs: { x: number; y: number; rr: number }[] = [];
@@ -791,15 +793,21 @@ export class Ph6Overlay {
 		this.titleScrollPx = px;
 	}
 
-	/** Tell the overlay how much of the strip faces the camera, in section px either side of the front of the coil. */
-	setFacingReach(px: number) {
+	/**
+	 * Tell the overlay how much of the strip faces the camera, in section px either side of the front of the coil, and
+	 * how long one turn is: the turns above and below face the camera too.
+	 */
+	setFacingReach(px: number, turnPx: number) {
 		this.facingReachPx = this.reducedMotion ? Infinity : px;
+		this.turnPx = turnPx;
 	}
 
-	/** The LED columns that may face the camera now. */
+	/** The LED columns that may face the camera now. Off screen the title rests, so all of it is painted once. */
 	private facingCols(): [number, number] {
-		if (this.facingReachPx === Infinity) return [0, TITLE_DOT_COLS];
-		const front = PH5_SECTION_PX.width / 2 + (this.forwardIsRight ? this.titleScrollPx : -this.titleScrollPx) - TITLE_BOX.x;
+		if (this.facingReachPx === Infinity || !this.onScreen) return [0, TITLE_DOT_COLS];
+		const scrolledTo = PH5_SECTION_PX.width / 2 + (this.forwardIsRight ? this.titleScrollPx : -this.titleScrollPx) - TITLE_BOX.x;
+		// The front of whichever turn is nearest the title. It is too short to face the camera on two turns at once.
+		const front = scrolledTo + Math.round((TITLE_BOX.w / 2 - scrolledTo) / this.turnPx) * this.turnPx;
 		const col = (px: number) => THREE.MathUtils.clamp(Math.round(px / TITLE_PITCH_X), 0, TITLE_DOT_COLS);
 		return [col(front - this.facingReachPx), col(front + this.facingReachPx)];
 	}
@@ -874,6 +882,17 @@ export class Ph6Overlay {
 				changed = true;
 			} else if (blockMoved) {
 				this.paintBlock();
+				changed = true;
+			}
+		} else {
+			// Out of sight, a cover still fading out goes at once, so none of it is left when the title next shows.
+			const coverLeft = !this.titleMediaOn && this.titleMediaMix > 0;
+			if (coverLeft) {
+				this.titleMediaMix = 0;
+				this.paintAlbumTitle();
+			}
+			if (coverLeft || this.titlePaintedCols[0] > 0 || this.titlePaintedCols[1] < TITLE_DOT_COLS) {
+				this.paintTitle();
 				changed = true;
 			}
 		}
