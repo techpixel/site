@@ -59,6 +59,8 @@ import { introDots } from './intro-dots';
 import { introMarks } from './intro-marks';
 import { climbLeft, OPEN_AT_MS } from './intro-dots-core';
 import { CaseTransition } from './case-transition';
+import { PencilCoil } from './pencil-coil';
+import { ProjectsPose } from './projects-pose';
 import { OrbitRig, type OrbitBackground, type OrbitSpiral, type OrbitSubject, type OrbitView } from './orbit-rig';
 import { casePath, isCaseId } from '../lib/case-studies';
 
@@ -124,6 +126,8 @@ interface HelixMeshData {
 	segmentCenterY: Float32Array;
 	/** How far along the ribbon each segment starts, in ribbon px. */
 	segmentPx: number[];
+	/** The four corners of its cross-section all the way along, cut wherever a section steps out of it or back in. */
+	spanRings: THREE.Vector3[][][];
 	/** The ribbon with no section stepping out of it, from the top down. */
 	plainRings: { ring: THREE.Vector3[]; sPx: number }[];
 	rings: THREE.Vector3[][];
@@ -639,6 +643,7 @@ function buildConicalHelixData(cfg: HelixConfig): HelixMeshData {
 		centerline,
 		segmentCenterY,
 		segmentPx,
+		spanRings: spans.map((span) => span.rings.map(({ ring }) => ring)),
 		plainRings: collectSpanRings(0, 1, 0, false, false),
 		rings,
 		segmentRings,
@@ -665,9 +670,6 @@ export function mountConicalHelix(canvas: HTMLCanvasElement, onOrbit?: (view: Or
 	renderer.setPixelRatio(renderPixelRatio(initialSize.width, initialSize.height));
 	renderer.setSize(initialSize.width, initialSize.height, false);
 	renderer.setClearColor(0xffffff, 1);
-
-	const frontCanvas = document.getElementById('helix-front-canvas') as HTMLCanvasElement | null;
-	const frontCtx = frontCanvas?.getContext('2d') ?? null;
 
 	const scene = new THREE.Scene();
 	const whiteBg = new THREE.Color(0xffffff);
@@ -893,7 +895,15 @@ export function mountConicalHelix(canvas: HTMLCanvasElement, onOrbit?: (view: Or
 	const helixGroup = new THREE.Group();
 	const orbit = onOrbit ? new OrbitRig(camera, controls, requestRender) : null;
 	if (orbit) scene.add(orbit.coil.add(helixGroup));
-	else scene.add(helixGroup);
+	const projectsPose = new ProjectsPose();
+	if (!orbit) scene.add(projectsPose.coil.add(helixGroup));
+	/** The coil as a pencil drawing, which it turns into beside the All Projects list. */
+	const pencilCoil = orbit ? null : new PencilCoil(data.spanRings, COIL_CONFIG.turns, requestRender);
+	if (pencilCoil) projectsPose.coil.add(pencilCoil.group);
+	/** How far the coil has turned into the drawing, 0-1. */
+	let pencilMix = 0;
+	/** Which drawing of it is showing. */
+	let pencilFrame = 0;
 	const curvedBackground = new CurvedBackground();
 	curvedBackground.syncCamera(camera, controls.target);
 	scene.add(curvedBackground.mesh);
@@ -1328,6 +1338,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement, onOrbit?: (view: Or
 	const projectsShelfEl = document.getElementById('projects-shelf');
 	const projectsShelfContentEl = document.getElementById('projects-shelf-content');
 	const projectsShelfBackEl = document.getElementById('projects-shelf-back');
+	const projectsShelfCoilEl = document.getElementById('projects-shelf-coil');
 	const ph4Footer = moreProjectsLink
 		? new Ph4FooterOverlay(
 			data.outwardSampler,
@@ -1764,7 +1775,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement, onOrbit?: (view: Or
 	const caseTransition = new CaseTransition(canvas, reducedMotion, {
 		onOpen: () => {
 			closeAllProjects();
-			setSpiralGapOpen(false, false);
+			setShelfOpen(false, false);
 			// Nothing but the mask's edge moves, so the coil stops where it is.
 			targetScrollAngle = currentScrollAngle;
 			requestRender();
@@ -1819,7 +1830,14 @@ export function mountConicalHelix(canvas: HTMLCanvasElement, onOrbit?: (view: Or
 		...ph4Portal.maskUniforms.map(projectMaskUniform),
 	];
 	let spiralStretch = 0;
-	let spiralGapOpen = false;
+	/** The All Projects list is open, or opening, with the coil in its place beside it. */
+	let shelfOpen = false;
+	/** How far the page is from the coil alone (0) to the list (1). */
+	let shelfProgress = 0;
+	/** The same for the coil's own move to its place beside the list, which sets off faster. */
+	let shelfCoilProgress = 0;
+	/** The same for its turn, which is a little gentler. */
+	let shelfCoilTurn = 0;
 	/**
 	 * Sets the stretch of wireframe a portal centred at `centerPx` along the ribbon shows: a quarter turn either side of the
 	 * point facing the camera on its own turn. On the right the ribbon has curved out of sight behind its own face by then;
@@ -2035,7 +2053,11 @@ export function mountConicalHelix(canvas: HTMLCanvasElement, onOrbit?: (view: Or
 		if (toClimb === 0) introClimb = null;
 		curvedBackground.renderCells(renderer);
 		camera.position.y += rise;
-		renderer.render(scene, camera);
+		if (pencilCoil && pencilMix > 0) {
+			pencilCoil.render(renderer, scene, camera, [curvedBackground.mesh, staticEdges, silhouetteEdges], pencilMix);
+		} else {
+			renderer.render(scene, camera);
+		}
 		camera.position.y -= rise;
 	};
 
@@ -2322,6 +2344,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement, onOrbit?: (view: Or
 				CAMERA_CONFIG.perspective,
 				CAMERA_CONFIG.offsetY,
 			);
+			if (shelfPosed) Object.assign(restingClip, { near: camera.near, far: camera.far });
 		}
 		if (introPhase !== 'done') sendIntroCamera();
 		camera.updateMatrixWorld();
@@ -2404,14 +2427,20 @@ export function mountConicalHelix(canvas: HTMLCanvasElement, onOrbit?: (view: Or
 		{
 			onAllProjects: () => {
 				if (projectsViewEl) openAllProjects();
-				else setSpiralGapOpen(!spiralGapOpen);
+				else setShelfOpen(!shelfOpen);
 			},
 			beforeJump: () => {
 				closeAllProjects();
-				setSpiralGapOpen(false, false);
+				setShelfOpen(false, false);
 			},
 		},
 	);
+	/** Each Work card fills in as it approaches the camera, or as the coil goes to its place beside the All Projects list. */
+	const syncWorkCards = () => {
+		const morph = (center: number) =>
+			Math.max(shelfProgress, THREE.MathUtils.smoothstep(currentScrollAngle, center - 0.9, center + 0.06));
+		ph3Cards.setMorphs(morph(hackClubNav.angle), morph(purdueHackersNav.angle));
+	};
 	const updateSectionNav = () => sectionNav.update(currentScrollAngle);
 	updateSectionNav();
 	// The corner wordmark is a link home: a plain click scrolls the coil back to the banner like the nav's Home (closing
@@ -2432,7 +2461,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement, onOrbit?: (view: Or
 		}
 		// The All Projects views scroll on their own (Lenis handles the shelf); the coil isn't there to turn.
 		if (allProjectsOpen) return;
-		if (spiralGapOpen) {
+		if (shelfOpen) {
 			scheduleFrame();
 			return;
 		}
@@ -2451,7 +2480,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement, onOrbit?: (view: Or
 			lastWheelTime = performance.now();
 			scrollHint.acknowledgeScroll(lastWheelTime);
 			sectionNav.cancelJump();
-			if (spiralGapTween) spiralGapTween.toAngle = null;
+			if (shelfTween) shelfTween.toAngle = null;
 		}
 		targetScrollAngle = nextAngle;
 		scheduleFrame();
@@ -2595,10 +2624,10 @@ export function mountConicalHelix(canvas: HTMLCanvasElement, onOrbit?: (view: Or
 			const clickArgs = [e.clientX, e.clientY, canvas, camera, occluders] as const;
 			if (e.button === 0 && activeProjectId === null && ph4Footer?.hitTest(...clickArgs)) {
 				if (projectsViewEl) openAllProjects();
-				else setSpiralGapOpen(!spiralGapOpen);
+				else setShelfOpen(!shelfOpen);
 				return;
 			}
-			if (spiralGapOpen || spiralStretch > 1e-3) return;
+			if (shelfOpen || shelfProgress > 0) return;
 			if (
 				(hoveredPortal && portalCovers(hoveredPortal, e.clientX, e.clientY) || ph4Portal.covers(e.clientX, e.clientY) || !socialStickers.handleClick(...clickArgs)) &&
 				!clickProject(e, ...clickArgs) &&
@@ -2723,7 +2752,6 @@ export function mountConicalHelix(canvas: HTMLCanvasElement, onOrbit?: (view: Or
 	/** How far past the point where the coil clears the screen the turn carries on (its ease-out finishes off screen). */
 	const SCREW_OVERSHOOT = 1.04;
 	const easeInOutCubic = (u: number) => u < 0.5 ? 4 * u ** 3 : 1 - (-2 * u + 2) ** 3 / 2;
-	const easeOutCubic = (u: number) => 1 - (1 - u) ** 3;
 	// CSS cubic-bezier(0.32, 0, 0.18, 1): eases off the mark, then spends its back half slowing into place so the coil
 	// glides to rest rather than braking.
 	const easeSettle = (u: number) => {
@@ -2764,27 +2792,15 @@ export function mountConicalHelix(canvas: HTMLCanvasElement, onOrbit?: (view: Or
 	let screwAngle = 0;
 	/** The turn under way: from one angle to another over a duration on its own easing; null when still. */
 	let screwTween: { from: number; to: number; start: number; ms: number; ease: (u: number) => number } | null = null;
-	const coilAway = () => orbit !== null || screwAngle !== 0 || screwTween !== null || spiralGapOpen || spiralStretch > 1e-3;
-	const SPIRAL_STRETCH_OPEN = 1.16;
-	const SPIRAL_LIFT_TURNS = 1.02;
-	const SPIRAL_ANGLE_OFFSET = -0.40;
-	const SPIRAL_DOWN_BEND = 1.88;
-	const SPIRAL_GAP_MS = 650;
-	const turnPitch = COIL_CONFIG.height / COIL_CONFIG.turns;
-	const ph4BendStartY = topCenterY - (dvd2CenterAngle + SPIRAL_ANGLE_OFFSET) * pitchPerRad;
+	const coilAway = () => orbit !== null || screwAngle !== 0 || screwTween !== null || shelfOpen || shelfProgress > 0;
+	/** Orbiting, the turns can be spread evenly. */
 	function stretchOffsetY(cy: number, stretch: number) {
-		if (stretch === 0) return 0;
-		// Orbiting, the turns spread evenly: there is no gap to open for the All Projects list.
-		if (orbit) return stretch * cy;
-		const downTurns = Math.max(0, (ph4BendStartY - cy) / turnPitch);
-		return stretch * (cy - SPIRAL_DOWN_BEND * downTurns * downTurns);
+		return stretch * cy;
 	}
 	function syncHelixY() {
+		// The part of the ribbon in front stays where it is as the turns spread.
 		const focusCenterY = topCenterY - currentScrollAngle * pitchPerRad;
-		// Lift as the coil stretches so the opened gap between the front turns sits centered in the viewport. Orbiting, the
-		// part of the ribbon in front stays where it is instead.
-		if (orbit) helixGroup.position.y = screwAngle * pitchPerRad - stretchOffsetY(focusCenterY, spiralStretch);
-		else helixGroup.position.y = screwAngle * pitchPerRad - spiralStretch * (focusCenterY - turnPitch * SPIRAL_LIFT_TURNS);
+		helixGroup.position.y = screwAngle * pitchPerRad - stretchOffsetY(focusCenterY, spiralStretch);
 		helixGroup.updateMatrixWorld();
 	}
 	function setScrewAngle(angle: number) {
@@ -2855,17 +2871,12 @@ export function mountConicalHelix(canvas: HTMLCanvasElement, onOrbit?: (view: Or
 		updateSectionNav();
 		requestRender();
 	}
-	// Clicking "All Projects" while the in-page All Projects view is disabled stretches the entire coil's height
-	// uniformly (keeping ribbon height and length unchanged), widening the vertical gap between every turn equally.
-	let spiralGapTween: {
-		from: number;
-		to: number;
-		fromAngle: number;
-		toAngle: number | null;
-		start: number;
-		ms: number;
-		ease: (u: number) => number;
-	} | null = null;
+	// "All Projects" shrinks and turns the coil into its place beside the list, which fades in. Back takes it back.
+	const SHELF_OPEN_MS = 1000;
+	const SHELF_CLOSE_MS = 900;
+	const easeOutCubic = (u: number) => 1 - (1 - u) ** 3;
+	const easeOutQuart = (u: number) => 1 - (1 - u) ** 4;
+	let shelfTween: { from: number; fromCoil: number; fromTurn: number; fromAngle: number; toAngle: number | null; start: number; ms: number } | null = null;
 	function stepScrollAngleDirect(nextAngle: number) {
 		const step = nextAngle - currentScrollAngle;
 		if (Math.abs(step) <= 1e-7) return;
@@ -2880,14 +2891,13 @@ export function mountConicalHelix(canvas: HTMLCanvasElement, onOrbit?: (view: Or
 			camera.lookAt(controls.target);
 		}
 		updateSectionNav();
-		const workCardMorph = (center: number) => THREE.MathUtils.smoothstep(currentScrollAngle, center - 0.9, center + 0.06);
 		wordmarkWave.setScrollAngle(currentScrollAngle);
 		headlineDotMatrix.setScrollAngle(currentScrollAngle);
 		ph2Arrows.setJoinProgress(headlineDotMatrix.joinProgress);
 		if (headlineDotMatrix.showsArrows) {
 			headlineDotMatrix.syncMarquee(marqueeClock);
 		}
-		ph3Cards.setMorphs(workCardMorph(hackClubNav.angle), workCardMorph(purdueHackersNav.angle));
+		syncWorkCards();
 	}
 	function setSpiralStretch(stretch: number) {
 		spiralStretch = stretch;
@@ -2924,7 +2934,8 @@ export function mountConicalHelix(canvas: HTMLCanvasElement, onOrbit?: (view: Or
 		syncHelixY();
 		lastSilHash = -1;
 	}
-	let spiralReturnAngle: number | null = null;
+	/** Where the coil was scrolled to before the list opened, if that had to change. */
+	let shelfReturnAngle: number | null = null;
 	const projectsShelfLenis =
 		projectsShelfEl && projectsShelfContentEl && !reducedMotion
 			? new Lenis({
@@ -2937,39 +2948,43 @@ export function mountConicalHelix(canvas: HTMLCanvasElement, onOrbit?: (view: Or
 			})
 			: null;
 	projectsShelfLenis?.stop();
-	function setSpiralGapOpen(open: boolean, restoreAngle = true) {
-		if (spiralGapOpen === open) return;
-		spiralGapOpen = open;
-		const target = open ? SPIRAL_STRETCH_OPEN : 0;
-		let targetAngle: number | null = null;
+	function setShelfOpen(open: boolean, restoreAngle = true) {
+		if (shelfOpen === open) return;
+		shelfOpen = open;
+		let toAngle: number | null = null;
 		if (open) {
-			spiralReturnAngle = currentScrollAngle;
-			targetAngle = THREE.MathUtils.clamp(dvd2CenterAngle + SPIRAL_ANGLE_OFFSET, 0, maxScrollAngle);
-			targetScrollAngle = currentScrollAngle;
-		} else if (restoreAngle && spiralReturnAngle !== null) {
-			targetAngle = spiralReturnAngle;
-			spiralReturnAngle = null;
+			// The hand and the black ending are no part of the list, so the coil is scrolled back to before them.
+			if (currentScrollAngle > handSlideStartAngle) {
+				shelfReturnAngle ??= currentScrollAngle;
+				toAngle = handSlideStartAngle;
+			}
 			targetScrollAngle = currentScrollAngle;
 		} else {
-			spiralReturnAngle = null;
+			if (restoreAngle) {
+				toAngle = shelfReturnAngle;
+				targetScrollAngle = currentScrollAngle;
+			}
+			shelfReturnAngle = null;
 		}
-		const angleDelta = targetAngle !== null ? Math.abs(targetAngle - currentScrollAngle) : 0;
-		const durationMs = THREE.MathUtils.clamp(SPIRAL_GAP_MS + angleDelta * 140, SPIRAL_GAP_MS, 1400);
 		if (reducedMotion) {
-			if (targetAngle !== null) stepScrollAngleDirect(targetAngle);
-			setSpiralStretch(target);
-			spiralGapTween = null;
+			if (toAngle !== null) stepScrollAngleDirect(toAngle);
+			shelfProgress = shelfCoilProgress = shelfCoilTurn = open ? 1 : 0;
+			syncShelfPose();
 		} else {
-			spiralGapTween = {
-				from: spiralStretch,
-				to: target,
+			// Turned around midway, it takes as much less time as it has less far to go.
+			const to = open ? 1 : 0;
+			const left = Math.max(...[shelfProgress, shelfCoilProgress, shelfCoilTurn].map((at) => Math.abs(to - at)));
+			shelfTween = {
+				from: shelfProgress,
+				fromCoil: shelfCoilProgress,
+				fromTurn: shelfCoilTurn,
 				fromAngle: currentScrollAngle,
-				toAngle: targetAngle,
+				toAngle,
 				start: performance.now(),
-				ms: open ? durationMs : durationMs * 1.2,
-				ease: open ? easeSettle : easeOutCubic,
+				ms: (open ? SHELF_OPEN_MS : SHELF_CLOSE_MS) * Math.max(0.4, left),
 			};
 		}
+		document.body.toggleAttribute('data-projects', open);
 		if (open) {
 			suppressHoverUntilMove = null;
 			workTooltip.hide();
@@ -3006,35 +3021,99 @@ export function mountConicalHelix(canvas: HTMLCanvasElement, onOrbit?: (view: Or
 				projectsShelfLenis?.stop();
 			}
 		}
-		ph4Footer?.setViewing(open);
 		updateSectionNav();
 		requestRender();
 	}
-	function updateSpiralGap(now: number) {
-		if (!spiralGapTween) return false;
-		const { from, to, fromAngle, toAngle, start, ms, ease } = spiralGapTween;
-		const u = ms > 0 ? THREE.MathUtils.clamp((now - start) / ms, 0, 1) : 1;
-		const eased = u >= 1 ? 1 : ease(u);
-		if (toAngle !== null) {
-			stepScrollAngleDirect(u >= 1 ? toAngle : fromAngle + (toAngle - fromAngle) * eased);
-		}
-		setSpiralStretch(u >= 1 ? to : from + (to - from) * eased);
+	function updateShelf(now: number) {
+		if (!shelfTween) return false;
+		const { from, fromCoil, fromTurn, fromAngle, toAngle, start, ms } = shelfTween;
+		const u = THREE.MathUtils.clamp((now - start) / ms, 0, 1);
+		const eased = u >= 1 ? 1 : easeSettle(u);
+		if (toAngle !== null) stepScrollAngleDirect(THREE.MathUtils.lerp(fromAngle, toAngle, eased));
+		const to = shelfOpen ? 1 : 0;
+		shelfProgress = THREE.MathUtils.lerp(from, to, eased);
+		shelfCoilProgress = THREE.MathUtils.lerp(fromCoil, to, easeOutQuart(u));
+		shelfCoilTurn = THREE.MathUtils.lerp(fromTurn, to, easeOutCubic(u));
 		if (lastPointerPos && !suppressHoverUntilMove) pendingHover = lastPointerPos;
-		if (u >= 1) spiralGapTween = null;
+		if (u >= 1) shelfTween = null;
 		return true;
+	}
+	/** Of the pencil lines, in CSS px, by how large the coil is drawn. */
+	const PENCIL_WIDTH = 2.4;
+	/** The drawing is drawn afresh this many times a second. */
+	const PENCIL_FPS = 8;
+	const shelfPageColor = new THREE.Color('#f2f2f2');
+	const restingClip = { near: camera.near, far: camera.far };
+	let shelfPosed = false;
+	let pencilWidth = PENCIL_WIDTH;
+	/** Puts the coil and what is behind it where `shelfProgress` has them. */
+	function syncShelfPose() {
+		if (orbit || (shelfProgress === 0 && !shelfPosed)) return;
+		if (!shelfPosed) Object.assign(restingClip, { near: camera.near, far: camera.far });
+		shelfPosed = shelfProgress > 0;
+		let { near, far } = restingClip;
+		if (shelfPosed && projectsShelfCoilEl) {
+			const pose = projectsPose.update(camera, shelfCoilProgress, shelfCoilTurn, projectsShelfCoilEl.getBoundingClientRect(), getViewportSize());
+			edgeMaterial.linewidth = EDGE_WIDTH * pose.shotScale;
+			pencilWidth = PENCIL_WIDTH * pose.shotScale;
+			// The artwork lies so close to the ribbon that a loose depth range makes it flicker from further off. The hand,
+			// still on its way down, is nearer than the coil.
+			if (!handMesh.visible) ({ near, far } = pose);
+		} else {
+			projectsPose.reset();
+			edgeMaterial.linewidth = EDGE_WIDTH;
+		}
+		camera.near = near;
+		camera.far = far;
+		camera.updateProjectionMatrix();
+		pencilMix = THREE.MathUtils.smoothstep(shelfProgress, 0.1, 0.95);
+		whiteBg.set(0xffffff).lerp(shelfPageColor, shelfProgress);
+		const { width, height } = getViewportSize();
+		pencilCoil?.set(pencilWidth, pencilFrame, width, height, whiteBg);
+		curvedBackground.setPageColor(whiteBg);
+		curvedBackground.setDotStrength(1 - shelfProgress);
+		curvedBackground.mesh.visible = shelfProgress < 1;
+		syncWorkCards();
+		needsRender = true;
 	}
 	const onMoreProjectsClick = () => {
 		if (projectsViewEl) openAllProjects();
-		else setSpiralGapOpen(!spiralGapOpen);
+		else setShelfOpen(!shelfOpen);
 	};
 	if (projectsViewEl) {
 		projectsBackEl?.addEventListener('click', closeAllProjects);
 	}
 	const onProjectsShelfBackClick = (e: MouseEvent) => {
 		lastPointerPos = { x: e.clientX, y: e.clientY };
-		setSpiralGapOpen(false);
+		setShelfOpen(false);
 	};
 	projectsShelfBackEl?.addEventListener('click', onProjectsShelfBackClick);
+	// Beside the list, the coil can be dragged round.
+	let coilDrag: { id: number; x: number; y: number } | null = null;
+	const onCoilDragStart = (e: PointerEvent) => {
+		if (!projectsShelfCoilEl || coilDrag || e.button !== 0) return;
+		projectsShelfCoilEl.setPointerCapture(e.pointerId);
+		coilDrag = { id: e.pointerId, x: e.clientX, y: e.clientY };
+		projectsPose.grab();
+	};
+	const onCoilDrag = (e: PointerEvent) => {
+		if (!projectsShelfCoilEl || coilDrag?.id !== e.pointerId) return;
+		projectsPose.drag(e.clientX - coilDrag.x, e.clientY - coilDrag.y, projectsShelfCoilEl.clientWidth);
+		coilDrag.x = e.clientX;
+		coilDrag.y = e.clientY;
+		requestRender();
+	};
+	const onCoilDragEnd = (e: PointerEvent) => {
+		if (coilDrag?.id !== e.pointerId) return;
+		coilDrag = null;
+		if (!reducedMotion) projectsPose.letGo();
+		requestRender();
+	};
+	projectsShelfCoilEl?.addEventListener('pointerdown', onCoilDragStart);
+	projectsShelfCoilEl?.addEventListener('pointermove', onCoilDrag);
+	projectsShelfCoilEl?.addEventListener('lostpointercapture', onCoilDragEnd);
+	// On small screens the coil's place scrolls along with the list.
+	projectsShelfEl?.addEventListener('scroll', requestRender, { passive: true });
 	moreProjectsLink?.addEventListener('click', onMoreProjectsClick);
 	/** Where the mouse is, also over a case study. */
 	let lastMouse: { x: number; y: number } | null = null;
@@ -3051,7 +3130,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement, onOrbit?: (view: Or
 				return;
 			}
 			if (allProjectsOpen) closeAllProjects();
-			if (spiralGapOpen) setSpiralGapOpen(false);
+			if (shelfOpen) setShelfOpen(false);
 		}
 	};
 	window.addEventListener('keydown', onProjectsKey);
@@ -3155,8 +3234,9 @@ export function mountConicalHelix(canvas: HTMLCanvasElement, onOrbit?: (view: Or
 	};
 	const syncBackground = () => {
 		if (orbit) orbit.backdropCamera.updateMatrixWorld();
+		curvedBackground.held = shelfPosed;
 		curvedBackground.syncCamera(
-			orbit?.backdropCamera ?? camera,
+			orbit?.backdropCamera ?? (shelfPosed ? projectsPose.flying : camera),
 			orbit?.backdropTarget ?? controls.target,
 			currentScrollAngle / Math.max(0.001, spiralEndAngle),
 			orbit ? 0 : dotClearAtAngle(currentScrollAngle),
@@ -3188,7 +3268,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement, onOrbit?: (view: Or
 			return;
 		}
 		if (orbitMoving) needsRender = true;
-		const diff = spiralGapTween?.toAngle !== null && spiralGapTween !== null ? 0 : targetScrollAngle - currentScrollAngle;
+		const diff = shelfTween !== null && shelfTween.toAngle !== null ? 0 : targetScrollAngle - currentScrollAngle;
 		let scrolledThisFrame = false;
 		let scrollRadPerSec = 0;
 		if (Math.abs(diff) > 1e-6) {
@@ -3197,15 +3277,13 @@ export function mountConicalHelix(canvas: HTMLCanvasElement, onOrbit?: (view: Or
 			currentScrollAngle += step;
 			scrollRadPerSec = step / dt;
 			updateSectionNav();
-			// Each Work card fills in as it approaches the camera.
-			const workCardMorph = (center: number) => THREE.MathUtils.smoothstep(currentScrollAngle, center - 0.9, center + 0.06);
 			wordmarkWave.setScrollAngle(currentScrollAngle);
 			headlineDotMatrix.setScrollAngle(currentScrollAngle);
 			ph2Arrows.setJoinProgress(headlineDotMatrix.joinProgress);
 			if (headlineDotMatrix.showsArrows) {
 				headlineDotMatrix.syncMarquee(marqueeClock);
 			}
-			ph3Cards.setMorphs(workCardMorph(hackClubNav.angle), workCardMorph(purdueHackersNav.angle));
+			syncWorkCards();
 			const dyScroll = -step * pitchPerRad;
 
 			scrollOffset.subVectors(camera.position, controls.target);
@@ -3213,7 +3291,6 @@ export function mountConicalHelix(canvas: HTMLCanvasElement, onOrbit?: (view: Or
 			controls.target.y += dyScroll;
 			camera.position.copy(controls.target).add(scrollOffset);
 			camera.lookAt(controls.target);
-			if (spiralStretch > 0) syncHelixY();
 			if (lastPointerPos) {
 				pendingHover = lastPointerPos;
 			}
@@ -3231,15 +3308,24 @@ export function mountConicalHelix(canvas: HTMLCanvasElement, onOrbit?: (view: Or
 		// Back from a case study, whatever the mouse is over by now is hovered again.
 		if (lastCase && !caseTransition.active && lastMouse) pendingHover = lastPointerPos = lastMouse;
 		if (updateCoilScrew(now)) needsRender = true;
-		if (updateSpiralGap(now)) needsRender = true;
+		if (updateShelf(now)) needsRender = true;
+		const coilGliding = projectsPose.glide(dt);
+		if (coilGliding) needsRender = true;
+		const pencilMoving = pencilMix > 0 && !reducedMotion;
+		const nextPencilFrame = Math.floor((now / 1000) * PENCIL_FPS) % 1000;
+		if (pencilMoving && nextPencilFrame !== pencilFrame) {
+			pencilFrame = nextPencilFrame;
+			needsRender = true;
+		}
 		if (coilAway()) hoveredPortal = null;
 		const portalsMoving = updateProjectHover(dt);
 		if (portalsMoving) needsRender = true;
-		if (spiralGapOpen && projectsShelfLenis) {
+		if (shelfOpen && projectsShelfLenis) {
 			projectsShelfLenis.raf(now);
 		}
 
 		if (needsRender) {
+			syncShelfPose();
 			camera.updateMatrixWorld();
 			syncProjectPortals();
 			projScreenMatrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
@@ -3258,13 +3344,15 @@ export function mountConicalHelix(canvas: HTMLCanvasElement, onOrbit?: (view: Or
 			// PH4 also shows on the coil turns above and below, so only its azimuth has to face the camera.
 			const dvd2Azimuth = THREE.MathUtils.euclideanModulo(currentScrollAngle - dvd2CenterAngle + Math.PI, 2 * Math.PI) - Math.PI;
 			dvd2Visible = dvd2 !== null && frustum.intersectsObject(dvd2.mesh) &&
-				(orbit !== null || Math.abs(dvd2Azimuth) < Math.PI / 2 + PH4_SECTION_PX.width / 2 / RIBBON_PX_PER_RAD);
+				(coilAway() || Math.abs(dvd2Azimuth) < Math.PI / 2 + PH4_SECTION_PX.width / 2 / RIBBON_PX_PER_RAD);
 			// The reveal plays once the dots' middle turns toward the camera, but they only rearm once every dot has
 			// turned out of sight: rearming parks the discs flat, which would show as a snap while any are on screen.
 			flipDotsFacing = facesCamera(flipDots.mesh);
+			// Orbited, or beside the All Projects list, any side of the coil can be the front, so everything on it is in place.
+			const turnedFreely = orbit !== null || shelfOpen || shelfProgress > 0;
 			const flipDotsInFrustum = frustum.intersectsObject(flipDots.mesh);
 			const flipDotsFromFront = Math.abs(currentScrollAngle - flipDotsCenterAngle);
-			if (orbit) {
+			if (turnedFreely) {
 				if (!flipDotsVisible) flipDots.reveal();
 				flipDotsVisible = true;
 			} else if (!flipDotsVisible && flipDotsInFrustum && flipDotsFromFront < Math.PI / 2) {
@@ -3276,7 +3364,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement, onOrbit?: (view: Or
 			}
 			// It also plays while seen from the turn above or below, where the album stays hidden (see `setAlbumFocus`).
 			ph5OnScreen = frustum.intersectsObject(ph5.mesh)
-				&& (orbit !== null || Math.abs(currentScrollAngle - ph5CenterAngle) < Math.PI / 2 + PH5_SECTION_PX.width / 2 / RIBBON_PX_PER_RAD
+				&& (turnedFreely || Math.abs(currentScrollAngle - ph5CenterAngle) < Math.PI / 2 + PH5_SECTION_PX.width / 2 / RIBBON_PX_PER_RAD
 					|| (!coilAway() && facesCamera(ph5.mesh)));
 			// PH6's striped block borrows DVD3's drifting colors, so they run while either is on screen.
 			dvd3Visible = ph5OnScreen || facesCamera(dvd3);
@@ -3289,8 +3377,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement, onOrbit?: (view: Or
 			};
 			const ph7InFrustum = frustum.intersectsObject(ph7.mesh);
 			const ph7FromFront = Math.abs(currentScrollAngle - ph7CenterAngle);
-			// Orbiting, any side can be the front, so both are always in place.
-			if (orbit) {
+			if (turnedFreely) {
 				ph7.rest();
 				ph8.rest();
 			} else if (ph7FromFront > Math.PI) {
@@ -3305,7 +3392,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement, onOrbit?: (view: Or
 			}
 			const ph8InFrustum = frustum.intersectsObject(ph8.mesh);
 			const ph8FromFront = Math.abs(currentScrollAngle - ph8CenterAngle);
-			if (orbit) {
+			if (turnedFreely) {
 				// In place already, along with PH7.
 			} else if (ph8FromFront > Math.PI) {
 				ph8Visible = false;
@@ -3318,6 +3405,12 @@ export function mountConicalHelix(canvas: HTMLCanvasElement, onOrbit?: (view: Or
 				ph8.rearm();
 			}
 		}
+		// Once it is a drawing, what is on the coil holds still, as if out of sight; only the pencil lines move.
+		const drawn = pencilMix >= 1;
+		if (drawn) {
+			waveVisible = headlineVisible = arrowsVisible = workVisible = papersVisible = projectsVisible = aboutVisible = false;
+			footerVisible = stripesVisible = dvd2Visible = ph5OnScreen = dvd3Visible = false;
+		}
 		// Slides and springs, unlike the ambient loops, keep the full frame rate.
 		let transitioning = ph4Portal.update(dt, reducedMotion, (key) => dvd2?.tileBounds(key, canvas, camera) ?? null);
 		const animateDvd2Button = dvd2Visible && !reducedMotion;
@@ -3327,8 +3420,8 @@ export function mountConicalHelix(canvas: HTMLCanvasElement, onOrbit?: (view: Or
 			if (Math.abs(currentScrollAngle - dvd2CenterAngle) < Math.PI / 2) transitioning = true;
 		}
 		// The chevrons also sweep while the dots are seen from the turn above or below.
-		flipDots.setLooping(flipDotsVisible || flipDotsFacing);
-		flipDots.setBlackout((currentScrollAngle - flipDotsBlackoutStartAngle) / flipDotsBlackoutSpan);
+		flipDots.setLooping(!drawn && (flipDotsVisible || flipDotsFacing));
+		flipDots.setBlackout(shelfOpen ? 0 : (currentScrollAngle - flipDotsBlackoutStartAngle) / flipDotsBlackoutSpan);
 		if (flipDots.update()) needsRender = true;
 		ph6.setOnScreen(ph5OnScreen);
 		ph6.setAlbumFocus(currentScrollAngle >= ph6AlbumFocusAngles[0] && currentScrollAngle <= ph6AlbumFocusAngles[1]);
@@ -3364,7 +3457,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement, onOrbit?: (view: Or
 		}
 		if (pendingHover && !stripeDivider.isHeld && !ph6.isBlockHeld) {
 			const hoverArgs = [pendingHover.x, pendingHover.y, canvas, camera, occluders] as const;
-			if (spiralGapOpen || spiralStretch > 1e-3) {
+			if (shelfOpen || shelfProgress > 0) {
 				const footerHovered = ph4Footer?.hitTest(...hoverArgs) === true;
 				ph4Footer?.setHover(footerHovered);
 				updateLabel(null);
@@ -3635,33 +3728,6 @@ export function mountConicalHelix(canvas: HTMLCanvasElement, onOrbit?: (view: Or
 			}
 			updateSilhouetteEdges();
 			syncBackground();
-			if (frontCanvas && frontCtx && (spiralGapOpen || spiralStretch > 1e-3)) {
-				// Render only the near/front half of the coil (closer than the cylinder axis) onto the overlay canvas
-				// so the All Projects cards scroll inside the spiral: in front of the back half, behind the front half.
-				if (frontCanvas.width !== canvas.width || frontCanvas.height !== canvas.height) {
-					frontCanvas.width = canvas.width;
-					frontCanvas.height = canvas.height;
-				}
-				if (frontCanvas.style.display !== 'block') frontCanvas.style.display = 'block';
-				const savedFar = camera.far;
-				const savedBg = scene.background;
-				const savedCurvedBgVisible = curvedBackground.mesh.visible;
-				camera.far = Math.max(camera.near + 0.5, camera.position.distanceTo(controls.target) - 0.5);
-				camera.updateProjectionMatrix();
-				scene.background = null;
-				curvedBackground.mesh.visible = false;
-				renderer.setClearColor(0x000000, 0);
-				renderer.render(scene, camera);
-				frontCtx.clearRect(0, 0, frontCanvas.width, frontCanvas.height);
-				frontCtx.drawImage(canvas, 0, 0);
-				camera.far = savedFar;
-				camera.updateProjectionMatrix();
-				scene.background = savedBg;
-				curvedBackground.mesh.visible = savedCurvedBgVisible;
-				renderer.setClearColor(0xffffff, 1);
-			} else if (frontCanvas && frontCanvas.style.display !== 'none') {
-				frontCanvas.style.display = 'none';
-			}
 			renderView();
 		}
 		if (caseTransition.covers) {
@@ -3684,8 +3750,10 @@ export function mountConicalHelix(canvas: HTMLCanvasElement, onOrbit?: (view: Or
 			introClimb !== null ||
 			!sitePrepared ||
 			screwTween !== null ||
-			spiralGapTween !== null ||
-			(spiralGapOpen && projectsShelfLenis !== null && (projectsShelfLenis.isScrolling || Math.abs(projectsShelfLenis.velocity) > 0.01)) ||
+			shelfTween !== null ||
+			coilGliding ||
+			pencilMoving ||
+			(shelfOpen && projectsShelfLenis !== null && (projectsShelfLenis.isScrolling || Math.abs(projectsShelfLenis.velocity) > 0.01)) ||
 			arrowsScrollActive ||
 			Math.abs(targetScrollAngle - currentScrollAngle) > 1e-6 ||
 			portalsMoving ||
@@ -3813,11 +3881,16 @@ export function mountConicalHelix(canvas: HTMLCanvasElement, onOrbit?: (view: Or
 		caseTransition.dispose();
 		for (const { portal } of projectPortals) portal.dispose();
 		backsideOverlay.dispose();
+		pencilCoil?.dispose();
 		staticEdges.geometry.dispose();
 		moreProjectsLink?.removeEventListener('click', onMoreProjectsClick);
 		projectsShelfBackEl?.removeEventListener('click', onProjectsShelfBackClick);
 		projectsShelfLenis?.destroy();
-		if (frontCanvas) frontCanvas.style.display = 'none';
+		projectsShelfEl?.removeEventListener('scroll', requestRender);
+		projectsShelfCoilEl?.removeEventListener('pointerdown', onCoilDragStart);
+		projectsShelfCoilEl?.removeEventListener('pointermove', onCoilDrag);
+		projectsShelfCoilEl?.removeEventListener('lostpointercapture', onCoilDragEnd);
+		document.body.removeAttribute('data-projects');
 		silGeo.dispose();
 		outwardMaterial.dispose();
 		otherFacesMaterial.dispose();

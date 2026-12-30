@@ -16,8 +16,7 @@ export const PH4_FOOTER_PX = {
 	extraBottom: 43.5,
 } as const;
 
-const LABEL_IDLE = 'VIEW ALL PROJECTS';
-const LABEL_VIEWING = 'VIEWING ALL PROJECTS';
+const LABEL = 'VIEW ALL PROJECTS';
 // A finer grid than the headers' ~3px pitch: the font's 16 rows at this pitch are Figma's 35.419px text.
 const LED_PITCH = 35.419 / 16;
 const MARQUEE = {
@@ -143,9 +142,7 @@ export class Ph4FooterOverlay {
 	/** How far the arrows have risen, 0 (resting low) to 1. */
 	private arrowRise = 0;
 	private arrowTexture: THREE.DataTexture;
-	private idleTile: { cells: THREE.DataTexture; arrows: THREE.DataTexture; tileCols: number } | null = null;
-	private viewingTile: { cells: THREE.DataTexture; arrows: THREE.DataTexture; tileCols: number } | null = null;
-	private viewing = false;
+	private tile: { cells: THREE.DataTexture; arrows: THREE.DataTexture; tileCols: number } | null = null;
 	private disposed = false;
 
 	constructor(
@@ -202,10 +199,10 @@ export class Ph4FooterOverlay {
 		void this.bake();
 	}
 
-	private bakeLabel(label: string, includeArrow: boolean) {
+	private bakeLabel() {
 		const { rows, scratchCols } = MARQUEE;
 		const scratch = new Uint8Array(scratchCols * rows * 4);
-		const maxCol = bakeLuminatorLine({ text: label, rgb: [0, 0, 0], startRow: 0 }, scratch, { cols: scratchCols, rows });
+		const maxCol = bakeLuminatorLine({ text: LABEL, rgb: [0, 0, 0], startRow: 0 }, scratch, { cols: scratchCols, rows });
 		let lastTextRow = 0;
 		for (let i = 3; i < scratch.length; i += 4) {
 			if (scratch[i]) lastTextRow = Math.max(lastTextRow, Math.floor(i / 4 / scratchCols));
@@ -213,9 +210,7 @@ export class Ph4FooterOverlay {
 
 		const textCols = maxCol + 1;
 		const arrowLeft = textCols + MARQUEE.gapBeforeArrowCols;
-		const tileCols = includeArrow
-			? arrowLeft + ARROW_SIZE + MARQUEE.gapAfterArrowCols
-			: textCols + MARQUEE.gapBeforeArrowCols + MARQUEE.gapAfterArrowCols;
+		const tileCols = arrowLeft + ARROW_SIZE + MARQUEE.gapAfterArrowCols;
 		const underlineRow = lastTextRow + 1 + MARQUEE.underlineGapRows;
 		// Cap height, gap and underline are centred in the strip.
 		const top = Math.max(0, Math.floor((rows - (underlineRow + 1)) / 2));
@@ -230,17 +225,13 @@ export class Ph4FooterOverlay {
 				if (scratch[(row * scratchCols + col) * 4 + 3]) light(col, row + top);
 			}
 		}
-		if (includeArrow) {
-			for (let col = 0; col < tileCols; col++) light(col, underlineRow + top);
-		}
+		for (let col = 0; col < tileCols; col++) light(col, underlineRow + top);
 
 		// The arrows have a map of their own so the shader can slide them without moving the label or underline.
 		const arrowsData = new Uint8Array(tileCols * rows * 4);
-		if (includeArrow) {
-			for (let row = 0; row < ARROW_SIZE; row++) {
-				for (let col = 0; col < ARROW_SIZE; col++) {
-					if (isArrowCell(col, row)) arrowsData[((top + row) * tileCols + arrowLeft + col) * 4 + 3] = 255;
-				}
+		for (let row = 0; row < ARROW_SIZE; row++) {
+			for (let col = 0; col < ARROW_SIZE; col++) {
+				if (isArrowCell(col, row)) arrowsData[((top + row) * tileCols + arrowLeft + col) * 4 + 3] = 255;
 			}
 		}
 		const arrows = new THREE.DataTexture(arrowsData, tileCols, rows, THREE.RGBAFormat);
@@ -250,31 +241,18 @@ export class Ph4FooterOverlay {
 		return { cells, arrows, tileCols };
 	}
 
-	private applyActiveTile() {
-		const tile = this.viewing ? this.viewingTile : this.idleTile;
-		if (!tile) return;
-		this.tileCols = tile.tileCols;
-		this.material.uniforms.uCellsMap.value = tile.cells;
-		this.material.uniforms.uArrowMap.value = tile.arrows;
-		this.material.uniforms.uTileSize.value.set(tile.tileCols, MARQUEE.rows);
-		this.onUpdate();
-	}
-
 	private async bake() {
 		await loadLuminatorFont();
 		if (this.disposed) return;
 
-		this.idleTile = this.bakeLabel(LABEL_IDLE, true);
-		this.viewingTile = this.bakeLabel(LABEL_VIEWING, false);
+		const { cells, arrows, tileCols } = (this.tile = this.bakeLabel());
 		this.cellsTexture.dispose();
 		this.arrowTexture.dispose();
-		this.applyActiveTile();
-	}
-
-	setViewing(viewing: boolean) {
-		if (this.viewing === viewing) return;
-		this.viewing = viewing;
-		this.applyActiveTile();
+		this.tileCols = tileCols;
+		this.material.uniforms.uCellsMap.value = cells;
+		this.material.uniforms.uArrowMap.value = arrows;
+		this.material.uniforms.uTileSize.value.set(tileCols, MARQUEE.rows);
+		this.onUpdate();
 	}
 
 	private get fillAnimating() {
@@ -378,9 +356,7 @@ export class Ph4FooterOverlay {
 		this.material.dispose();
 		this.cellsTexture.dispose();
 		this.arrowTexture.dispose();
-		this.idleTile?.cells.dispose();
-		this.idleTile?.arrows.dispose();
-		this.viewingTile?.cells.dispose();
-		this.viewingTile?.arrows.dispose();
+		this.tile?.cells.dispose();
+		this.tile?.arrows.dispose();
 	}
 }

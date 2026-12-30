@@ -788,6 +788,9 @@ export class CurvedBackground {
 		return false;
 	}
 
+	/** While held, the wall keeps its size and its dots, wherever the camera goes, rather than being fitted to the view. */
+	held = false;
+
 	/** The page the dots lie on. */
 	setPageColor(color: THREE.Color): void {
 		this.setColorUniform('uBgColor', color);
@@ -797,8 +800,13 @@ export class CurvedBackground {
 	setDotColors(colors: DotColors, custom: THREE.Color, strength: number): void {
 		const u = this.material.uniforms;
 		u.uDotColors.value = { auto: 0, custom: 1, all: 2 }[colors];
-		u.uOpacity.value = DOT_OPACITY * strength;
+		this.setDotStrength(strength);
 		this.setColorUniform('uDotColor', custom);
+	}
+
+	/** How strongly the dots show, as a share of the usual. */
+	setDotStrength(strength: number): void {
+		this.material.uniforms.uOpacity.value = DOT_OPACITY * strength;
 	}
 
 	private setColorUniform(name: 'uBgColor' | 'uDotColor', color: THREE.Color) {
@@ -945,12 +953,12 @@ export class CurvedBackground {
 		}
 		const minSafeR = Math.sqrt(Math.max(0, minSafeR2)) * 1.03;
 		const depthRatio = Math.max(1, camDist / 20.22);
-		const radius = Math.max(this.desiredRadius * depthRatio, minSafeR);
+		const radius = this.held ? u.uRadius.value : Math.max(this.desiredRadius * depthRatio, minSafeR);
 
 		// Keep apparent dot row height matching gridRows across radius and screen sizes
 		const refHalfHeight = (camDist + radius) * fovTan;
-		const scaleToGrid = (this.gridRows * 0.5) / Math.max(refHalfHeight, 1e-4);
-		const colsAround = Math.min(CELL_MAX_COLS, Math.max(12, Math.round(2 * Math.PI * radius * scaleToGrid)));
+		const scaleToGrid = this.held ? u.uScaleToGrid.value : (this.gridRows * 0.5) / Math.max(refHalfHeight, 1e-4);
+		const colsAround = this.held ? u.uColsAround.value : Math.min(CELL_MAX_COLS, Math.max(12, Math.round(2 * Math.PI * radius * scaleToGrid)));
 
 		(u.uCameraPos.value as THREE.Vector3).copy(camera.position);
 		(u.uCamRight.value as THREE.Vector3).copy(this.camRight);
