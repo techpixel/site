@@ -1,0 +1,195 @@
+---
+import CaseStudy from './CaseStudy.astro';
+import Section from './Section.astro';
+import Prose from './Prose.astro';
+import Gallery from './Gallery.astro';
+import Brand from './Brand.astro';
+import Moga from '../../assets/work/specimens/midnight-moga.svg';
+
+import hero from '../../assets/work/midnight/hero.webp';
+import explore1 from '../../assets/work/midnight/explore-1.webp';
+import explore2 from '../../assets/work/midnight/explore-2.webp';
+import explore3 from '../../assets/work/midnight/explore-3.webp';
+import explore4 from '../../assets/work/midnight/explore-4.webp';
+import explore5 from '../../assets/work/midnight/explore-5.webp';
+import flat1 from '../../assets/work/midnight/flat-1.webp';
+import flat2 from '../../assets/work/midnight/flat-2.webp';
+import flat3 from '../../assets/work/midnight/flat-3.webp';
+import pages1 from '../../assets/work/midnight/pages-1.webp';
+import pages2 from '../../assets/work/midnight/pages-2.webp';
+import pages3 from '../../assets/work/midnight/pages-3.webp';
+import platform1 from '../../assets/work/midnight/platform-1.webp';
+import platform2 from '../../assets/work/midnight/platform-2.webp';
+import logo from '../../assets/work/midnight/logo.webp';
+import event1 from '../../assets/work/midnight/event-1.webp';
+import event2 from '../../assets/work/midnight/event-2.webp';
+
+interface Props {
+	embedded?: boolean;
+}
+---
+
+<CaseStudy
+	embedded={Astro.props.embedded}
+	title="Hack Club’s Midnight"
+	tagline="A hackathon in Vienna, Austria"
+	links={[{ label: 'Website', href: 'https://midnight.hackclub.com' }, { label: 'Github', href: 'https://github.com/hackclub/midnight' }]}
+	hero={hero}
+	heroAlt="The Midnight landing page beside its logo and a printed booklet"
+	meta={[
+		{ label: 'Role', value: ['Designer', 'Web Developer'] },
+		{ label: 'Collaborators', value: ['Organizing Team', 'Infrastructure/Backend Developer', 'Artist'] },
+		{ label: 'Shipped', value: ['October 2025', '(Concluded January 2026)'] },
+	]}
+>
+	<Section heading="Problem">
+		<Prose>
+			<p>
+				Midnight was a flagship destination hackathon for high school students located in Vienna,
+				Austria. When I was brought onto the project, the team was figuring out how to make this
+				hackathon and its theming more appealing to teenagers.
+			</p>
+			<h3>Problems</h3>
+			<ul>
+				<li>
+					Originally, the theming was “from the 90s”. Not only was it cliche, it had no relevance to
+					a typical teenager.
+				</li>
+				<li>
+					Theming needed to feel big (dare I say bold?) if we wanted to convince teenagers that it
+					was worth the time and effort to fly all the way around the world.
+				</li>
+			</ul>
+			<p>
+				We changed the theme to <strong>“murder mystery”</strong>. It was in line with the atmosphere we perceived in
+				Vienna, especially the gothic architecture and historic, moodier atmosphere.
+			</p>
+		</Prose>
+	</Section>
+
+	<Section heading="Exploration">
+		<Gallery
+			rows={[
+				[
+					{ src: explore1, alt: 'Early Midnight wordmark explorations', aspect: 227 / 217 },
+					{ src: explore2, alt: 'A sealed envelope with a Midnight wax stamp', aspect: 403 / 217 },
+					{ src: explore3, alt: 'A dark, gothic Midnight letter concept', aspect: 305 / 217 },
+				],
+				[
+					{ src: explore4, alt: 'A dim, horror-leaning landing page concept' },
+					{ src: explore5, alt: 'A second horror-leaning landing page concept' },
+				],
+			]}
+		/>
+		<Prose>
+			<p>
+				My initial exploration and vibes ended up becoming more murder-y than we anticipated. My
+				team pointed out that it leaned <strong>too much into the horror and fear elements</strong>, and they felt
+				like it might turn away parents and some teenagers.
+			</p>
+		</Prose>
+		<Gallery
+			rows={[
+				[
+					{ src: flat1, alt: 'Flat, board-game-inspired Midnight landing concept' },
+					{ src: flat2, alt: 'A second flat Midnight concept with the castle skyline' },
+					{ src: flat3, alt: 'A third flat Midnight concept' },
+				],
+			]}
+		/>
+		<Prose>
+			<p>
+				I developed flatter look, inspired by board games like Clue and the covers of Knives Out
+				and the Orient Express, Me and the team thought it fit our ideal theme and feel perfectly.
+			</p>
+			<p class="cs-pull">It felt like a friendly mystery, rather than a terrible murder.</p>
+		</Prose>
+	</Section>
+
+	<Section heading="Solution">
+		<Brand
+			palettes={[
+				{
+					title: 'Primary Colors',
+					colors: [
+						{ name: 'Forgettable Beige', hex: '#FEE1C0' },
+						{ name: 'Raspberry Juice', hex: '#F24B4B' },
+						{ name: 'Midnight Veil', hex: '#453B61' },
+					],
+				},
+				{
+					title: 'Secondary Colors',
+					colors: [
+						{ name: 'Electric Blue', hex: '#1385F0' },
+						{ name: 'Honey, wash kids', hex: '#FFBB31' },
+						{ name: 'Counterspell Pink', hex: '#ED0F7E' },
+					],
+				},
+			]}
+			type={[
+				{ role: 'Headings', svg: Moga, label: 'MoGA' },
+				{ role: 'Subheadings', family: 'PT Serif', text: 'PT Serif', size: 32, tracking: 1.92 },
+				{ role: 'Paragraph', family: 'PT Sans', text: 'PT Sans', size: 16, tracking: 0.96 },
+			]}
+			logos={[
+				{ src: logo, alt: 'Midnight wordmark on Raspberry Juice', background: '#f24b4b' },
+				{ src: logo, alt: 'Midnight wordmark on black', background: '#000000' },
+			]}
+		/>
+		<Gallery
+			caption="The aesthetic was easy to adapt to multiple pages. I loved that pages were able to stay simple but still be visually interesting with distinct shapes and stay vibrant with color."
+			rows={[
+				[{ src: pages1, alt: 'The Midnight “a strange letter arrives” page' }],
+				[
+					{ src: pages2, alt: 'The Midnight FAQ page' },
+					{ src: pages3, alt: 'The Midnight schedule page' },
+				],
+			]}
+		/>
+		<Gallery
+			caption="Other views, like the platform, needed to stay simple and functional. The underlying theme was still communicated through the bold color palette, sizing, and slightly funky shapes. They don’t detract from usability and functionality."
+			rows={[
+				[
+					// Both screenshots share one scale, nav bar on rows 1225–1441; the second has
+					// 55 more rows of background under it. Show rows 0–1441 of each, so the nav bars
+					// line up and sit flush with the frame's bottom.
+					{
+						src: platform1,
+						alt: 'The Midnight platform project view',
+						aspect: 483.5 / 300,
+						crop: { width: 103.27, height: 100.42, left: -1.64, top: 0 },
+					},
+					{
+						src: platform2,
+						alt: 'The Midnight platform dashboard',
+						aspect: 483.5 / 300,
+						crop: { width: 103.27, height: 104.23, left: -1.64, top: 0 },
+					},
+				],
+			]}
+		/>
+	</Section>
+
+	<Section heading="Reflection">
+		<Gallery
+			rows={[
+				[
+					{ src: event1, alt: 'Hackers gathered in a hall in Vienna' },
+					{ src: event2, alt: 'The Midnight event booklet' },
+				],
+			]}
+		/>
+		<Prose>
+			<p>
+				Midnight was the first highly stylized and fully branded project I’ve ever done. A lot of
+				our effort in creating a charming aesthetic reminiscent of a fun murder mystery puzzle added
+				to the atmosphere of group of hackers who attended the event and the community that formed
+				during the lead up.
+			</p>
+			<p>
+				With both our theming and the excellent work of the organizing team, I think Midnight will
+				be <strong>an experience that a lot of participants will hold on to</strong>.
+			</p>
+		</Prose>
+	</Section>
+</CaseStudy>

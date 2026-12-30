@@ -1,0 +1,34 @@
+---
+import { CASE_STUDIES, type CaseId } from '../lib/case-studies';
+
+// A case study opened by its own URL. From the spiral it opens inside the home page instead (case-transition.ts).
+interface Props {
+	id: CaseId;
+}
+
+const { title, description } = CASE_STUDIES[Astro.props.id];
+---
+
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<meta name="generator" content={Astro.generator} />
+		<title>{title}</title>
+		<meta name="description" content={description} />
+		<link rel="preload" href="/fonts/allo-about-regular.ttf" as="font" type="font/ttf" crossorigin />
+		<style is:global>
+			html,
+			body {
+				margin: 0;
+				background: #ffffff;
+			}
+		</style>
+	</head>
+	<body>
+		<main>
+			<slot />
+		</main>
+	</body>
+</html>

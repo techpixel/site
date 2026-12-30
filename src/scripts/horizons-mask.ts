@@ -10,6 +10,10 @@ export interface HorizonsMaskUniforms {
 	/** Width of the open portal's dithered edge, in mosaic cells. */
 	uMaskFeather: { value: number };
 	uMaskReveal: { value: number };
+	/** How far the mask's edge has spread past the portal's own, in buffer px, on the way into its case study. */
+	uMaskSpread: { value: number };
+	/** How opaque the wireframe and the header dots are where the portal covers them. */
+	uMaskEdgeOpacity: { value: number };
 	uMaskHeaderColor: { value: THREE.Color };
 	/**
 	 * The stretch of ribbon, from `x` to `y` in ribbon px, whose wireframe the portal shows: the near half of its own turn.
@@ -27,6 +31,8 @@ export function createHorizonsMaskUniforms(): HorizonsMaskUniforms {
 		uMaskPixelSize: { value: 4 },
 		uMaskFeather: { value: 11 },
 		uMaskReveal: { value: 0 },
+		uMaskSpread: { value: 0 },
+		uMaskEdgeOpacity: { value: 1 },
 		uMaskHeaderColor: { value: new THREE.Color(0x333333) },
 		uMaskWireframeSpan: { value: new THREE.Vector2(-1e6, 1e6) },
 	};
@@ -34,8 +40,6 @@ export function createHorizonsMaskUniforms(): HorizonsMaskUniforms {
 
 /** Masks the PH4 hover portal can have open at once: one per column, so a fast sweep lets every tile finish closing. */
 export const PH4_MASK_COUNT = 5;
-/** How opaque the spiral's wireframe, and the header dots drawn over it, stay where a PH4 portal covers them. */
-const PH4_WIREFRAME_OPACITY = 0.25;
 const PROJECT_MASK_COUNT = PROJECT_IDS.length + PH4_MASK_COUNT;
 
 export function projectMaskUniform(uniforms: HorizonsMaskUniforms) {
@@ -48,6 +52,8 @@ export function projectMaskUniform(uniforms: HorizonsMaskUniforms) {
 		get pixelSize() { return uniforms.uMaskPixelSize.value; },
 		get feather() { return uniforms.uMaskFeather.value; },
 		get reveal() { return uniforms.uMaskReveal.value; },
+		get spread() { return uniforms.uMaskSpread.value; },
+		get edgeOpacity() { return uniforms.uMaskEdgeOpacity.value; },
 		wireframeSpan: uniforms.uMaskWireframeSpan.value,
 	};
 }
@@ -103,6 +109,38 @@ export function stepPortalSpring(spring: PortalSpring, hovered: boolean, dt: num
 	}
 	return true;
 }
+
+/** Each px a mask spreads also widens its dithered edge by this much, so the spread reads as a sweep of dither. */
+const SPREAD_FEATHER = 0.15;
+const MASK_CORNER = 0.34;
+const MASK_WOBBLE = 0.22;
+
+/**
+ * Sets how far a portal's mask has spread out over the screen, 0-1. Only its edge moves: the artwork keeps its place and
+ * size, with more of its backdrop showing.
+ */
+export function spreadMask(uniforms: HorizonsMaskUniforms, spread: number, bufW: number, bufH: number) {
+	const { x, y } = uniforms.uMaskCenter.value;
+	const { x: halfW, y: halfH } = uniforms.uMaskHalfSize.value;
+	const cell = uniforms.uMaskPixelSize.value;
+	const smaller = Math.min(halfW, halfH);
+	const corner = smaller * MASK_CORNER;
+	const qx = Math.max(x, bufW - x) - halfW + corner;
+	const qy = Math.max(y, bufH - y) - halfH + corner;
+	const farthest = Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) + Math.min(Math.max(qx, qy), 0) - corner;
+	// The same edge as in `mosaicMask`: past the farthest corner even where it wobbles in, its whole dithered band included.
+	const inset = smaller * MASK_WOBBLE * 0.5 + cell * (uniforms.uMaskFeather.value * 0.65 + 1);
+	const cover = Math.max(0, farthest + inset) / (1 - SPREAD_FEATHER * 0.65);
+	uniforms.uMaskSpread.value = spread * cover;
+}
+
+/** What a portal's screen planes need past its full size, both sides together, to hold its dithered edge and its spread. */
+export const portalMarginPx = ({ uMaskPixelSize, uMaskSpread }: HorizonsMaskUniforms) =>
+	uMaskPixelSize.value * 28 + uMaskSpread.value * 2.4;
+
+/** A portal's reveal once its mask is spreading: open however it faces, and even if it wasn't hovered. */
+export const spreadReveal = (reveal: number, spread: number) =>
+	Math.max(reveal, THREE.MathUtils.smoothstep(spread, 0, 0.35));
 
 /** Overscan bleed (in 950x562 portal design px) painted around project backdrops so parallax never exposes edges. */
 export const PORTAL_BG_BLEED_PX = 120;
@@ -196,7 +234,7 @@ const MOSAIC_MASK_GLSL = /* glsl */ `
 ${MOSAIC_DITHER_GLSL}
 
 float mosaicMask(vec2 fragCoord, vec2 startCenter, vec2 center,
-	vec2 startHalfSize, vec2 halfSize, float pixelSize, float featherCells, float reveal) {
+	vec2 startHalfSize, vec2 halfSize, float pixelSize, float featherCells, float reveal, float spread) {
 	if (reveal <= 0.001) return 0.0;
 	float cellPx = max(2.0, pixelSize);
 	float morph = smoothstep(0.0, 1.0, reveal);
@@ -209,19 +247,19 @@ float mosaicMask(vec2 fragCoord, vec2 startCenter, vec2 center,
 
 	vec2 hs = max(mix(startHalfSize, halfSize, morph), vec2(1.0));
 	float startR = min(startHalfSize.x, startHalfSize.y) * 0.1;
-	float endR = min(halfSize.x, halfSize.y) * 0.34;
+	float endR = min(halfSize.x, halfSize.y) * ${MASK_CORNER};
 	float cornerR = mix(startR, endR, morph);
 
 	vec2 inner = hs - vec2(cornerR);
 	vec2 q = abs(cellCenter) - inner;
-	float sdfPx = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - cornerR;
+	float sdfPx = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - cornerR - spread;
 
 	vec2 nCoord = cellCenter / max(halfSize, vec2(1.0));
 	float n1 = horizonsValueNoise(nCoord * 4.2 + vec2(3.7, 1.9)) - 0.5;
 	float n2 = horizonsValueNoise(nCoord * 9.5 + vec2(8.1, 5.3)) - 0.5;
-	float wobble = (n1 * 0.72 + n2 * 0.28) * min(hs.x, hs.y) * (0.22 * morph);
+	float wobble = (n1 * 0.72 + n2 * 0.28) * min(hs.x, hs.y) * (${MASK_WOBBLE} * morph);
 
-	float feather = cellPx * mix(1.5, featherCells, morph);
+	float feather = cellPx * mix(1.5, featherCells, morph) + spread * ${SPREAD_FEATHER};
 	float coverage = 1.0 - smoothstep(-feather * 0.65, feather * 0.55, sdfPx + wobble);
 	coverage *= smoothstep(0.0, 0.25, reveal);
 	if (coverage <= 0.001) return 0.0;
@@ -240,10 +278,11 @@ uniform vec2 uMaskHalfSize;
 uniform float uMaskPixelSize;
 uniform float uMaskFeather;
 uniform float uMaskReveal;
+uniform float uMaskSpread;
 
 float horizonsMosaicMask(vec2 fragCoord) {
 	return mosaicMask(fragCoord, uMaskStartCenter, uMaskCenter,
-		uMaskStartHalfSize, uMaskHalfSize, uMaskPixelSize, uMaskFeather, uMaskReveal);
+		uMaskStartHalfSize, uMaskHalfSize, uMaskPixelSize, uMaskFeather, uMaskReveal, uMaskSpread);
 }
 `;
 
@@ -258,13 +297,15 @@ struct ProjectMask {
 	float pixelSize;
 	float feather;
 	float reveal;
+	float spread;
+	float edgeOpacity;
 	vec2 wireframeSpan;
 };
 uniform ProjectMask uProjectMasks[${PROJECT_MASK_COUNT}];
 
 float projectMosaicMask(vec2 fragCoord, ProjectMask mask) {
 	return mosaicMask(fragCoord, mask.startCenter, mask.center,
-		mask.startHalfSize, mask.halfSize, mask.pixelSize, mask.feather, mask.reveal);
+		mask.startHalfSize, mask.halfSize, mask.pixelSize, mask.feather, mask.reveal, mask.spread);
 }
 
 float projectMosaicCoverage(vec2 fragCoord) {
@@ -272,14 +313,6 @@ float projectMosaicCoverage(vec2 fragCoord) {
 		if (projectMosaicMask(fragCoord, uProjectMasks[i]) > 0.5) return 1.0;
 	}
 	return 0.0;
-}
-
-// The PH4 portals' masks are the last ones in the list.
-bool projectMosaicPh4Covered(vec2 fragCoord) {
-	for (int i = ${PROJECT_MASK_COUNT - PH4_MASK_COUNT}; i < ${PROJECT_MASK_COUNT}; i++) {
-		if (projectMosaicMask(fragCoord, uProjectMasks[i]) > 0.5) return true;
-	}
-	return false;
 }
 
 // Whether a portal covering this pixel hides the wireframe at ribbonPx along the ribbon (see uMaskWireframeSpan).
@@ -292,9 +325,15 @@ bool projectMosaicHidesWireframe(vec2 fragCoord, float ribbonPx, bool topEdge) {
 	return false;
 }
 
-/** How opaque the wireframe and the header dots stay where a PH4 portal covers them. */
+/** How opaque the wireframe and the header dots stay where a portal covers them. */
 float projectMosaicEdgeOpacity(vec2 fragCoord) {
-	return projectMosaicPh4Covered(fragCoord) ? ${PH4_WIREFRAME_OPACITY.toFixed(2)} : 1.0;
+	float opacity = 1.0;
+	for (int i = 0; i < ${PROJECT_MASK_COUNT}; i++) {
+		if (uProjectMasks[i].edgeOpacity < opacity && projectMosaicMask(fragCoord, uProjectMasks[i]) > 0.5) {
+			opacity = uProjectMasks[i].edgeOpacity;
+		}
+	}
+	return opacity;
 }
 
 vec3 projectMosaicHeaderColor(vec2 fragCoord, vec3 color) {

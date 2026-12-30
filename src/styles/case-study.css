@@ -1,0 +1,277 @@
+/*
+ * Case studies, after Figma lLPGIMZ7pCCwwsWLF4vL7p 436:4334: black Allo on white, in three sizes (36, 20 and 16px).
+ * Laid out like the All Projects page (.projects-shelf in index.astro): one 880px column that everything lines up with on
+ * the left, split in two or three with 12px between.
+ */
+
+/* Allo Variable at opsz 32, ROND 14: wght 400 for everything, 500 for emphasis. */
+@font-face {
+	font-family: 'Allo About Regular';
+	src: url('/fonts/allo-about-regular.ttf') format('truetype');
+	font-weight: 400;
+	font-display: swap;
+}
+@font-face {
+	font-family: 'Allo About';
+	src: url('/fonts/allo-about.ttf') format('truetype');
+	font-weight: 500;
+	font-display: swap;
+}
+/* The projects' own typefaces, for the type specimens. */
+@font-face {
+	font-family: 'Bricolage Grotesque';
+	src: url('/fonts/bricolage-grotesque.woff2') format('woff2');
+	font-display: swap;
+}
+@font-face {
+	font-family: 'PT Sans';
+	src: url('/fonts/pt-sans.woff2') format('woff2');
+	font-display: swap;
+}
+@font-face {
+	font-family: 'PT Serif';
+	src: url('/fonts/pt-serif.woff2') format('woff2');
+	font-display: swap;
+}
+
+.cs-page {
+	--cs-grey: #707070;
+	--cs-gap: 12px;
+	/* Two of the three columns: a comfortable line of text. */
+	--cs-measure: calc((100% - 2 * var(--cs-gap)) * 2 / 3 + var(--cs-gap));
+
+	/* Grows with the window as --shelf-u does. atan2 turns the lengths into a plain number. */
+	zoom: clamp(1, min(tan(atan2(100vw, 1440px)), tan(atan2(100vh, 800px))), 2);
+	box-sizing: border-box;
+	width: min(880px, 100% - 40px);
+	margin: 0 auto;
+	padding: 104px 0 80px;
+	font-family: 'Allo About Regular', 'Allo', -apple-system, BlinkMacSystemFont, sans-serif;
+	font-size: 16px;
+	font-weight: 400;
+	line-height: 19px;
+	color: #000000;
+	-webkit-font-smoothing: antialiased;
+	-webkit-text-size-adjust: 100%;
+}
+
+/* No specificity, so any class below wins. */
+:where(.cs-page) :where(h1, h2, h3, p, ul, dl, dd, figure) {
+	margin: 0;
+	padding: 0;
+	font-size: inherit;
+	font-weight: inherit;
+}
+
+.cs-page a {
+	color: inherit;
+	text-decoration-thickness: from-font;
+	text-underline-position: from-font;
+	text-decoration-skip-ink: none;
+	transition: color 200ms ease-out;
+}
+.cs-page a:hover {
+	color: var(--cs-grey);
+}
+.cs-page a:focus-visible {
+	outline: 2px solid currentColor;
+	outline-offset: 2px;
+}
+
+/* ---- Header ---- */
+
+.cs-back {
+	display: block;
+	width: fit-content;
+	text-decoration: none;
+}
+.cs-header .cs-back {
+	margin-bottom: 12px;
+}
+.cs-title,
+.cs-heading {
+	font-size: 36px;
+	line-height: 43px;
+}
+.cs-tagline {
+	margin-top: 4px;
+	font-size: 20px;
+	line-height: 24px;
+}
+.cs-links {
+	margin-top: 12px;
+}
+
+.cs-hero {
+	display: block;
+	width: 100%;
+	height: auto;
+	aspect-ratio: 953 / 574;
+	object-fit: cover;
+	margin-top: 24px;
+}
+
+.cs-meta {
+	display: grid;
+	grid-template-columns: repeat(3, minmax(0, 1fr));
+	gap: var(--cs-gap);
+	margin-top: 16px;
+}
+.cs-meta dt {
+	margin-bottom: 8px;
+}
+
+/* ---- Article ---- */
+
+/* 80px between sections, 40px between text and figures, 16px under a heading and between paragraphs. */
+.cs-section {
+	margin-top: 80px;
+}
+.cs-section > * + * {
+	margin-top: 40px;
+}
+.cs-section > :is(.cs-heading + *, .cs-prose + .cs-prose) {
+	margin-top: 16px;
+}
+
+.cs-prose,
+.cs-caption {
+	max-width: var(--cs-measure);
+	line-height: 1.5;
+}
+.cs-prose > * + * {
+	margin-top: 16px;
+}
+.cs-prose h3 {
+	color: var(--cs-grey);
+}
+.cs-prose h3 + * {
+	margin-top: 8px;
+}
+.cs-prose ul {
+	padding-left: 1.25em;
+	list-style: disc;
+}
+.cs-prose li + li {
+	margin-top: 8px;
+}
+.cs-prose strong {
+	font-family: 'Allo About', 'Allo', sans-serif;
+	font-weight: 500;
+}
+.cs-pull {
+	font-size: 20px;
+	line-height: 24px;
+}
+.cs-prose .cs-quiet,
+.cs-caption {
+	color: var(--cs-grey);
+}
+
+.cs-gallery {
+	display: flex;
+	flex-direction: column;
+	gap: var(--cs-gap);
+}
+.cs-gallery[data-size='column'] {
+	width: var(--cs-measure);
+}
+.cs-gallery-row {
+	display: flex;
+	gap: var(--cs-gap);
+}
+.cs-image {
+	/* In a row, wider images take more of the width, so all come out equally tall. */
+	flex: var(--ratio) 1 0%;
+	aspect-ratio: var(--ratio);
+	position: relative;
+	overflow: hidden;
+	background: #f2f2f2;
+}
+.cs-image img {
+	position: absolute;
+	max-width: none;
+	object-fit: cover;
+}
+
+/* ---- Brand ---- */
+
+.cs-brand {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 40px var(--cs-gap);
+}
+.cs-brand-label {
+	margin-bottom: 8px;
+}
+.cs-swatches {
+	display: grid;
+	grid-template-columns: repeat(3, minmax(0, 1fr));
+	gap: var(--cs-gap);
+}
+.cs-swatch-chip {
+	height: 112px;
+}
+.cs-swatch-name {
+	margin-top: 8px;
+}
+.cs-swatch-hex,
+.cs-specimen-role {
+	color: var(--cs-grey);
+}
+.cs-specimens {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: 20px;
+}
+.cs-specimens svg {
+	display: block;
+	max-width: 100%;
+	height: auto;
+}
+.cs-specimen-role {
+	margin-bottom: 8px;
+}
+.cs-logos {
+	display: flex;
+	gap: var(--cs-gap);
+}
+.cs-logo {
+	display: flex;
+	flex: 1 1 0;
+	align-items: center;
+	height: 112px;
+	padding-inline: 16px;
+}
+.cs-logo img {
+	display: block;
+	width: 100%;
+	height: auto;
+}
+
+.cs-footer {
+	margin-top: 80px;
+}
+
+/* ---- Small screens ---- */
+
+@media (max-width: 815px) {
+	.cs-page {
+		--cs-measure: 100%;
+		padding-top: 88px;
+	}
+	.cs-meta {
+		grid-template-columns: minmax(0, 1fr);
+		row-gap: 16px;
+	}
+	.cs-gallery-row {
+		flex-direction: column;
+	}
+	.cs-image {
+		flex: none;
+	}
+	.cs-brand {
+		grid-template-columns: minmax(0, 1fr);
+	}
+}

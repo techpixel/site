@@ -20,6 +20,8 @@ const WINDOW_MARGIN_PX = 22;
 /** The PJs' 11-cell edge is sized for a portal several times larger. */
 const PORTAL_FEATHER_CELLS = 4;
 const PORTAL_PIXEL_PX = 4.5;
+/** How opaque the spiral's wireframe, and the header dots drawn over it, stay where the portal covers them. */
+const WIREFRAME_OPACITY = 0.25;
 /** The caption appears once the portal has opened this far. */
 const OPEN_ENOUGH = 0.7;
 /** After the PJ backdrops (0.52) and before the depth occluders (0.54) and the wireframe edges (1). */
@@ -118,6 +120,7 @@ export class Ph4Portal {
 		const geometry = new THREE.PlaneGeometry(2, 2);
 		this.slots = Array.from({ length: PH4_MASK_COUNT }, () => {
 			const maskUniforms = createHorizonsMaskUniforms();
+			maskUniforms.uMaskEdgeOpacity.value = WIREFRAME_OPACITY;
 			maskUniforms.uMaskFeather.value = PORTAL_FEATHER_CELLS;
 			const material = new THREE.ShaderMaterial({
 				vertexShader: VERT,

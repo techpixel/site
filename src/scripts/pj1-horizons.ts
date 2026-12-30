@@ -5,6 +5,9 @@ import {
 	HORIZONS_MOSAIC_MASK_GLSL,
 	portalBackdropDepth,
 	portalFacingGate,
+	portalMarginPx,
+	spreadMask,
+	spreadReveal,
 	type HorizonsMaskUniforms,
 } from './horizons-mask';
 import {
@@ -20,7 +23,6 @@ import {
 // - Animations from hackclub/horizons (BG.svelte 40s diagonal checker slide + Stripes.svelte staggered sweep)
 export const PJ1_LEFT_PX = PH2_SECTION_PX.right;
 export const PJ1_WIDTH_PX = 894;
-const PROJECT_URL = 'https://hack.club/horizons';
 
 // Curved rounded-rect Horizons banner on the spiral (Figma 19:1072)
 const PLAID_WINDOW = {
@@ -115,6 +117,7 @@ uniform vec2 uStripeRange0;
 uniform vec2 uStripeRange1;
 uniform vec2 uStripeRange2;
 uniform float uFgOpacity;
+uniform float uArtOpacity;
 ${HORIZONS_MOSAIC_MASK_GLSL}
 
 float stripeBandAlpha(vec2 localPt, float yMin, float yMax, vec2 xRange, float sw) {
@@ -164,7 +167,7 @@ void main() {
 	float outAlpha = fg.a + stripeAlpha * (1.0 - fg.a);
 	if (outAlpha < 0.01) discard;
 	vec3 outRgb = (fg.rgb * fg.a + stripeCol * stripeAlpha * (1.0 - fg.a)) / outAlpha;
-	gl_FragColor = vec4(outRgb, outAlpha);
+	gl_FragColor = vec4(outRgb, outAlpha * uArtOpacity);
 }
 `;
 
@@ -488,7 +491,10 @@ export class Pj1HorizonsOverlay {
 				uStripeRange1: { value: initRange.clone() },
 				uStripeRange2: { value: initRange.clone() },
 				uFgOpacity: { value: this.reducedMotion ? 1 : 0 },
+				uArtOpacity: { value: 1 },
 				...this.maskUniforms,
+				// The artwork stays inside the portal's own edge while the backdrop spreads.
+				uMaskSpread: { value: 0 },
 			},
 		});
 
@@ -722,6 +728,10 @@ export class Pj1HorizonsOverlay {
 		renderer: THREE.WebGLRenderer,
 		/** How open the portal is from hovering, 0-1. */
 		hoverReveal = 0,
+		/** How far its mask has spread from there over the screen, on the way into its case study, 0-1. */
+		spread = 0,
+		/** How opaque its artwork, and the wireframe over it, is meanwhile. */
+		artOpacity = 1,
 	) {
 		renderer.getDrawingBufferSize(this.tmpBufSize);
 		const bufW = Math.max(1, this.tmpBufSize.x);
@@ -738,8 +748,10 @@ export class Pj1HorizonsOverlay {
 		const facing = this.tmpWorldNormal.dot(this.tmpToCam);
 		this.lastFacing = facing;
 
-		const reveal = hoverReveal * portalFacingGate(facing);
+		const reveal = spreadReveal(hoverReveal * portalFacingGate(facing), spread);
 		this.maskUniforms.uMaskReveal.value = reveal;
+		this.maskUniforms.uMaskEdgeOpacity.value = artOpacity;
+		this.portalFgMaterial.uniforms.uArtOpacity.value = artOpacity;
 
 		const portalVisible = reveal > 0.001;
 		this.portalBgMesh.visible = portalVisible;
@@ -833,6 +845,7 @@ export class Pj1HorizonsOverlay {
 
 		this.maskUniforms.uMaskHalfSize.value.set(halfW, halfH);
 		this.maskUniforms.uMaskPixelSize.value = cellPx;
+		spreadMask(this.maskUniforms, spread, bufW, bufH);
 
 		camera.getWorldDirection(this.tmpCamForward);
 		this.tmpToCam.subVectors(this.tmpWorldCenter, camera.position);
@@ -844,7 +857,7 @@ export class Pj1HorizonsOverlay {
 			return;
 		}
 
-		const marginPx = cellPx * 28;
+		const marginPx = portalMarginPx(this.maskUniforms);
 		this.positionScreenPlane(
 			this.portalBgMesh,
 			camera,
@@ -983,20 +996,6 @@ export class Pj1HorizonsOverlay {
 
 		const [occluder] = this.raycaster.intersectObjects(occluders, false);
 		return !(occluder && occluder.distance < hit.distance - 1e-4);
-	}
-
-	handleClick(
-		clientX: number,
-		clientY: number,
-		canvas: HTMLCanvasElement,
-		camera: THREE.Camera,
-		occluders: THREE.Object3D[],
-	): boolean {
-		if (!this.hitTest(clientX, clientY, canvas, camera, occluders)) {
-			return false;
-		}
-		window.open(PROJECT_URL, '_blank', 'noopener,noreferrer');
-		return true;
 	}
 
 	dispose() {

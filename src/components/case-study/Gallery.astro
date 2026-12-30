@@ -1,0 +1,44 @@
+---
+import CaseImage, { type CaseImageProps } from './CaseImage.astro';
+import { zoomed } from '../../lib/sizes';
+
+interface Props {
+	/** Each row's images share one height and fill the width together. */
+	rows: CaseImageProps[][];
+	caption?: string;
+	/** `wide` is as wide as the hero. `column` is as wide as the text, for near-square screenshots taller than the screen otherwise. */
+	size?: 'wide' | 'column';
+}
+
+const { rows, caption, size = 'wide' } = Astro.props;
+const width = size === 'wide' ? 880 : 583;
+const ratioOf = ({ aspect, src }: CaseImageProps) => aspect ?? src.width / src.height;
+// Images of nearly one shape get exactly one, a sliver cropped off each, so the gaps line up from row to row.
+const evened = (row: CaseImageProps[]) => {
+	const ratios = row.map(ratioOf);
+	if (Math.max(...ratios) / Math.min(...ratios) > 1.1) return row;
+	const aspect = ratios.reduce((sum, ratio) => sum + ratio, 0) / ratios.length;
+	return row.map((image) => ({ ...image, aspect }));
+};
+// A cropped image is drawn wider than its frame, so it needs more pixels.
+const zoom = (image: CaseImageProps) => (image.crop ? image.crop.width / 100 : 1);
+---
+
+<figure class="cs-gallery" data-size={size}>
+	{
+		rows.map(evened).map((row) => {
+			const total = row.reduce((sum, image) => sum + ratioOf(image), 0);
+			return (
+				<div class="cs-gallery-row">
+					{row.map((image) => (
+						<CaseImage
+							{...image}
+							sizes={`(min-width: 816px) ${zoomed(Math.round((width * ratioOf(image) * zoom(image)) / total))}, ${Math.round(100 * zoom(image))}vw`}
+						/>
+					))}
+				</div>
+			);
+		})
+	}
+	{caption && <figcaption class="cs-caption">{caption}</figcaption>}
+</figure>

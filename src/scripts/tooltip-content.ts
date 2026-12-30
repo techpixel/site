@@ -18,3 +18,8 @@ export const PURDUE_HACKERS_TOOLTIP: TooltipContent = {
 export const PROJECT_IDS = ['horizons', 'midnight', 'bloom', 'warp'] as const;
 
 export type ProjectId = (typeof PROJECT_IDS)[number];
+
+/** Where a click on a project without a case study goes. Each needs a `.case-view` in index.astro to go through. */
+export const PROJECT_LINKS: { readonly [id in ProjectId]?: string } = {
+	warp: 'https://www.figma.com/community/plugin/1700406956465918689/warp',
+};

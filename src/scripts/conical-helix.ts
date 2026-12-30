@@ -19,7 +19,7 @@ import { Ph2ArrowsOverlay } from './ph2-arrows';
 import { SocialStickersOverlay } from './social-stickers';
 import { PH3_CARDS_WIDTH_PX, PH3_SECTION_PX, Ph3CardsOverlay } from './ph3-cards';
 import { Ph3PapersOverlay } from './ph3-papers';
-import type { ProjectId } from './tooltip-content';
+import { PROJECT_LINKS, type ProjectId } from './tooltip-content';
 import { SECTION_HEADER_PX, SectionHeaderOverlay } from './work-header';
 import { DVD1_SECTION_PX, DVD1_WINDOW_PX, StripeDividerOverlay } from './stripe-divider';
 import {
@@ -32,6 +32,7 @@ import {
 	projectMaskUniform,
 	revealForMorph,
 	stepPortalSpring,
+	type HorizonsMaskUniforms,
 } from './horizons-mask';
 import { PJ1_LEFT_PX, PJ1_WIDTH_PX, Pj1HorizonsOverlay } from './pj1-horizons';
 import { PJ2_LEFT_PX, PJ2_WIDTH_PX, Pj2MidnightOverlay } from './pj2-midnight';
@@ -57,6 +58,8 @@ import { CurvedBackground } from './curved-background';
 import { introDots } from './intro-dots';
 import { introMarks } from './intro-marks';
 import { climbLeft, OPEN_AT_MS } from './intro-dots-core';
+import { CaseTransition } from './case-transition';
+import { casePath, isCaseId } from '../lib/case-studies';
 
 // The section nav's "About" lands with this much of PH5 (its photo and bio) past the front of the coil.
 const PH5_INTRO_FOCUS_PX = 650;
@@ -682,8 +685,10 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 	let needsRender = true;
 	let disposed = false;
 	let rafId: number | null = null;
+	/** Whether a case study covers the canvas, which then rests. */
+	let caseCovers = false;
 	function scheduleFrame() {
-		if (rafId === null && !disposed && !document.hidden) {
+		if (rafId === null && !disposed && !document.hidden && !caseCovers) {
 			rafId = requestAnimationFrame(animate);
 		}
 	}
@@ -1729,11 +1734,14 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		openVelocity: 0,
 	}));
 	let hoveredPortal: (typeof projectPortals)[number] | null = null;
+	/** A project's portal also stays open while it is opened into its case study. */
+	const wantsPortalOpen = (project: (typeof projectPortals)[number]) =>
+		project === hoveredPortal || project.id === caseTransition.active;
 	/** Opens the hovered project's portal and closes the rest; true while any is moving. */
 	const updateProjectHover = (dt: number): boolean => {
 		let moving = false;
 		for (const project of projectPortals) {
-			if (stepPortalSpring(project, project === hoveredPortal, dt, reducedMotion)) moving = true;
+			if (stepPortalSpring(project, wantsPortalOpen(project), dt, reducedMotion)) moving = true;
 		}
 		return moving;
 	};
@@ -1745,6 +1753,40 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		const { uMaskCenter: { value: center }, uMaskHalfSize: { value: half } } = portal.maskUniforms;
 		return Math.abs((x - rect.left) * scale - center.x) < half.x &&
 			Math.abs(renderer.domElement.height - (y - rect.top) * scale - center.y) < half.y;
+	};
+	const reducedMotion =
+		typeof matchMedia === 'function' &&
+		matchMedia('(prefers-reduced-motion: reduce)').matches;
+	const caseTransition = new CaseTransition(canvas, reducedMotion, {
+		onOpen: () => {
+			closeAllProjects();
+			setSpiralGapOpen(false, false);
+			// Nothing but the mask's edge moves, so the coil stops where it is.
+			targetScrollAngle = currentScrollAngle;
+			requestRender();
+		},
+		onClose: () => {
+			caseCovers = false;
+			lastFrameTime = null;
+			requestRender();
+		},
+	});
+	scene.add(caseTransition.fade);
+	/** The project a click at a client point is for: the one pointed at, or whose open portal covers the point. */
+	const projectAt = (...hitArgs: Parameters<RibbonProjectOverlay['hitTest']>) =>
+		projectPortals.find(({ portal }) => portal.hitTest(...hitArgs)) ??
+		(hoveredPortal && portalCovers(hoveredPortal, hitArgs[0], hitArgs[1]) ? hoveredPortal : null);
+	/** Opens the clicked project's case study or link, if it has one; true if a project was clicked. */
+	const clickProject = (e: PointerEvent, ...hitArgs: Parameters<RibbonProjectOverlay['hitTest']>) => {
+		const project = projectAt(...hitArgs);
+		if (!project) return false;
+		const { id } = project;
+		const url = isCaseId(id) ? casePath(id) : PROJECT_LINKS[id];
+		if (!url || introPhase !== 'done' || e.button > 1) return true;
+		if (e.button === 1 || e.metaKey || e.ctrlKey) window.open(url, '_blank', 'noopener');
+		else if (isCaseId(id)) caseTransition.open(id);
+		else caseTransition.openLink(id, url);
+		return true;
 	};
 	const firstProjectAngle = projectPortals[0].centerAngle;
 	const dvd2CenterAngle = angleAtRibbonPosition(PH4_SECTION_PX.left + PH4_SECTION_PX.width / 2);
@@ -1787,13 +1829,16 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		span.set(facingPx - quarterTurnPx, facingPx + quarterTurnPx);
 	};
 	const syncProjectPortals = () => {
-		for (const { portal, open, centerPx, centerAngle } of projectPortals) {
-			portal.syncCamera(camera, renderer, revealForMorph(open));
+		let casePortal: HorizonsMaskUniforms | null = null;
+		for (const { id, portal, open, centerPx, centerAngle } of projectPortals) {
+			portal.syncCamera(camera, renderer, revealForMorph(open), caseTransition.spread(id), caseTransition.artOpacity(id));
+			if (id === caseTransition.active) casePortal = portal.maskUniforms;
 			setWireframeSpan(portal.maskUniforms.uMaskWireframeSpan.value, centerPx, centerAngle);
 		}
 		for (const mask of ph4Portal.maskUniforms) {
 			setWireframeSpan(mask.uMaskWireframeSpan.value, PH4_SECTION_PX.left + PH4_SECTION_PX.width / 2, dvd2CenterAngle);
 		}
+		caseTransition.syncFade(casePortal);
 	};
 	/** The hovered project, while its portal shows. */
 	const hoveredCardProject = (): ProjectId | null =>
@@ -1804,7 +1849,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 	 * the right one shows at once.
 	 */
 	const projectTooltipKind = (): 'card' | 'name' | null =>
-		hoveredPortal && (portalFacingGate(hoveredPortal.portal.facing) > 0.85 ? 'card' : 'name');
+		caseTransition.active ? null : hoveredPortal && (portalFacingGate(hoveredPortal.portal.facing) > 0.85 ? 'card' : 'name');
 	syncProjectPortals();
 	stripeDivider.setScrollAngle(currentScrollAngle, camera);
 
@@ -1903,10 +1948,6 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 	silhouetteEdges.frustumCulled = false;
 	silhouetteEdges.visible = false;
 	helixGroup.add(silhouetteEdges);
-
-	const reducedMotion =
-		typeof matchMedia === 'function' &&
-		matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 	// The intro is drawn by introDots, over this canvas. It stays black until the site behind it has loaded
 	// and been drawn a few times without a hitch, so nothing is left to set up once the spiral starts fading in.
@@ -2374,6 +2415,8 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 	siteWordmarkEl?.addEventListener('click', onWordmarkClick);
 
 	const onWheel = (e: WheelEvent) => {
+		// The case study scrolls on its own.
+		if (caseTransition.active) return;
 		if (introPhase !== 'done') {
 			e.preventDefault();
 			return;
@@ -2549,7 +2592,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			if (spiralGapOpen || spiralStretch > 1e-3) return;
 			if (
 				(hoveredPortal && portalCovers(hoveredPortal, e.clientX, e.clientY) || ph4Portal.covers(e.clientX, e.clientY) || !socialStickers.handleClick(...clickArgs)) &&
-				!projectPortals.some(({ portal }) => portal.handleClick(...clickArgs)) &&
+				!clickProject(e, ...clickArgs) &&
 				(e.button !== 0 || !ph3Papers.handleClick(...clickArgs)) &&
 				!ph3Cards.handleClick(...clickArgs) &&
 				(e.button !== 0 || !ph6.handleClick(...clickArgs))
@@ -2975,13 +3018,20 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 	};
 	projectsShelfBackEl?.addEventListener('click', onProjectsShelfBackClick);
 	moreProjectsLink?.addEventListener('click', onMoreProjectsClick);
+	/** Where the mouse is, also over a case study. */
+	let lastMouse: { x: number; y: number } | null = null;
 	const trackPointer = (event: PointerEvent) => {
 		// From here rather than the canvas, so tooltips also keep up with a button held, and while they fade out over the page.
 		for (const tooltip of tooltips) tooltip.move({ x: event.clientX, y: event.clientY });
+		lastMouse = event.pointerType === 'mouse' ? { x: event.clientX, y: event.clientY } : null;
 	};
 	window.addEventListener('pointermove', trackPointer, true);
 	const onProjectsKey = (e: KeyboardEvent) => {
 		if (e.key === 'Escape') {
+			if (caseTransition.active) {
+				caseTransition.close();
+				return;
+			}
 			if (allProjectsOpen) closeAllProjects();
 			if (spiralGapOpen) setSpiralGapOpen(false);
 		}
@@ -3071,6 +3121,10 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		}
 		if (updateIntro() || introClimb) needsRender = true;
 		if (updatePrepare(now)) needsRender = true;
+		const lastCase = caseTransition.active;
+		if (caseTransition.update(dt)) needsRender = true;
+		// Back from a case study, whatever the mouse is over by now is hovered again.
+		if (lastCase && !caseTransition.active && lastMouse) pendingHover = lastPointerPos = lastMouse;
 		if (updateCoilScrew(now)) needsRender = true;
 		if (updateSpiralGap(now)) needsRender = true;
 		if (coilAway()) hoveredPortal = null;
@@ -3215,6 +3269,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			const projectHovered = hoveredProject !== null;
 			// Off its window, an open portal still holds while the pointer stays on it.
 			hoveredPortal = hoveredProject ?? (onPortal ? lastPortal : null);
+			if (hoveredPortal) caseTransition.prepare(hoveredPortal.id);
 			const projectLabel = hoveredProject && projectTooltipKind() === 'name' ? `${hoveredProject.label} ↗` : null;
 			const cardHover = stickerLabel === null && !projectHovered
 				? ph3Cards.handlePointerMove(...hoverArgs)
@@ -3271,7 +3326,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			}
 			canvas.style.cursor = stripesHovered
 				? 'grab'
-				: footerHovered || (overlayHovered && dvd2Surface !== 'tile') || albumHovered || ribbonHovered
+				: footerHovered || (hoveredPortal && (isCaseId(hoveredPortal.id) || PROJECT_LINKS[hoveredPortal.id])) || (overlayHovered && dvd2Surface !== 'tile') || albumHovered || ribbonHovered
 					? 'pointer'
 					: '';
 			pendingHover = null;
@@ -3500,7 +3555,16 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			}
 			renderView();
 		}
-		if (coveredByIntro()) {
+		if (caseTransition.covers) {
+			caseTransition.settle();
+			// Reached with the browser's forward button, the study can be opened from anywhere on the spiral. Its project is
+			// brought to the front out of sight, so going back leads to it.
+			const project = projectPortals.find(({ id }) => id === caseTransition.active);
+			if (project && Math.abs(project.centerAngle - currentScrollAngle) > Math.PI / 3) stepScrollAngleDirect(project.centerAngle);
+			caseCovers = true;
+			lastFrameTime = null;
+			pacer.pause();
+		} else if (coveredByIntro()) {
 			lastFrameTime = null;
 			pacer.pause();
 		} else if (
@@ -3515,7 +3579,8 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			arrowsScrollActive ||
 			Math.abs(targetScrollAngle - currentScrollAngle) > 1e-6 ||
 			portalsMoving ||
-			projectPortals.some((project) => project.open !== (project === hoveredPortal ? 1 : 0)) ||
+			caseTransition.active !== null ||
+			projectPortals.some((project) => project.open !== (wantsPortalOpen(project) ? 1 : 0)) ||
 			socialStickers.isAnimating ||
 			headlineDotMatrix.isAnimating ||
 			snapWaveActive ||
@@ -3616,6 +3681,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		dvd3.material.uniforms.uGap.value.dispose();
 		dvd3.material.dispose();
 		ph4Portal.dispose();
+		caseTransition.dispose();
 		for (const { portal } of projectPortals) portal.dispose();
 		backsideOverlay.dispose();
 		staticEdges.geometry.dispose();

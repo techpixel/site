@@ -5,6 +5,9 @@ import {
 	HORIZONS_MOSAIC_MASK_GLSL,
 	portalBackdropDepth,
 	portalFacingGate,
+	portalMarginPx,
+	spreadMask,
+	spreadReveal,
 	PORTAL_BG_BLEED_PX,
 	type HorizonsMaskUniforms,
 } from './horizons-mask';
@@ -20,7 +23,6 @@ import {
 //   with giant castle silhouette, MIDNIGHT logo, and monocle crow over the spiral wireframe
 export const PJ2_LEFT_PX = PJ1_LEFT_PX + PJ1_WIDTH_PX;
 export const PJ2_WIDTH_PX = 894;
-const PROJECT_URL = 'https://midnight.hackclub.com';
 
 const PLAID_WINDOW = {
 	left: PJ2_LEFT_PX + 8,
@@ -94,6 +96,7 @@ void main() {
 const PORTAL_FG_FRAG_SHADER = /* glsl */ `
 uniform sampler2D uFgMap;
 uniform float uFgOpacity;
+uniform float uArtOpacity;
 ${HORIZONS_MOSAIC_MASK_GLSL}
 
 void main() {
@@ -102,7 +105,7 @@ void main() {
 	vec2 portalUv = (gl_FragCoord.xy - uMaskCenter) / (uMaskHalfSize * 2.0) + 0.5;
 	if (portalUv.y < 0.0 || portalUv.y > 1.0) discard;
 	vec4 fg = texture2D(uFgMap, clamp(portalUv, 0.0, 1.0));
-	fg.a *= uFgOpacity;
+	fg.a *= uFgOpacity * uArtOpacity;
 	if (fg.a < 0.01) discard;
 	gl_FragColor = fg;
 }
@@ -362,7 +365,10 @@ export class Pj2MidnightOverlay {
 			uniforms: {
 				uFgMap: { value: this.fgTexture },
 				uFgOpacity: { value: 0 },
+				uArtOpacity: { value: 1 },
 				...this.maskUniforms,
+				// The artwork stays inside the portal's own edge while the backdrop spreads.
+				uMaskSpread: { value: 0 },
 			},
 		});
 
@@ -711,6 +717,10 @@ export class Pj2MidnightOverlay {
 		renderer: THREE.WebGLRenderer,
 		/** How open the portal is from hovering, 0-1. */
 		hoverReveal = 0,
+		/** How far its mask has spread from there over the screen, on the way into its case study, 0-1. */
+		spread = 0,
+		/** How opaque its artwork, and the wireframe over it, is meanwhile. */
+		artOpacity = 1,
 	) {
 		this.tmpWorldCenter.copy(this.midCenterLocal);
 		this.windowMesh.localToWorld(this.tmpWorldCenter);
@@ -723,8 +733,10 @@ export class Pj2MidnightOverlay {
 		const facing = this.tmpWorldNormal.dot(this.tmpToCam);
 		this.lastFacing = facing;
 
-		const reveal = hoverReveal * portalFacingGate(facing);
+		const reveal = spreadReveal(hoverReveal * portalFacingGate(facing), spread);
 		this.maskUniforms.uMaskReveal.value = reveal;
+		this.maskUniforms.uMaskEdgeOpacity.value = artOpacity;
+		this.portalFgMaterial.uniforms.uArtOpacity.value = artOpacity;
 		this.portalFgMaterial.uniforms.uFgOpacity.value =
 			THREE.MathUtils.smoothstep(reveal, 0.2, 0.65);
 
@@ -822,6 +834,7 @@ export class Pj2MidnightOverlay {
 
 		this.maskUniforms.uMaskHalfSize.value.set(halfW, halfH);
 		this.maskUniforms.uMaskPixelSize.value = cellPx;
+		spreadMask(this.maskUniforms, spread, bufW, bufH);
 
 		camera.getWorldDirection(this.tmpCamForward);
 		this.tmpToCam.subVectors(this.tmpWorldCenter, camera.position);
@@ -833,7 +846,7 @@ export class Pj2MidnightOverlay {
 			return;
 		}
 
-		const marginPx = cellPx * 28;
+		const marginPx = portalMarginPx(this.maskUniforms);
 		this.positionScreenPlane(
 			this.portalBgMesh,
 			camera,
@@ -877,20 +890,6 @@ export class Pj2MidnightOverlay {
 
 		const [occluder] = this.raycaster.intersectObjects(occluders, false);
 		return !(occluder && occluder.distance < hit.distance - 1e-4);
-	}
-
-	handleClick(
-		clientX: number,
-		clientY: number,
-		canvas: HTMLCanvasElement,
-		camera: THREE.Camera,
-		occluders: THREE.Object3D[],
-	): boolean {
-		if (!this.hitTest(clientX, clientY, canvas, camera, occluders)) {
-			return false;
-		}
-		window.open(PROJECT_URL, '_blank', 'noopener,noreferrer');
-		return true;
 	}
 
 	dispose() {

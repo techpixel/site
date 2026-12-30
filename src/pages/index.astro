@@ -1,6 +1,8 @@
 ---
 import Tooltips from "../components/Tooltips.astro";
 import BandContent from "../components/BandContent.astro";
+import HorizonsCase from "../components/case-study/HorizonsCase.astro";
+import MidnightCase from "../components/case-study/MidnightCase.astro";
 import cornerWordmarkSvg from "../assets/corner-wordmark.svg?raw";
 import endingMailSvg from "../assets/ending/mail.svg?raw";
 import endingXFrameSvg from "../assets/ending/x-frame.svg?raw";
@@ -253,6 +255,46 @@ const preloadArrow = (i: number) =>
                 height: 100vh;
                 cursor: default;
                 touch-action: none;
+            }
+
+            .case-view {
+                position: fixed;
+                inset: 0;
+                overflow-y: auto;
+                overscroll-behavior: contain;
+                background: #ffffff;
+                outline: none;
+            }
+            .case-view-warp {
+                background: #2c2c2c;
+            }
+            .case-view[hidden] {
+                display: none;
+            }
+            /* Laid out ahead of time, while its project is hovered. */
+            .case-view[data-shown="false"] {
+                visibility: hidden;
+            }
+            /* The chrome leaves and returns along with the change (case-transition.ts). */
+            body[data-case="in"]
+                :is(
+                    .section-nav,
+                    .site-wordmark-corner,
+                    .ending-contact,
+                    .more-projects-link
+                ) {
+                opacity: 0;
+                visibility: hidden;
+                transition:
+                    opacity 130ms ease-out,
+                    visibility 0s linear 130ms;
+            }
+            :global(body[data-case="in"] .tooltip) {
+                opacity: 0;
+                transition: opacity 130ms ease-out;
+            }
+            body[data-case="out"] :is(.section-nav, .site-wordmark-corner) {
+                transition: opacity 260ms ease-out 140ms;
             }
 
             #helix-front-canvas {
@@ -1143,6 +1185,15 @@ const preloadArrow = (i: number) =>
         <div class="band-staging">
             <BandContent />
         </div>
+        <!-- The case studies lie behind the coil's canvas, which fades away over them (case-transition.ts). -->
+        <div class="case-view" data-case-view="horizons" tabindex="-1" hidden>
+            <HorizonsCase embedded />
+        </div>
+        <div class="case-view" data-case-view="midnight" tabindex="-1" hidden>
+            <MidnightCase embedded />
+        </div>
+        <!-- On the way to its Figma page. -->
+        <div class="case-view case-view-warp" data-case-view="warp" tabindex="-1" hidden></div>
         <canvas
             id="helix-canvas"
             aria-label="Downward conical helix rectangular prism"

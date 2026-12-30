@@ -1,0 +1,84 @@
+---
+import type { ImageMetadata } from 'astro';
+import { Image } from 'astro:assets';
+
+type Specimen =
+	| { role: string; family: string; text: string; size: number; tracking?: number }
+	// Typefaces we can't serve as web fonts, drawn as outlines instead.
+	| { role: string; svg: (props: Record<string, unknown>) => unknown; label: string };
+
+interface Props {
+	palettes: { title: string; colors: { name: string; hex: string }[] }[];
+	type: Specimen[];
+	logos?: {
+		src: ImageMetadata | string;
+		alt: string;
+		background: string;
+	}[];
+}
+
+const { palettes, type, logos } = Astro.props;
+---
+
+<div class="cs-brand">
+	{
+		palettes.map((palette) => (
+			<div>
+				<h3 class="cs-brand-label">{palette.title}</h3>
+				<div class="cs-swatches">
+					{palette.colors.map((color) => (
+						<div>
+							<div class="cs-swatch-chip" style={`background: ${color.hex}`} />
+							<p class="cs-swatch-name">{color.name}</p>
+							<p class="cs-swatch-hex">{color.hex}</p>
+						</div>
+					))}
+				</div>
+			</div>
+		))
+	}
+	<div>
+		<h3 class="cs-brand-label">Typography</h3>
+		<div class="cs-specimens">
+			{
+				type.map((specimen) => (
+					<div>
+						<p class="cs-specimen-role">{specimen.role}</p>
+						{'svg' in specimen ? (
+							<specimen.svg role="img" aria-label={specimen.label} />
+						) : (
+							<p
+								style={`font-family: '${specimen.family}'; font-size: ${specimen.size}px; letter-spacing: ${specimen.tracking ?? 0}px; line-height: 1`}
+							>
+								{specimen.text}
+							</p>
+						)}
+					</div>
+				))
+			}
+		</div>
+	</div>
+	{
+		logos && (
+			<div>
+				<h3 class="cs-brand-label">Logo</h3>
+				<div class="cs-logos">
+					{logos.map((logo) => (
+						<div class="cs-logo" style={`background: ${logo.background}`}>
+							{typeof logo.src === 'string' ? (
+								<img src={logo.src} alt={logo.alt} loading="lazy" />
+							) : (
+								<Image
+									src={logo.src}
+									alt={logo.alt}
+									widths={[320, 640]}
+									sizes="320px"
+								/>
+							)}
+						</div>
+					))}
+				</div>
+			</div>
+		)
+	}
+</div>
