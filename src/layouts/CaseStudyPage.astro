@@ -1,4 +1,5 @@
 ---
+import Meta from '../components/Meta.astro';
 import { CASE_STUDIES, type CaseId } from '../lib/case-studies';
 
 // A case study opened by its own URL. From the spiral it opens inside the home page instead (case-transition.ts).
@@ -6,7 +7,8 @@ interface Props {
 	id: CaseId;
 }
 
-const { title, description } = CASE_STUDIES[Astro.props.id];
+const { id } = Astro.props;
+const { title, description } = CASE_STUDIES[id];
 ---
 
 <!doctype html>
@@ -15,8 +17,7 @@ const { title, description } = CASE_STUDIES[Astro.props.id];
 		<meta charset="utf-8" />
 		<meta name="viewport" content="width=device-width, initial-scale=1" />
 		<meta name="generator" content={Astro.generator} />
-		<title>{title}</title>
-		<meta name="description" content={description} />
+		<Meta page={id} title={title} description={description} />
 		<link rel="preload" href="/fonts/allo-about-regular.ttf" as="font" type="font/ttf" crossorigin />
 		<style is:global>
 			html,

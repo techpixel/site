@@ -1,4 +1,5 @@
 ---
+import Meta from "../components/Meta.astro";
 import Tooltips from "../components/Tooltips.astro";
 import BandContent from "../components/BandContent.astro";
 import HorizonsCase from "../components/case-study/HorizonsCase.astro";
@@ -141,7 +142,7 @@ const preloadArrow = (i: number) =>
         <meta charset="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <meta name="generator" content={Astro.generator} />
-        <title>Conical Helix</title>
+        <Meta page="home" />
         <link
             rel="preload"
             href="/fonts/luminator-8x16.otf"

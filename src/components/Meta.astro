@@ -1,0 +1,45 @@
+---
+import meta from '../meta.json';
+
+// A page's title, description, social card and favicon, from meta.json: `site` is shared, the rest is per page.
+// Empty og fields fall back to the title and description.
+interface Props {
+	page: Exclude<keyof typeof meta, 'site'>;
+	/** Used while the page's own field in meta.json is empty. */
+	title?: string;
+	description?: string;
+}
+
+const { site } = meta;
+const { page } = Astro.props;
+const { ogTitle, ogDescription, ...own } = meta[page];
+const title = own.title || Astro.props.title;
+const description = own.description || Astro.props.description;
+const cardTitle = ogTitle || title;
+const cardDescription = ogDescription || description;
+// Crawlers need absolute URLs.
+const image = new URL(site.image, site.url);
+const url = new URL(Astro.url.pathname, site.url);
+---
+
+{title && <title>{title}</title>}
+{description && <meta name="description" content={description} />}
+{site.author && <meta name="author" content={site.author} />}
+{site.keywords.length > 0 && <meta name="keywords" content={site.keywords.join(', ')} />}
+{site.themeColor && <meta name="theme-color" content={site.themeColor} />}
+<link rel="canonical" href={url} />
+<link rel="icon" href={site.faviconPng} type="image/png" sizes="32x32" />
+<link rel="icon" href={site.favicon} type="image/svg+xml" sizes="any" />
+<meta property="og:site_name" content={site.siteName} />
+<meta property="og:type" content={site.type} />
+<meta property="og:locale" content={site.locale} />
+<meta property="og:url" content={url} />
+{cardTitle && <meta property="og:title" content={cardTitle} />}
+{cardDescription && <meta property="og:description" content={cardDescription} />}
+<meta property="og:image" content={image} />
+<meta property="og:image:width" content="1200" />
+<meta property="og:image:height" content="630" />
+<meta property="og:image:alt" content={site.imageAlt} />
+<meta name="twitter:card" content={site.twitter.card} />
+{site.twitter.site && <meta name="twitter:site" content={site.twitter.site} />}
+{site.twitter.creator && <meta name="twitter:creator" content={site.twitter.creator} />}

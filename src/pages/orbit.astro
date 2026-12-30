@@ -1,5 +1,6 @@
 ---
 // A free camera round the spiral, for taking shots of it. The panel and what it drives are in orbit.ts.
+import meta from "../meta.json";
 import BandContent from "../components/BandContent.astro";
 import Tooltips from "../components/Tooltips.astro";
 import "../styles/spiral-fonts.css";
@@ -29,6 +30,7 @@ const KEYS: { does: string; id?: string; keys: [code: string, label: string][] }
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <meta name="robots" content="noindex" />
         <title>Orbit</title>
+        <link rel="icon" href={meta.site.favicon} type="image/svg+xml" />
         <style>
             html,
             body {

@@ -1,0 +1,49 @@
+{
+	"site": {
+		"siteName": "manitej.com",
+		"url": "https://manitej.com",
+		"image": "/og.png",
+		"imageAlt": "Manitej Boorgu",
+		"favicon": "/favicon.svg",
+		"faviconPng": "/favicon.png",
+		"type": "website",
+		"locale": "en_US",
+		"author": "Manitej Boorgu",
+		"keywords": [
+			"manitej",
+			"design",
+			"programmer",
+			"hack club"
+		],
+		"themeColor": "#2f3039",
+		"twitter": {
+			"card": "summary_large_image",
+			"site": "",
+			"creator": ""
+		}
+	},
+	"home": {
+		"title": "manitej boorgu",
+		"description": "hey! i'm manitej! I'm a programmer and designer doing things.",
+		"ogTitle": "",
+		"ogDescription": ""
+	},
+	"horizons": {
+		"title": "",
+		"description": "",
+		"ogTitle": "",
+		"ogDescription": ""
+	},
+	"midnight": {
+		"title": "",
+		"description": "",
+		"ogTitle": "",
+		"ogDescription": ""
+	},
+	"bloom": {
+		"title": "",
+		"description": "",
+		"ogTitle": "",
+		"ogDescription": ""
+	}
+}

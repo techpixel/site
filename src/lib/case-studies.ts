@@ -1,16 +1,18 @@
-/** The projects with a page of their own: a case study at /work/<id>, or Bloom's app at /bloom. */
+import meta from '../meta.json';
+
+/** The projects with a page of their own: a case study at /work/<id>, or Bloom's app at /bloom. meta.json's text wins once filled in. */
 export const CASE_STUDIES = {
 	horizons: {
-		title: 'Hack Club’s Horizons · Manitej Boorgu',
-		description: 'Branding & UI/UX for a collection of hackathons across the world.',
+		title: meta.horizons.title || 'Hack Club’s Horizons · Manitej Boorgu',
+		description: meta.horizons.description || 'Branding & UI/UX for a collection of hackathons across the world.',
 	},
 	midnight: {
-		title: 'Hack Club’s Midnight · Manitej Boorgu',
-		description: 'Branding & UI/UX for a hackathon in Vienna.',
+		title: meta.midnight.title || 'Hack Club’s Midnight · Manitej Boorgu',
+		description: meta.midnight.description || 'Branding & UI/UX for a hackathon in Vienna.',
 	},
 	bloom: {
-		title: 'Bloom · Manitej Boorgu',
-		description: 'Bloom notices the time you spend with friends in person, asks how it felt, and shows you the story of your friendships across the week and the month.',
+		title: meta.bloom.title || 'Bloom · Manitej Boorgu',
+		description: meta.bloom.description || 'Bloom notices the time you spend with friends in person, asks how it felt, and shows you the story of your friendships across the week and the month.',
 	},
 } as const;
 
