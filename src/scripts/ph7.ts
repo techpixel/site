@@ -13,10 +13,10 @@ import { PH6_LEFT_PX, PH6_WIDTH_PX } from './ph6';
 import { RIBBON_HEIGHT_PX, type OutwardSurfaceSampler } from './ribbon-content';
 
 // PH7 (Figma 165:1368, 1021px wide, including the trailing stripes drawn by ph6.ts): "Random Photos of Friends" over a row of six photo slots, right after PH6 (the
-// favourite things and the album) on the same strip. It's a carousel of three sets of six photos, one set per word.
+// favourite things and the album) on the same strip. It's a carousel of two sets of six photos, one set per word.
 // Every PERIOD_S the row sweeps up in a continuous left-to-right wave: each tile rises out of the top of the frame,
 // over the heading, as the next set's tile rises into its slot from below the frame. The heading fades to black as the
-// wave starts and fades back in with the next word ("Friends" -> "Food" -> "Cities") as the tiles over it clear.
+// wave starts and fades back in with the next word ("Friends" <-> "Cities") as the tiles over it clear.
 // When PH7 first scrolls into view, the initial six tiles slide up from below the frame in the same left-to-right wave
 // before the PERIOD_S carousel begins. Seen on another coil turn, the first set just rests in place (no entrance, no
 // carousel). It all sits on its own strip, repainted only while it moves.
@@ -24,7 +24,7 @@ export const PH7_LEFT_PX = PH6_LEFT_PX + PH6_WIDTH_PX;
 /** Figma's content frame (166:1469), which clips the tiles: 24px in from the sides, 16px from the top and bottom. */
 export const PH7_FRAME = { x: PH7_LEFT_PX + 24, y: 16, w: 856, h: 168 } as const;
 const PH7_HEADING_TEXT = 'Random Photos of';
-const PH7_WORDS = ['Friends', 'Food', 'Cities'] as const;
+const PH7_WORDS = ['Friends', 'Cities'] as const;
 /** The heading, with an optional word one space after "of". */
 const ph7Heading = (word?: string): TextBlock => ({
 	x: PH7_FRAME.x,
@@ -35,10 +35,10 @@ const ph7Heading = (word?: string): TextBlock => ({
 });
 // The slots hang 32px under the heading's top and fill the frame's width, 8px apart.
 const PH7_SLOTS = { x: PH7_FRAME.x, y: PH7_FRAME.y + 32, size: 136, pitch: 144, count: 6, radius: 9.739 } as const;
-/** Each word's six photos (null until it's in: the slot shows that set's placeholder grey instead). */
-const PH7_PHOTOS: readonly (readonly (string | null)[])[] = PH7_WORDS.map(() => Array<string | null>(PH7_SLOTS.count).fill(null));
-const PH7_PLACEHOLDERS = ['#d9d9d9', '#b8b8b8', '#979797'] as const;
-const PH7_PHOTO_URLS = PH7_PHOTOS.flat().filter((url): url is string => url !== null);
+/** Each word's six photos, one per slot: `friends-1.jpg` to `cities-6.jpg`. */
+const PH7_PHOTOS = PH7_WORDS.map((word) => Array.from({ length: PH7_SLOTS.count }, (_, slot) => `/images/ph7/${word.toLowerCase()}-${slot + 1}.jpg`));
+/** Shown in a slot whose photo failed to load. */
+const PH7_FALLBACK = '#d9d9d9';
 const PH7_CAROUSEL = {
 	periodS: 5,
 	/** One tile's rise (eased in and out), and the tight delay from one tile to the next so all six move together as
@@ -69,16 +69,15 @@ const PH7_STRIP_SCALE = 2;
 const easeInOutCubic = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
 const easeOutCubic = (t: number) => 1 - (1 - t) ** 3;
 
-/** One tile: the set's photo for this slot, cropped to a square, or the set's placeholder grey. */
+/** One tile: the set's photo for this slot, cropped to a square, or grey if it failed to load. */
 function drawPh7Tile(ctx: CanvasRenderingContext2D, x: number, y: number, set: number, slot: number, images: Map<string, HTMLImageElement | null>) {
 	const { size, radius } = PH7_SLOTS;
-	const url = PH7_PHOTOS[set][slot];
-	const photo = url ? images.get(url) : undefined;
+	const photo = images.get(PH7_PHOTOS[set][slot]);
 	ctx.save();
 	ctx.beginPath();
 	ctx.roundRect(x, y, size, size, radius);
 	if (!photo) {
-		ctx.fillStyle = PH7_PLACEHOLDERS[set];
+		ctx.fillStyle = PH7_FALLBACK;
 		ctx.fill();
 	} else {
 		ctx.clip();
@@ -143,7 +142,7 @@ export class Ph7Overlay {
 
 		void Promise.all([
 			document.fonts.load(`500 14px "${FONT_FAMILY}"`).catch(() => []),
-			...PH7_PHOTO_URLS.map((url) => loadImage(url).then((image) => this.images.set(url, image))),
+			...PH7_PHOTOS.flat().map((url) => loadImage(url).then((image) => this.images.set(url, image))),
 		]).then(() => {
 			if (this.disposed) return;
 			this.ready = true;
