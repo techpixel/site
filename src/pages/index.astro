@@ -4,6 +4,7 @@ import BandContent from "../components/BandContent.astro";
 import HorizonsCase from "../components/case-study/HorizonsCase.astro";
 import MidnightCase from "../components/case-study/MidnightCase.astro";
 import BloomCase from "../components/case-study/BloomCase.astro";
+import "../styles/spiral-fonts.css";
 import cornerWordmarkSvg from "../assets/corner-wordmark.svg?raw";
 import endingMailSvg from "../assets/ending/mail.svg?raw";
 import endingXFrameSvg from "../assets/ending/x-frame.svg?raw";
@@ -150,83 +151,6 @@ const preloadArrow = (i: number) =>
             crossorigin
         />
         <style>
-            @font-face {
-                font-family: "Luminator 8X16";
-                src: url("/fonts/luminator-8x16.otf") format("opentype");
-                font-weight: 400;
-                font-style: normal;
-                font-display: swap;
-            }
-
-            @font-face {
-                font-family: "Luminator 4X7";
-                src: url("/fonts/luminator-4x7.otf") format("opentype");
-                font-weight: 400;
-                font-style: normal;
-                font-display: swap;
-            }
-
-            @font-face {
-                font-family: "Allo";
-                src: url("/fonts/allo-medium.otf") format("opentype");
-                font-weight: 500;
-                font-style: normal;
-                font-display: swap;
-            }
-
-            /* PH5-PH7's cut: Allo Variable at opsz 32, wght 500, ROND 14. */
-            @font-face {
-                font-family: "Allo About";
-                src: url("/fonts/allo-about.ttf") format("truetype");
-                font-weight: 500;
-                font-style: normal;
-                font-display: swap;
-            }
-
-            /* The ending note's cut: Allo Variable at opsz 32, wght 400, ROND 14. Figma labels it Medium, but its variation
-               settings render it at 400. */
-            @font-face {
-                font-family: "Allo About Regular";
-                src: url("/fonts/allo-about-regular.ttf") format("truetype");
-                font-weight: 400;
-                font-style: normal;
-                font-display: swap;
-            }
-
-            /* Figma's nav cut: Allo Variable at opsz 32, wght 500, ROND 24 (lighter and squarer than the text-size Medium). */
-            @font-face {
-                font-family: "Allo Nav";
-                src: url("/fonts/allo-nav.ttf") format("truetype");
-                font-weight: 500;
-                font-style: normal;
-                font-display: swap;
-            }
-
-            /* The project overlay's copy (Figma 338:2049): Allo Variable Regular at opsz 14, ROND 14. */
-            @font-face {
-                font-family: "Allo Project Copy";
-                src: url("/fonts/allo-project-copy.ttf") format("truetype");
-                font-weight: 400;
-                font-style: normal;
-                font-display: swap;
-            }
-
-            @font-face {
-                font-family: "DSEG14 Classic";
-                src: url("/fonts/dseg14-classic.ttf") format("truetype");
-                font-weight: 400;
-                font-style: normal;
-                font-display: swap;
-            }
-
-            @font-face {
-                font-family: "Fragment Mono";
-                src: url("/fonts/fragment-mono.ttf") format("truetype");
-                font-weight: 400;
-                font-style: normal;
-                font-display: swap;
-            }
-
             html,
             body {
                 margin: 0;

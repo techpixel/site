@@ -59,6 +59,7 @@ import { introDots } from './intro-dots';
 import { introMarks } from './intro-marks';
 import { climbLeft, OPEN_AT_MS } from './intro-dots-core';
 import { CaseTransition } from './case-transition';
+import { OrbitRig, type OrbitBackground, type OrbitSpiral, type OrbitSubject, type OrbitView } from './orbit-rig';
 import { casePath, isCaseId } from '../lib/case-studies';
 
 // The section nav's "About" lands with this much of PH5 (its photo and bio) past the front of the coil.
@@ -647,7 +648,8 @@ function buildConicalHelixData(cfg: HelixConfig): HelixMeshData {
 	};
 }
 
-export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
+/** With `onOrbit`, the camera and the coil are moved freely through the view it is given (/orbit), rather than by scrolling. */
+export function mountConicalHelix(canvas: HTMLCanvasElement, onOrbit?: (view: OrbitView) => void): () => void {
 	const getViewportSize = () => ({
 		width: Math.max(1, canvas.clientWidth || window.innerWidth),
 		height: Math.max(1, canvas.clientHeight || window.innerHeight),
@@ -889,7 +891,9 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 	sendIntroCamera();
 
 	const helixGroup = new THREE.Group();
-	scene.add(helixGroup);
+	const orbit = onOrbit ? new OrbitRig(camera, controls, requestRender) : null;
+	if (orbit) scene.add(orbit.coil.add(helixGroup));
+	else scene.add(helixGroup);
 	const curvedBackground = new CurvedBackground();
 	curvedBackground.syncCamera(camera, controls.target);
 	scene.add(curvedBackground.mesh);
@@ -1980,6 +1984,8 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		if (disposed) return;
 		warmUp();
 		siteLoaded = true;
+		// Artwork that has arrived since the coil was last spread is still where it would be unspread.
+		if (orbit && spiralStretch !== 0) setSpiralStretch(spiralStretch);
 	});
 	/**
 	 * Draws everything once, hidden or not, so no section's shaders and textures are first set up as it scrolls into view,
@@ -2187,7 +2193,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		let segCount = 0;
 		let hash = 17;
 		const segCenterY = data.segmentCenterY;
-		const stretched = spiralStretch > 1e-5;
+		const stretched = Math.abs(spiralStretch) > 1e-5;
 
 		for (let f = 0; f < 4; f++) {
 			const normals = data.quadNormals[f];
@@ -2305,15 +2311,18 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		const { width, height } = getViewportSize();
 		camera.aspect = width / height;
 		camera.updateProjectionMatrix();
+		orbit?.resize(camera.aspect);
 		renderer.setPixelRatio(renderPixelRatio(width, height, renderScale));
 		renderer.setSize(width, height, false);
 		edgeMaterial.resolution.set(width, height);
-		setCameraSpherical(
-			CAMERA_CONFIG.distance,
-			CAMERA_CONFIG.elevation,
-			CAMERA_CONFIG.perspective,
-			CAMERA_CONFIG.offsetY,
-		);
+		if (!orbit) {
+			setCameraSpherical(
+				CAMERA_CONFIG.distance,
+				CAMERA_CONFIG.elevation,
+				CAMERA_CONFIG.perspective,
+				CAMERA_CONFIG.offsetY,
+			);
+		}
 		if (introPhase !== 'done') sendIntroCamera();
 		camera.updateMatrixWorld();
 		projectsShelfLenis?.resize();
@@ -2447,7 +2456,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		targetScrollAngle = nextAngle;
 		scheduleFrame();
 	};
-	window.addEventListener('wheel', onWheel, { passive: false });
+	if (!orbit) window.addEventListener('wheel', onWheel, { passive: false });
 
 	const occluders: THREE.Object3D[] = [outwardMesh, otherFacesMesh];
 
@@ -2630,11 +2639,14 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		canvas.style.cursor = '';
 	};
 
-	canvas.addEventListener('pointerdown', onPointerDown);
-	canvas.addEventListener('pointermove', onPointerMove);
-	canvas.addEventListener('pointerup', onPointerUp);
-	canvas.addEventListener('pointercancel', onPointerCancel);
-	canvas.addEventListener('pointerleave', onPointerLeave);
+	// Orbiting, dragging moves the camera and nothing on the coil reacts to the pointer.
+	if (!orbit) {
+		canvas.addEventListener('pointerdown', onPointerDown);
+		canvas.addEventListener('pointermove', onPointerMove);
+		canvas.addEventListener('pointerup', onPointerUp);
+		canvas.addEventListener('pointercancel', onPointerCancel);
+		canvas.addEventListener('pointerleave', onPointerLeave);
+	}
 	const frustum = new THREE.Frustum();
 	const projScreenMatrix = new THREE.Matrix4();
 
@@ -2752,7 +2764,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 	let screwAngle = 0;
 	/** The turn under way: from one angle to another over a duration on its own easing; null when still. */
 	let screwTween: { from: number; to: number; start: number; ms: number; ease: (u: number) => number } | null = null;
-	const coilAway = () => screwAngle !== 0 || screwTween !== null || spiralGapOpen || spiralStretch > 1e-3;
+	const coilAway = () => orbit !== null || screwAngle !== 0 || screwTween !== null || spiralGapOpen || spiralStretch > 1e-3;
 	const SPIRAL_STRETCH_OPEN = 1.16;
 	const SPIRAL_LIFT_TURNS = 1.02;
 	const SPIRAL_ANGLE_OFFSET = -0.40;
@@ -2762,13 +2774,17 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 	const ph4BendStartY = topCenterY - (dvd2CenterAngle + SPIRAL_ANGLE_OFFSET) * pitchPerRad;
 	function stretchOffsetY(cy: number, stretch: number) {
 		if (stretch === 0) return 0;
+		// Orbiting, the turns spread evenly: there is no gap to open for the All Projects list.
+		if (orbit) return stretch * cy;
 		const downTurns = Math.max(0, (ph4BendStartY - cy) / turnPitch);
 		return stretch * (cy - SPIRAL_DOWN_BEND * downTurns * downTurns);
 	}
 	function syncHelixY() {
 		const focusCenterY = topCenterY - currentScrollAngle * pitchPerRad;
-		// Lift as the coil stretches so the opened gap between the front turns sits centered in the viewport.
-		helixGroup.position.y = screwAngle * pitchPerRad - spiralStretch * (focusCenterY - turnPitch * SPIRAL_LIFT_TURNS);
+		// Lift as the coil stretches so the opened gap between the front turns sits centered in the viewport. Orbiting, the
+		// part of the ribbon in front stays where it is instead.
+		if (orbit) helixGroup.position.y = screwAngle * pitchPerRad - stretchOffsetY(focusCenterY, spiralStretch);
+		else helixGroup.position.y = screwAngle * pitchPerRad - spiralStretch * (focusCenterY - turnPitch * SPIRAL_LIFT_TURNS);
 		helixGroup.updateMatrixWorld();
 	}
 	function setScrewAngle(angle: number) {
@@ -2855,12 +2871,14 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		if (Math.abs(step) <= 1e-7) return;
 		currentScrollAngle = nextAngle;
 		targetScrollAngle = nextAngle;
-		const dyScroll = -step * pitchPerRad;
-		scrollOffset.subVectors(camera.position, controls.target);
-		scrollOffset.applyAxisAngle(Y_AXIS, step * scrollDirSign);
-		controls.target.y += dyScroll;
-		camera.position.copy(controls.target).add(scrollOffset);
-		camera.lookAt(controls.target);
+		if (!orbit) {
+			const dyScroll = -step * pitchPerRad;
+			scrollOffset.subVectors(camera.position, controls.target);
+			scrollOffset.applyAxisAngle(Y_AXIS, step * scrollDirSign);
+			controls.target.y += dyScroll;
+			camera.position.copy(controls.target).add(scrollOffset);
+			camera.lookAt(controls.target);
+		}
 		updateSectionNav();
 		const workCardMorph = (center: number) => THREE.MathUtils.smoothstep(currentScrollAngle, center - 0.9, center + 0.06);
 		wordmarkWave.setScrollAngle(currentScrollAngle);
@@ -3073,6 +3091,79 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		return true;
 	}
 
+	let orbitPaused = false;
+	/** How far the ribbon goes out from the coil's axis, and up or down from its middle. */
+	const coilExtent = data.rings.flat().reduce(
+		(extent, { x, y, z }) => ({ out: Math.max(extent.out, Math.hypot(x, z)), up: Math.max(extent.up, Math.abs(y)) }),
+		{ out: 0, up: 0 },
+	);
+	/** Room for what stands off the ribbon: stickers, papers, raised sections. */
+	const COIL_EXTENT_SLACK = 1.5;
+	const setOrbitSpiral = (rig: OrbitRig, { position, spin, spread, lineWidth, ...coil }: OrbitSpiral) => {
+		const angle = THREE.MathUtils.clamp(position, 0, 1) * spiralEndAngle;
+		stepScrollAngleDirect(angle);
+		stripeDivider.setScrollAngle(currentScrollAngle, camera);
+		// Both Work cards are filled in, wherever they are seen from.
+		ph3Cards.setMorphs(1, 1);
+		if (spread !== spiralStretch) setSpiralStretch(spread);
+		setScrewAngle(angle);
+		helixGroup.rotation.y += THREE.MathUtils.degToRad(spin);
+		helixGroup.updateMatrixWorld();
+		edgeMaterial.linewidth = lineWidth;
+		rig.setCoilReach(Math.hypot(
+			coilExtent.out + COIL_EXTENT_SLACK,
+			coilExtent.up * (1 + Math.abs(spread)) + Math.abs(helixGroup.position.y) + COIL_EXTENT_SLACK,
+		));
+		rig.setCoil(coil);
+	};
+	let orbitBackground: OrbitBackground | null = null;
+	const orbitDotColor = new THREE.Color();
+	const showOrbitBackground = ({ dots, dotColors, dotColor, dotStrength, pageColor, transparent }: OrbitBackground) => {
+		whiteBg.set(pageColor);
+		scene.background = transparent ? null : whiteBg;
+		renderer.setClearColor(0xffffff, transparent ? 0 : 1);
+		curvedBackground.mesh.visible = dots && !transparent;
+		curvedBackground.setPageColor(whiteBg);
+		curvedBackground.setDotColors(dotColors, orbitDotColor.set(dotColor), dotStrength);
+	};
+	const setOrbitBackground = (background: OrbitBackground) => {
+		orbitBackground = background;
+		showOrbitBackground(background);
+		requestRender();
+	};
+	/** Draws the shot at its own size, over the canvas for a moment, and copies it off before the page is next painted. */
+	const captureOrbit = (rig: OrbitRig, scale: number, subject: OrbitSubject) => {
+		const { width, height } = getViewportSize();
+		const gl = renderer.getContext();
+		const largest = Math.min(gl.getParameter(gl.MAX_RENDERBUFFER_SIZE), gl.getParameter(gl.MAX_TEXTURE_SIZE));
+		renderer.setPixelRatio(Math.min(scale, largest / Math.max(width, height)));
+		renderer.setSize(width, height, false);
+		if (orbitBackground && subject !== 'shot') {
+			showOrbitBackground({ ...orbitBackground, dots: true, transparent: subject === 'spiral' });
+			rig.coil.visible = subject === 'spiral';
+		}
+		renderView();
+		const image = new Promise<Blob>((resolve, reject) => {
+			canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error('The shot could not be drawn'))), 'image/png');
+		});
+		renderer.setPixelRatio(renderPixelRatio(width, height, renderScale));
+		renderer.setSize(width, height, false);
+		rig.coil.visible = true;
+		if (orbitBackground) showOrbitBackground(orbitBackground);
+		renderView();
+		return image;
+	};
+	const syncBackground = () => {
+		if (orbit) orbit.backdropCamera.updateMatrixWorld();
+		curvedBackground.syncCamera(
+			orbit?.backdropCamera ?? camera,
+			orbit?.backdropTarget ?? controls.target,
+			currentScrollAngle / Math.max(0.001, spiralEndAngle),
+			orbit ? 0 : dotClearAtAngle(currentScrollAngle),
+			wordmarkWave.activePaletteIndex,
+		);
+	};
+
 	function animate(now: number) {
 		rafId = null;
 		// Everything steps by elapsed time, so skipping frames only lowers the frame rate, not the motion.
@@ -3083,6 +3174,20 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		const elapsedSeconds = lastFrameTime === null ? 1 / 60 : (now - lastFrameTime) / 1000;
 		const dt = Math.min(elapsedSeconds, 0.05);
 		lastFrameTime = now;
+		const orbitMoving = orbit?.update() ?? false;
+		if (orbit && orbitPaused && siteLoaded) {
+			needsRender = false;
+			updateSilhouetteEdges();
+			syncBackground();
+			renderView();
+			if (orbitMoving) scheduleFrame();
+			else {
+				lastFrameTime = null;
+				pacer.pause();
+			}
+			return;
+		}
+		if (orbitMoving) needsRender = true;
 		const diff = spiralGapTween?.toAngle !== null && spiralGapTween !== null ? 0 : targetScrollAngle - currentScrollAngle;
 		let scrolledThisFrame = false;
 		let scrollRadPerSec = 0;
@@ -3153,13 +3258,16 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			// PH4 also shows on the coil turns above and below, so only its azimuth has to face the camera.
 			const dvd2Azimuth = THREE.MathUtils.euclideanModulo(currentScrollAngle - dvd2CenterAngle + Math.PI, 2 * Math.PI) - Math.PI;
 			dvd2Visible = dvd2 !== null && frustum.intersectsObject(dvd2.mesh) &&
-				Math.abs(dvd2Azimuth) < Math.PI / 2 + PH4_SECTION_PX.width / 2 / RIBBON_PX_PER_RAD;
+				(orbit !== null || Math.abs(dvd2Azimuth) < Math.PI / 2 + PH4_SECTION_PX.width / 2 / RIBBON_PX_PER_RAD);
 			// The reveal plays once the dots' middle turns toward the camera, but they only rearm once every dot has
 			// turned out of sight: rearming parks the discs flat, which would show as a snap while any are on screen.
 			flipDotsFacing = facesCamera(flipDots.mesh);
 			const flipDotsInFrustum = frustum.intersectsObject(flipDots.mesh);
 			const flipDotsFromFront = Math.abs(currentScrollAngle - flipDotsCenterAngle);
-			if (!flipDotsVisible && flipDotsInFrustum && flipDotsFromFront < Math.PI / 2) {
+			if (orbit) {
+				if (!flipDotsVisible) flipDots.reveal();
+				flipDotsVisible = true;
+			} else if (!flipDotsVisible && flipDotsInFrustum && flipDotsFromFront < Math.PI / 2) {
 				flipDotsVisible = true;
 				flipDots.reveal();
 			} else if (flipDotsVisible && (!flipDotsInFrustum || flipDotsFromFront > Math.PI / 2 + DVD2_SECTION_PX.width / 2 / RIBBON_PX_PER_RAD)) {
@@ -3168,7 +3276,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			}
 			// It also plays while seen from the turn above or below, where the album stays hidden (see `setAlbumFocus`).
 			ph5OnScreen = frustum.intersectsObject(ph5.mesh)
-				&& (Math.abs(currentScrollAngle - ph5CenterAngle) < Math.PI / 2 + PH5_SECTION_PX.width / 2 / RIBBON_PX_PER_RAD
+				&& (orbit !== null || Math.abs(currentScrollAngle - ph5CenterAngle) < Math.PI / 2 + PH5_SECTION_PX.width / 2 / RIBBON_PX_PER_RAD
 					|| (!coilAway() && facesCamera(ph5.mesh)));
 			// PH6's striped block borrows DVD3's drifting colors, so they run while either is on screen.
 			dvd3Visible = ph5OnScreen || facesCamera(dvd3);
@@ -3181,7 +3289,11 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			};
 			const ph7InFrustum = frustum.intersectsObject(ph7.mesh);
 			const ph7FromFront = Math.abs(currentScrollAngle - ph7CenterAngle);
-			if (ph7FromFront > Math.PI) {
+			// Orbiting, any side can be the front, so both are always in place.
+			if (orbit) {
+				ph7.rest();
+				ph8.rest();
+			} else if (ph7FromFront > Math.PI) {
 				ph7Visible = false;
 				restOnOtherTurn(ph7, ph7InFrustum, ph7CenterAngle, ph7HalfSpan);
 			} else if (!ph7Visible && ph7InFrustum && ph7FromFront < PH7_REVEAL_ANGLE) {
@@ -3193,7 +3305,9 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			}
 			const ph8InFrustum = frustum.intersectsObject(ph8.mesh);
 			const ph8FromFront = Math.abs(currentScrollAngle - ph8CenterAngle);
-			if (ph8FromFront > Math.PI) {
+			if (orbit) {
+				// In place already, along with PH7.
+			} else if (ph8FromFront > Math.PI) {
 				ph8Visible = false;
 				restOnOtherTurn(ph8, ph8InFrustum, ph8CenterAngle, ph8HalfSpan);
 			} else if (!ph8Visible && ph8InFrustum && ph8FromFront < PH8_REVEAL_ANGLE) {
@@ -3362,7 +3476,8 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		if (stripeDivider.update(now, stripesVisible)) needsRender = true;
 		if (pj1Horizons.update(now)) needsRender = true;
 		// Slide the hand up from below the screen as we approach About, and scrub its snap to the end of scroll.
-		const slideRaw = THREE.MathUtils.clamp(
+		// It is placed for the site's camera alone, so it stays out of an orbited view.
+		const slideRaw = orbit ? 0 : THREE.MathUtils.clamp(
 			(currentScrollAngle - handSlideStartAngle) / Math.max(0.001, handSlideEndAngle - handSlideStartAngle),
 			0,
 			1,
@@ -3519,13 +3634,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 				document.body.style.backgroundColor = '';
 			}
 			updateSilhouetteEdges();
-			curvedBackground.syncCamera(
-				camera,
-				controls.target,
-				currentScrollAngle / Math.max(0.001, spiralEndAngle),
-				dotClearAtAngle(currentScrollAngle),
-				wordmarkWave.activePaletteIndex,
-			);
+			syncBackground();
 			if (frontCanvas && frontCtx && (spiralGapOpen || spiralStretch > 1e-3)) {
 				// Render only the near/front half of the coil (closer than the cylinder axis) onto the overlay canvas
 				// so the All Projects cards scroll inside the spiral: in front of the back half, behind the front half.
@@ -3569,6 +3678,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 			pacer.pause();
 		} else if (
 			transitioning ||
+			orbitMoving ||
 			controls.autoRotate ||
 			introPhase === 'opening' ||
 			introClimb !== null ||
@@ -3611,6 +3721,25 @@ export function mountConicalHelix(canvas: HTMLCanvasElement): () => void {
 		}
 	}
 	scheduleFrame();
+
+	if (orbit && onOrbit) {
+		const view: OrbitView = {
+			home: orbit.home,
+			getCamera: () => orbit.getCamera(),
+			setCamera: (next) => orbit.setCamera(next),
+			nudgeCamera: (nudge) => orbit.nudgeCamera(nudge),
+			onCameraMove: null,
+			setSpiral: (spiral) => setOrbitSpiral(orbit, spiral),
+			setBackground: setOrbitBackground,
+			setPaused: (paused) => {
+				orbitPaused = paused;
+				requestRender();
+			},
+			capture: (scale, subject) => captureOrbit(orbit, scale, subject),
+		};
+		orbit.onCameraMove = () => view.onCameraMove?.();
+		onOrbit(view);
+	}
 
 	return () => {
 		disposed = true;

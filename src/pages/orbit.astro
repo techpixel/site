@@ -1,0 +1,141 @@
+---
+// A free camera round the spiral, for taking shots of it. The panel and what it drives are in orbit.ts.
+import BandContent from "../components/BandContent.astro";
+import Tooltips from "../components/Tooltips.astro";
+import "../styles/spiral-fonts.css";
+
+/** What the keys do (orbit-keys.ts), each key by its KeyboardEvent code and its label. */
+const KEYS: { does: string; id?: string; keys: [code: string, label: string][] }[] = [
+    { does: "Orbit", keys: [["ArrowLeft", "←"], ["ArrowRight", "→"], ["ArrowUp", "↑"], ["ArrowDown", "↓"]] },
+    { does: "Pan", keys: [["KeyW", "W"], ["KeyA", "A"], ["KeyS", "S"], ["KeyD", "D"]] },
+    { does: "Zoom", keys: [["Minus", "−"], ["Equal", "+"]] },
+    { does: "Roll", keys: [["KeyQ", "Q"], ["KeyE", "E"]] },
+    { does: "Along spiral", keys: [["BracketLeft", "["], ["BracketRight", "]"]] },
+    { does: "Finer moves", keys: [["Shift", "Shift"]] },
+    { does: "Dots", keys: [["KeyB", "B"]] },
+    { does: "Pause", keys: [["Space", "Space"]] },
+    { does: "Reset camera", keys: [["KeyR", "R"]] },
+    { does: "Copy spiral", id: "orbit-copy-spiral", keys: [["KeyC", "C"]] },
+    { does: "Copy dots", id: "orbit-copy-dots", keys: [["KeyV", "V"]] },
+    { does: "Download", keys: [["KeyP", "P"]] },
+    { does: "Hide panels", keys: [["KeyH", "H"]] },
+];
+---
+
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <meta name="robots" content="noindex" />
+        <title>Orbit</title>
+        <style>
+            html,
+            body {
+                margin: 0;
+                height: 100%;
+                overflow: hidden;
+                overscroll-behavior: none;
+                background: #ffffff;
+            }
+
+            /* Shows through where the shot is transparent. */
+            body[data-transparent] {
+                background: repeating-conic-gradient(#e4e4e4 0 25%, #ffffff 0 50%) 0 0 / 24px 24px;
+            }
+
+            .band-staging {
+                position: fixed;
+                top: 0;
+                left: 0;
+                width: 0;
+                height: 0;
+                overflow: hidden;
+                pointer-events: none;
+            }
+
+            #helix-canvas {
+                position: fixed;
+                inset: 0;
+                display: block;
+                width: 100vw;
+                height: 100vh;
+                cursor: grab;
+                touch-action: none;
+            }
+            #helix-canvas:active {
+                cursor: grabbing;
+            }
+
+            :global(body[data-panel-hidden] .orbit-panel),
+            body[data-panel-hidden] .orbit-keys {
+                display: none;
+            }
+
+            .orbit-keys {
+                position: fixed;
+                left: 16px;
+                bottom: 16px;
+                display: grid;
+                grid-template-columns: auto auto;
+                gap: 6px 16px;
+                align-items: center;
+                margin: 0;
+                padding: 12px 14px;
+                border-radius: 14px;
+                background: #f0f0f0;
+                color: #555555;
+                font: 500 13px / 1 "Allo", sans-serif;
+                pointer-events: none;
+                user-select: none;
+            }
+            .orbit-keys dd {
+                display: flex;
+                gap: 3px;
+                margin: 0;
+            }
+            .orbit-keys kbd {
+                min-width: 20px;
+                box-sizing: border-box;
+                padding: 4px 6px;
+                border-radius: 5px;
+                background: #ffffff;
+                color: #111111;
+                font: inherit;
+                font-size: 12px;
+                text-align: center;
+                transition: background-color 150ms ease-out, color 150ms ease-out;
+            }
+            .orbit-keys kbd[data-down] {
+                background: #111111;
+                color: #ffffff;
+                transition-duration: 0s;
+            }
+        </style>
+    </head>
+    <body>
+        <canvas id="helix-canvas" aria-label="The spiral. Drag to orbit, scroll to zoom, right-drag to pan."></canvas>
+        <div class="band-staging">
+            <BandContent />
+        </div>
+        <dl class="orbit-keys" aria-label="Keyboard controls">
+            {
+                KEYS.map(({ does, id, keys }) => (
+                    <>
+                        <dt id={id}>{does}</dt>
+                        <dd>{keys.map(([code, label]) => <kbd data-key={code}>{label}</kbd>)}</dd>
+                    </>
+                ))
+            }
+        </dl>
+        <!-- The spiral's script looks these up; nothing here shows them. -->
+        <div hidden>
+            <div id="ending-contact"></div>
+            <button id="more-projects" type="button">All Projects</button>
+            <Tooltips projects={[]} />
+        </div>
+        <script>
+            import "../scripts/orbit";
+        </script>
+    </body>
+</html>

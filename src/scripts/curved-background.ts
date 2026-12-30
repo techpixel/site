@@ -17,6 +17,8 @@ import * as THREE from 'three';
 const HAND_BANDS = 24;
 
 // Size of the per-dot texture. About 56 rows are on screen at once; the columns go all the way round the wall.
+/** How strongly the dots show against the page. */
+const DOT_OPACITY = 0.055;
 const CELL_ROWS = 96;
 const CELL_MAX_COLS = 512;
 
@@ -97,6 +99,8 @@ const CELL_FRAGMENT_SHADER = /* glsl */ `
 	uniform vec3 uColor1;
 	uniform vec3 uColor2;
 	uniform vec3 uColor3;
+	uniform float uDotColors; // 0: the site's own, one at a time; 1: uDotColor; 2: all three, in regions
+	uniform vec3 uDotColor;
 	uniform vec3 uBgColor;
 
 	// Per-dot vertical lightness profile (darker at top/bottom, light in center)
@@ -231,6 +235,23 @@ const CELL_FRAGMENT_SHADER = /* glsl */ `
 		if (idx < 0.5) return vec2(0.0);
 		if (idx < 1.5) return vec2(31.7, 17.3);
 		return vec2(67.1, 53.9);
+	}
+
+	// The three colors as the blobs of a mesh gradient. Taken from where a dot is in space, so they meet around the back.
+	vec3 regionColor(vec3 pos) {
+		vec3 q = pos * 0.2;
+		float drift = uTime * 0.06;
+		q += 0.8 * sin(q.yzx * 1.3 + vec3(0.7, 2.9, 4.4) + drift);
+		q += 0.4 * sin(q.zxy * 2.1 + vec3(5.1, 1.3, 3.6) - drift);
+		vec3 pull = vec3(
+			sin(dot(q, vec3(1.1, 0.8, 0.5)) + 0.4),
+			sin(dot(q, vec3(-0.7, 1.2, 0.6)) + 2.5),
+			sin(dot(q, vec3(0.6, -0.9, 1.1)) + 4.6)
+		);
+		// The strongest wins, with a soft border.
+		vec3 share = exp(pull * 6.0);
+		share /= share.x + share.y + share.z;
+		return uColor1 * share.x + uColor2 * share.y + uColor3 * share.z;
 	}
 
 	float readHandBand(int idx) {
@@ -377,6 +398,15 @@ const CELL_FRAGMENT_SHADER = /* glsl */ `
 				frontOff = thirdOffset(uColorToIdx);
 				backOff = frontOff;
 			}
+		}
+
+		// Dots keep their color through every flip, which then only changes their shade.
+		if (uDotColors > 1.5) {
+			frontColor = regionColor(cellWorldPos);
+			backColor = frontColor;
+		} else if (uDotColors > 0.5) {
+			frontColor = uDotColor;
+			backColor = uDotColor;
 		}
 
 		float totalState = cycleIdx + glimmerCount;
@@ -602,6 +632,8 @@ const FRAGMENT_SHADER = /* glsl */ `
 	}
 `;
 
+export type DotColors = 'auto' | 'custom' | 'all';
+
 export class CurvedBackground {
 	readonly mesh: THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial>;
 	private readonly material: THREE.ShaderMaterial;
@@ -666,7 +698,7 @@ export class CurvedBackground {
 				uColsAround: { value: 204 },
 				uScaleToGrid: { value: 2.96 },
 
-				uOpacity: { value: 0.055 },
+				uOpacity: { value: DOT_OPACITY },
 				uDotRadius: { value: 0.5 },
 				uDotSoftness: { value: 0 },
 				uBlobClump: { value: 1 },
@@ -689,6 +721,8 @@ export class CurvedBackground {
 				uColor1: { value: new THREE.Vector3(0xeb / 255, 0x89 / 255, 0x96 / 255) },
 				uColor2: { value: new THREE.Vector3(0x4f / 255, 0x79 / 255, 0x95 / 255) },
 				uColor3: { value: new THREE.Vector3(0xf8 / 255, 0xbd / 255, 0xaf / 255) },
+				uDotColors: { value: 0 },
+				uDotColor: { value: new THREE.Vector3() },
 				uBgColor: { value: new THREE.Vector3(1, 1, 1) },
 
 				uCenterStrength: { value: 0.42 },
@@ -752,6 +786,25 @@ export class CurvedBackground {
 			if (Math.abs(this.handBands[i] - this.handBandTarget(i)) > 1e-4) return true;
 		}
 		return false;
+	}
+
+	/** The page the dots lie on. */
+	setPageColor(color: THREE.Color): void {
+		this.setColorUniform('uBgColor', color);
+	}
+
+	/** `auto`: the site's own, one at a time along with the wordmark; `all`: its three at once, in drifting regions. `strength` is a share of the usual. */
+	setDotColors(colors: DotColors, custom: THREE.Color, strength: number): void {
+		const u = this.material.uniforms;
+		u.uDotColors.value = { auto: 0, custom: 1, all: 2 }[colors];
+		u.uOpacity.value = DOT_OPACITY * strength;
+		this.setColorUniform('uDotColor', custom);
+	}
+
+	private setColorUniform(name: 'uBgColor' | 'uDotColor', color: THREE.Color) {
+		// The shaders write their colors out as they are, so in sRGB. Both passes share the uniforms.
+		const { r, g, b } = color.clone().convertLinearToSRGB();
+		(this.material.uniforms[name].value as THREE.Vector3).set(r, g, b);
 	}
 
 	/** Where each piece of page text is, in CSS pixels from the canvas's top left (null while it's hidden). */
