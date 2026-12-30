@@ -41,7 +41,8 @@
 	--cs-measure: calc((100% - 2 * var(--cs-gap)) * 2 / 3 + var(--cs-gap));
 
 	/* Grows with the window as --shelf-u does. atan2 turns the lengths into a plain number. */
-	zoom: clamp(1, min(tan(atan2(100vw, 1440px)), tan(atan2(100vh, 800px))), 2);
+	--cs-zoom: clamp(1, min(tan(atan2(100vw, 1440px)), tan(atan2(100vh, 800px))), 2);
+	zoom: var(--cs-zoom);
 	box-sizing: border-box;
 	width: min(880px, 100% - 40px);
 	margin: 0 auto;

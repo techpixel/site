@@ -1,4 +1,4 @@
-/** The projects with a case study at /work/<id>. */
+/** The projects with a page of their own: a case study at /work/<id>, or Bloom's app at /bloom. */
 export const CASE_STUDIES = {
 	horizons: {
 		title: 'Hack Club’s Horizons · Manitej Boorgu',
@@ -8,14 +8,18 @@ export const CASE_STUDIES = {
 		title: 'Hack Club’s Midnight · Manitej Boorgu',
 		description: 'Branding & UI/UX for a hackathon in Vienna.',
 	},
+	bloom: {
+		title: 'Bloom · Manitej Boorgu',
+		description: 'Bloom notices the time you spend with friends in person, asks how it felt, and shows you the story of your friendships across the week and the month.',
+	},
 } as const;
 
 export type CaseId = keyof typeof CASE_STUDIES;
 
 export const isCaseId = (id: string): id is CaseId => Object.hasOwn(CASE_STUDIES, id);
-export const casePath = (id: CaseId) => `/work/${id}`;
+export const casePath = (id: CaseId) => (id === 'bloom' ? '/bloom' : `/work/${id}`);
 /** The case study at a URL's path, if there is one. */
 export const caseAtPath = (path: string): CaseId | null => {
-	const id = /^\/work\/([^/]+)\/?$/.exec(path)?.[1] ?? '';
-	return isCaseId(id) ? id : null;
+	const at = path.replace(/\/$/, '');
+	return (Object.keys(CASE_STUDIES) as CaseId[]).find((id) => casePath(id) === at) ?? null;
 };

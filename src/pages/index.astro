@@ -3,6 +3,7 @@ import Tooltips from "../components/Tooltips.astro";
 import BandContent from "../components/BandContent.astro";
 import HorizonsCase from "../components/case-study/HorizonsCase.astro";
 import MidnightCase from "../components/case-study/MidnightCase.astro";
+import BloomCase from "../components/case-study/BloomCase.astro";
 import cornerWordmarkSvg from "../assets/corner-wordmark.svg?raw";
 import endingMailSvg from "../assets/ending/mail.svg?raw";
 import endingXFrameSvg from "../assets/ending/x-frame.svg?raw";
@@ -1191,6 +1192,9 @@ const preloadArrow = (i: number) =>
         </div>
         <div class="case-view" data-case-view="midnight" tabindex="-1" hidden>
             <MidnightCase embedded />
+        </div>
+        <div class="case-view" data-case-view="bloom" tabindex="-1" hidden>
+            <BloomCase embedded />
         </div>
         <!-- On the way to its Figma page. -->
         <div class="case-view case-view-warp" data-case-view="warp" tabindex="-1" hidden></div>

@@ -1,0 +1,114 @@
+---
+import CaseStudy from './CaseStudy.astro';
+
+interface Props {
+	embedded?: boolean;
+}
+---
+
+<CaseStudy
+	embedded={Astro.props.embedded}
+	title="Bloom"
+	links={[{ label: 'Github', href: 'https://github.com/techpixel/bloom' }]}
+>
+	<div slot="hero" class="bloom-hero">
+		<div class="bloom-phone">
+			<div class="bl-app" data-bloom role="application" aria-label="Bloom"></div>
+			<span class="bloom-island" aria-hidden="true"></span>
+			<span class="bloom-indicator" aria-hidden="true"></span>
+		</div>
+	</div>
+</CaseStudy>
+
+<script>
+	// The app loads once its page is open, and not while the home page only has it waiting (case-transition.ts).
+	for (const root of document.querySelectorAll<HTMLElement>('[data-bloom]')) {
+		const mount = () => void import('../../bloom/app').then(({ mountBloom }) => mountBloom(root));
+		const view = root.closest<HTMLElement>('[data-case-view]');
+		if (!view) {
+			mount();
+			continue;
+		}
+		const observer = new MutationObserver(() => {
+			if (view.hidden || view.dataset.shown !== 'true') return;
+			observer.disconnect();
+			mount();
+		});
+		observer.observe(view, { attributes: true, attributeFilter: ['hidden', 'data-shown'] });
+	}
+</script>
+
+<style>
+	/* One screen, no scrolling: the header where every study has it, and the phone in the middle of the window. */
+	:global(.cs-page:has(.bloom-hero)) {
+		position: relative;
+		height: calc(100svh / var(--cs-zoom));
+		padding-bottom: 0;
+	}
+	:global(.cs-page:has(.bloom-hero) .cs-footer) {
+		display: none;
+	}
+	.bloom-hero {
+		container-type: size;
+		position: absolute;
+		inset: 24px 0;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		/* The header's links are under it. */
+		pointer-events: none;
+	}
+	/* An iPhone 16 round the app's 393 x 852, as large as fits. */
+	.bloom-phone {
+		position: relative;
+		flex: none;
+		zoom: min(tan(atan2(100cqw, 417px)), tan(atan2(100cqh, 876px)));
+		padding: 10px;
+		border-radius: 65px;
+		background: #000000;
+		box-shadow: 0 0 0 2px #4a4745;
+		pointer-events: auto;
+	}
+	.bl-app {
+		width: 393px;
+		height: 852px;
+		border-radius: 55px;
+		background: #fdfaf5;
+	}
+	.bloom-island,
+	.bloom-indicator {
+		position: absolute;
+		left: 50%;
+		translate: -50% 0;
+		pointer-events: none;
+	}
+	.bloom-island {
+		top: 21px;
+		width: 125px;
+		height: 37px;
+		border-radius: 19px;
+		background: #000000;
+	}
+	.bloom-indicator {
+		bottom: 18px;
+		width: 139px;
+		height: 5px;
+		border-radius: 3px;
+		background: #000000;
+	}
+
+	/* Too narrow for the header beside it. */
+	@media (max-width: 815px) and (orientation: portrait) {
+		:global(.cs-page:has(.bloom-hero)) {
+			display: flex;
+			flex-direction: column;
+			padding-top: 24px;
+		}
+		.bloom-hero {
+			position: static;
+			flex: 1;
+			min-height: 0;
+			margin: 16px 0;
+		}
+	}
+</style>
