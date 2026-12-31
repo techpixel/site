@@ -1,0 +1,21 @@
+{
+	"$schema": "https://openapi.vercel.sh/vercel.json",
+	"framework": "astro",
+	"buildCommand": "astro build",
+	"outputDirectory": "dist",
+	"trailingSlash": false,
+	"redirects": [
+		{ "source": "/work", "destination": "/", "permanent": false },
+		{ "source": "/projects", "destination": "/", "permanent": false },
+		{ "source": "/banner.png", "destination": "/og.png", "permanent": true },
+		{ "source": "/favicon.ico", "destination": "/favicon.png", "permanent": true },
+		{ "source": "/favicon-32.png", "destination": "/favicon.png", "permanent": true },
+		{ "source": "/apple-touch-icon.png", "destination": "/favicon.png", "permanent": true }
+	],
+	"headers": [
+		{
+			"source": "/_astro/(.*)",
+			"headers": [{ "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }]
+		}
+	]
+}
