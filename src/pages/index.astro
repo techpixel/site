@@ -187,6 +187,7 @@ const preloadArrow = (i: number) =>
                 display: block;
                 width: 100vw;
                 height: 100vh;
+                height: 100dvh;
                 cursor: default;
                 touch-action: none;
             }
@@ -379,6 +380,7 @@ const preloadArrow = (i: number) =>
                 z-index: 14;
                 width: 100vw;
                 height: 100vh;
+                height: 100dvh;
             }
             body:not([data-intro]) :is(.intro-dots, .preload-spinner) {
                 display: none;
@@ -399,6 +401,7 @@ const preloadArrow = (i: number) =>
             .preload-spinner {
                 position: fixed;
                 top: calc(50vh - 45px);
+                top: calc(50dvh - 45px);
                 left: calc(50vw - 45px);
                 z-index: 15;
                 width: 90px;
@@ -441,6 +444,9 @@ const preloadArrow = (i: number) =>
             /* Figma 86:9709 / 130:278: the bottom-left corner, lined up with the wordmark's left edge. */
             .section-nav {
                 position: fixed;
+                --nav-ink: #000000;
+                --nav-muted: #929292;
+                --nav-tick: #7c7c7c;
                 bottom: 24px;
                 left: 24px;
                 z-index: 15;
@@ -511,7 +517,7 @@ const preloadArrow = (i: number) =>
                 padding: 0;
                 font-size: 16px;
                 line-height: normal;
-                color: #929292;
+                color: var(--nav-muted);
                 transition: color 200ms ease-out;
             }
 
@@ -523,20 +529,20 @@ const preloadArrow = (i: number) =>
 
             .section-nav-section:hover,
             .section-nav-section[aria-current] {
-                color: #000000;
+                color: var(--nav-ink);
             }
 
             .section-nav-item {
                 padding: 0;
                 font-size: 12px;
                 line-height: normal;
-                color: #929292;
+                color: var(--nav-muted);
                 transition: color 120ms ease-out;
             }
 
             .section-nav-item:hover,
             .section-nav-item[aria-current] {
-                color: #000000;
+                color: var(--nav-ink);
             }
 
             /* The five ticks between sections stand for the divider between those phases: PH2, DVD1, DVD2, then the ribbon's end. */
@@ -550,7 +556,7 @@ const preloadArrow = (i: number) =>
             }
 
             .section-nav-divider path {
-                stroke: #7c7c7c;
+                stroke: var(--nav-tick);
                 stroke-width: 1.5;
                 transition: stroke 200ms ease-out;
             }
@@ -562,12 +568,12 @@ const preloadArrow = (i: number) =>
             .section-nav-divider[data-lines="4"] path:nth-child(-n + 4),
             .section-nav-divider[data-lines="5"] path:nth-child(-n + 5),
             .section-nav-divider[data-lines="6"] path {
-                stroke: #000000;
+                stroke: var(--nav-ink);
             }
 
             /* Each mark is one target: hovering it lights all its ticks, and a click scrolls to the middle of its divider. */
             .section-nav-divider svg:hover path {
-                stroke: #000000;
+                stroke: var(--nav-ink);
             }
 
             /* Figma 174:3320: the footer, a box after the last divider. Hollow until the footer is on screen, then full.
@@ -588,7 +594,7 @@ const preloadArrow = (i: number) =>
 
             .section-nav-footer-mark rect {
                 fill: transparent;
-                stroke: #7c7c7c;
+                stroke: var(--nav-tick);
                 stroke-width: 1.5;
                 transition:
                     fill 200ms ease-out,
@@ -597,14 +603,14 @@ const preloadArrow = (i: number) =>
 
             .section-nav-footer-mark:hover rect,
             .section-nav-footer-mark[aria-current] rect {
-                fill: #000000;
-                stroke: #000000;
+                fill: var(--nav-ink);
+                stroke: var(--nav-ink);
             }
 
             /* Figma 166:2293: a hairline between the sections and the webring. */
             .section-nav-rule {
                 width: 78px;
-                border-top: 1px solid #929292;
+                border-top: 1px solid var(--nav-muted);
             }
 
             .section-nav-webring {
@@ -617,7 +623,7 @@ const preloadArrow = (i: number) =>
                 display: block;
                 font-size: 16px;
                 line-height: normal;
-                color: #929292;
+                color: var(--nav-muted);
                 text-decoration: none;
                 text-box: trim-both cap alphabetic;
                 transition: color 200ms ease-out;
@@ -629,12 +635,55 @@ const preloadArrow = (i: number) =>
 
             .section-nav-webring a:hover,
             .section-nav-webring a:focus-visible {
-                color: #000000;
+                color: var(--nav-ink);
             }
 
-            @media (max-width: 720px) {
+            /* Small screens fold the nav into a menu button in the corner (below). */
+            .section-nav-menu {
+                display: none;
+            }
+
+            /* On viewports that aren't landscape the coil fills the width, so it passes behind the nav and the wordmark. While it
+               does (conical-helix.ts sets data-over-coil) they are on the tooltips' glass (Tooltip.astro), but white, out to the
+               screen's edges, with the nav's greys darker to stay readable. The footer wave blends them with the page itself instead. */
+            @media (max-aspect-ratio: 1149/1000), (max-width: 720px) {
                 .section-nav {
-                    display: none;
+                    bottom: 0;
+                    left: 0;
+                    padding: 12px 24px 24px;
+                }
+                .site-wordmark-corner .site-wordmark {
+                    position: relative;
+                    isolation: isolate;
+                    padding: 20px 16px;
+                    transition: background-color 200ms ease-out;
+                }
+                .section-nav::before,
+                .site-wordmark::before {
+                    content: "";
+                    position: absolute;
+                    inset: 0;
+                    z-index: -1;
+                    background: url("/images/gloss/tooltip.webp") top left / 512px;
+                    opacity: 0;
+                    transition: opacity 200ms ease-out;
+                }
+                .section-nav[data-visible="true"] {
+                    transition:
+                        opacity 850ms ease-out,
+                        background-color 200ms ease-out;
+                }
+                body:not([data-footer-wave]) :is(.section-nav:is([data-over-coil], [data-menu-open]), [data-over-coil] .site-wordmark) {
+                    background-color: rgb(255 255 255 / 0.8);
+                    -webkit-backdrop-filter: blur(12px);
+                    backdrop-filter: blur(12px);
+                }
+                body:not([data-footer-wave]) :is(.section-nav:is([data-over-coil], [data-menu-open]), [data-over-coil] .site-wordmark)::before {
+                    opacity: 0.1;
+                }
+                body:not([data-footer-wave]) .section-nav:is([data-over-coil], [data-menu-open]) {
+                    --nav-muted: #666666;
+                    --nav-tick: #666666;
                 }
             }
 
@@ -642,6 +691,83 @@ const preloadArrow = (i: number) =>
             body[data-footer-wave] .section-nav {
                 filter: invert(1);
                 mix-blend-mode: difference;
+            }
+
+            /* The button stays in the corner and the list opens above it, on the same glass. */
+            @media (max-width: 720px) {
+                .section-nav {
+                    box-sizing: border-box;
+                    max-height: 100dvh;
+                    overflow-y: auto;
+                    padding: 0;
+                }
+                .section-nav:not([data-menu-open]) .section-nav-list {
+                    display: none;
+                }
+                .section-nav .section-nav-list {
+                    gap: 18px;
+                    width: 148px;
+                    padding: 24px 24px 12px 18px;
+                    transition: opacity 200ms ease-out;
+                }
+                @starting-style {
+                    .section-nav-list {
+                        opacity: 0;
+                    }
+                }
+                .section-nav-group {
+                    gap: 16px;
+                }
+                .section-nav .section-nav-sub {
+                    gap: 16px;
+                }
+                .section-nav-section {
+                    font-size: 20px;
+                }
+                .section-nav-item {
+                    font-size: 16px;
+                }
+                /* Fingers get more than the letters to hit. */
+                .section-nav-section,
+                .section-nav-item,
+                .section-nav-divider,
+                .section-nav-footer-mark,
+                .section-nav-webring a {
+                    position: relative;
+                }
+                :is(.section-nav-section, .section-nav-item, .section-nav-divider svg, .section-nav-footer-mark, .section-nav-webring a)::after {
+                    content: "";
+                    position: absolute;
+                    inset: -8px;
+                }
+                .section-nav-menu {
+                    display: block;
+                    padding: 15px 18px 18px;
+                    border: 0;
+                    background: none;
+                    color: var(--nav-ink);
+                    cursor: pointer;
+                }
+                .section-nav-menu svg {
+                    display: block;
+                }
+                .section-nav-menu path {
+                    stroke: currentColor;
+                    stroke-width: 2;
+                    transform-origin: 10px 7px;
+                    transition:
+                        transform 220ms ease-out,
+                        opacity 120ms ease-out;
+                }
+                .section-nav[data-menu-open] .section-nav-menu path:nth-child(1) {
+                    transform: rotate(45deg) translateY(6px);
+                }
+                .section-nav[data-menu-open] .section-nav-menu path:nth-child(2) {
+                    opacity: 0;
+                }
+                .section-nav[data-menu-open] .section-nav-menu path:nth-child(3) {
+                    transform: rotate(-45deg) translateY(-6px);
+                }
             }
 
             /* Hide the corner wordmark in the footer scene: multiply keeps it intact on white while the black wave
@@ -1265,7 +1391,7 @@ const preloadArrow = (i: number) =>
             </button>
         )}
         <nav id="section-nav" class="section-nav" aria-label="Sections">
-            <ul class="section-nav-list">
+            <ul id="section-nav-list" class="section-nav-list">
                 {navSections.map(({ id, label, items }) => (
                     <>
                         <li class="section-nav-group">
@@ -1369,6 +1495,20 @@ const preloadArrow = (i: number) =>
                     </nav>
                 </li>
             </ul>
+            <button
+                type="button"
+                id="section-nav-menu"
+                class="section-nav-menu"
+                aria-label="Menu"
+                aria-expanded="false"
+                aria-controls="section-nav-list"
+            >
+                <svg width="20" height="14" viewBox="0 0 20 14" fill="none" overflow="visible" aria-hidden="true">
+                    <path d="M0 1H20" />
+                    <path d="M0 7H20" />
+                    <path d="M0 13H20" />
+                </svg>
+            </button>
         </nav>
         {SHOW_ALL_PROJECTS_PAGE ? (
             <>
@@ -1531,6 +1671,9 @@ const preloadArrow = (i: number) =>
         <Tooltips projects={allProjects} />
         <script>
             import { mountConicalHelix } from "../scripts/conical-helix";
+            import { initNavMenu } from "../scripts/interface/nav-menu";
+
+            initNavMenu();
 
             const canvas = document.getElementById("helix-canvas");
             if (canvas instanceof HTMLCanvasElement) {

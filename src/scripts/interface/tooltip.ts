@@ -6,6 +6,10 @@ import { DitherReveal, ditherSwap, type Size } from './dither-reveal';
 export interface Point {
 	x: number;
 	y: number;
+	/** A finger, which hides what is under and below it. */
+	touch?: boolean;
+	/** With `touch`, what the tooltip is about, kept in view: its top and bottom on the screen. */
+	clearOf?: { top: number; bottom: number };
 }
 
 /** Tooltips are drawn at their Figma size at this window height, and grow with taller windows up to MAX_SCALE. */
@@ -15,6 +19,10 @@ const MAX_SCALE = 1.6;
 const OFFSET = { x: 14, y: 16 } as const;
 /** Closest a tooltip gets to the window's edges. */
 const MARGIN = 8;
+/** Between a finger and its tooltip. */
+const TOUCH_GAP = 24;
+/** Between a tooltip and what it keeps clear of. */
+const CLEAR_GAP = 8;
 /** Changing sides of the pointer, a tooltip lerps over at this rate (1/s): about a fifth of the way left per 60Hz frame. */
 const SIDE_SWITCH_RATE = 13;
 /** Going straight from one thing to another, how long the contents and the size take to dither over. */
@@ -171,19 +179,40 @@ export abstract class Tooltip<Key extends string> {
 	}
 
 	private place(pointer: Point) {
-		const scale = Math.min(MAX_SCALE, Math.max(1, innerHeight / DESIGN_VIEWPORT_HEIGHT));
 		const { width, height } = this.morphSize ?? this.size;
+		// No larger than the window has room for.
+		const scale = Math.min(
+			Math.max(1, Math.min(MAX_SCALE, innerHeight / DESIGN_VIEWPORT_HEIGHT)),
+			(innerWidth - 2 * MARGIN) / Math.max(1, width),
+			(innerHeight - 2 * MARGIN) / Math.max(1, height),
+		);
 		this.pointer = pointer;
 		// Right of the pointer, or left of it where the window ends, so the tooltip never slides over the pointer.
 		const rightX = pointer.x + OFFSET.x;
-		const leftX = Math.max(MARGIN, pointer.x - OFFSET.x - width * scale);
+		const leftX = pointer.x - OFFSET.x - width * scale;
 		const onRight = rightX + width * scale <= innerWidth - MARGIN;
-		const x = onRight ? rightX : leftX;
-		const y = Math.max(MARGIN, Math.min(pointer.y + OFFSET.y, innerHeight - MARGIN - height * scale));
-		if (this.onRight !== null && this.onRight !== onRight && !this.reducedMotion.matches) {
-			this.glideFrom(((onRight ? leftX : rightX) - x) / scale);
+		const lastX = innerWidth - MARGIN - width * scale;
+		const lastY = innerHeight - MARGIN - height * scale;
+		let x = onRight ? rightX : leftX;
+		let y = pointer.y + OFFSET.y;
+		if (pointer.touch || (!onRight && leftX < MARGIN)) {
+			// Without room beside the pointer it goes above or below it: above a finger if it can, below the mouse.
+			x = Math.max(MARGIN, Math.min(pointer.x - (width * scale) / 2, lastX));
+			const gap = pointer.clearOf ? CLEAR_GAP : pointer.touch ? TOUCH_GAP : OFFSET.y;
+			const above = (pointer.clearOf?.top ?? pointer.y) - gap - height * scale;
+			const below = (pointer.clearOf?.bottom ?? pointer.y) + gap;
+			const roomAbove = above >= MARGIN;
+			const roomBelow = below <= lastY;
+			const goesAbove = roomAbove === roomBelow ? (roomAbove ? !!pointer.touch : pointer.y > innerHeight / 2) : roomAbove;
+			y = goesAbove ? above : below;
+			this.onRight = null;
+		} else {
+			if (this.onRight !== null && this.onRight !== onRight && !this.reducedMotion.matches) {
+				this.glideFrom((onRight ? leftX - rightX : rightX - leftX) / scale);
+			}
+			this.onRight = onRight;
 		}
-		this.onRight = onRight;
+		y = Math.max(MARGIN, Math.min(y, lastY));
 		const transform = `translate3d(${Math.round(x)}px, ${Math.round(y)}px, 0) scale(${scale})`;
 		if (transform === this.placedAt) return;
 		this.placedAt = transform;

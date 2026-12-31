@@ -6,6 +6,7 @@ import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
 import {
 	HtmlRibbonRenderer,
+	PH1_WIDTH_PX,
 	PH2_SECTION_PX,
 	RIBBON_HEIGHT_PX,
 	type OutwardSurfaceSampler,
@@ -53,6 +54,7 @@ import { PH6_ALBUM_FOCUS_PX, Ph6Overlay } from './sections/ph6';
 import { PH7_FRAME, Ph7Overlay } from './sections/ph7';
 import { createDvd3, dvd3SectionPx, updateDvd3 } from './sections/dvd3';
 import { SectionNav } from './interface/section-nav';
+import type { Point, TooltipContent } from './interface/tooltip';
 import { PostSpiralLabel } from './footer/dot-pixel-label';
 import { CHAR_LIFT, CHAR_SWIPE, DotPixelLabelAnimator } from './footer/dot-pixel-label-animation';
 import { CurvedBackground } from './curved-background';
@@ -69,6 +71,8 @@ import { casePath, isCaseId } from '../lib/case-studies';
 const PH5_INTRO_FOCUS_PX = 650;
 // Width of each PH3 card (Hack Club, Purdue Hackers), for the nav's jump to its center.
 const PH3_CARD_WIDTH_PX = 656;
+/** Viewports narrower for their height than this zoom in on the part of the ribbon in front. Also in index.astro, for what lies over the coil. */
+const CLOSE_UP_MAX_ASPECT = 1.15;
 
 const COIL_CONFIG: HelixConfig = {
 	turns: 3,
@@ -712,10 +716,11 @@ export function mountConicalHelix(canvas: HTMLCanvasElement, onOrbit?: (view: Or
 	const perspToFov = (strength: number) => 1 + strength * 84;
 
 	const getResponsiveDist = (distance: number) =>
-		camera.aspect < 1.15
-			? distance * (1.15 / Math.max(0.5, camera.aspect))
+		camera.aspect < CLOSE_UP_MAX_ASPECT
+			? distance * (CLOSE_UP_MAX_ASPECT / Math.max(0.5, camera.aspect))
 			: distance;
 
+	const outerRadius = COIL_CONFIG.radius + COIL_CONFIG.radialThickness / 2;
 	/** Clear space between the section nav's right edge and the coil's left edge, in CSS pixels. */
 	const NAV_GAP_PX = 12;
 	/** The closest the camera can be with the whole coil clear of the section nav; 0 where the nav is hidden (small screens). */
@@ -727,7 +732,6 @@ export function mountConicalHelix(canvas: HTMLCanvasElement, onOrbit?: (view: Or
 		if (coilHalfWidth <= 0) return 0;
 		// The coil's side edges are where sight lines graze its outer cylinder: tan(asin(radius / distance)) = slope.
 		const slope = fovTan * camera.aspect * (coilHalfWidth / halfWidth);
-		const outerRadius = COIL_CONFIG.radius + COIL_CONFIG.radialThickness / 2;
 		return (outerRadius * Math.sqrt(1 + slope * slope)) / slope;
 	};
 
@@ -861,13 +865,78 @@ export function mountConicalHelix(canvas: HTMLCanvasElement, onOrbit?: (view: Or
 		return angle + Math.round((estimate - angle) / fullTurn) * fullTurn;
 	};
 
-	setCameraSpherical(
-		CAMERA_CONFIG.distance,
-		CAMERA_CONFIG.elevation,
-		CAMERA_CONFIG.perspective,
-		CAMERA_CONFIG.offsetY,
-		(CAMERA_CONFIG.startRot * Math.PI) / 180,
-	);
+	/** Close up, what is in front sits at the screen's middle, with this many ribbon px across the screen from the first project on. */
+	const CLOSE_UP_WIDTH_PX = 1250;
+	/** The banner, name and headline, which Home fits to the screen. */
+	const HOME_SPAN_PX = [0, PH1_WIDTH_PX] as const;
+	/** How much of the screen's width they take. */
+	const HOME_FILL = 0.95;
+	const ribbonPoint = (px: number) => data.outwardSampler.sampleAtOutwardArc(px * COIL_CONFIG.faceHeight / RIBBON_HEIGHT_PX).center;
+	const homeEnds = HOME_SPAN_PX.map((px) => {
+		const { center, U } = data.outwardSampler.sampleAtOutwardArc(px * COIL_CONFIG.faceHeight / RIBBON_HEIGHT_PX);
+		// Out from the ribbon's middle to its front face.
+		return center.addScaledVector(U, (Math.sign(U.dot(center)) * COIL_CONFIG.radialThickness) / 2);
+	});
+	const elevationRad = THREE.MathUtils.degToRad(CAMERA_CONFIG.elevation);
+	const scrollPitch = COIL_CONFIG.height / (Math.PI * 2 * Math.max(0.5, COIL_CONFIG.turns));
+	/** The height of the ribbon's middle where it faces the camera at the start. */
+	const frontStartY = ribbonPoint(PJ1_LEFT_PX - firstProjectStartAngle * RIBBON_PX_PER_RAD).y;
+	/** By scroll angle: how far the camera is from the coil's axis, and how far along the coil it is turned from where scrolling has it. */
+	let closeUpViews: { angle: number; distance: number; turn: number }[] = [];
+	const azimuthAt = (angle: number) => THREE.MathUtils.degToRad(CAMERA_CONFIG.startRot) + angle * scrollDirSign;
+	/** Looks straight at the ribbon in front at that angle. */
+	const lookCloseUp = (angle: number, distance: number) => {
+		// The line of sight passes through the axis, so it crosses the ribbon in front higher up than there.
+		controls.target.set(0, frontStartY - angle * scrollPitch - outerRadius * Math.tan(elevationRad), 0);
+		camera.position.setFromSphericalCoords(distance, Math.PI / 2 - elevationRad, azimuthAt(angle)).add(controls.target);
+		camera.lookAt(controls.target);
+	};
+	const fitCloseUpViews = () => {
+		const slope = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * camera.aspect;
+		const halfAngle = CLOSE_UP_WIDTH_PX / 2 / RIBBON_PX_PER_RAD;
+		const rest = {
+			angle: angleAtRibbonPosition(PJ1_LEFT_PX + PJ1_WIDTH_PX / 2),
+			distance: outerRadius * (Math.sin(halfAngle) / slope + Math.cos(halfAngle) * Math.cos(elevationRad)),
+			turn: 0,
+		};
+		// The ribbon starts out flat, so Home is fitted by looking at where the banner's ends land.
+		const home = { angle: 0, distance: rest.distance * 1.4, turn: 0 };
+		for (let i = 0; i < 30; i++) {
+			lookCloseUp(home.turn, home.distance);
+			camera.updateMatrixWorld();
+			const [left, right] = homeEnds.map((end) => projVec.copy(end).project(camera).x);
+			home.turn += 0.6 * ((left + right) / 2) * ((home.distance * slope) / outerRadius);
+			home.distance *= THREE.MathUtils.clamp((right - left) / 2 / HOME_FILL, 0.8, 1.25);
+		}
+		closeUpViews = [home, rest];
+	};
+	/** On viewports that aren't landscape, moves the camera in on the ribbon in front. */
+	const syncCloseUp = () => {
+		if (onOrbit || camera.aspect >= CLOSE_UP_MAX_ASPECT) return;
+		const next = closeUpViews.findIndex(({ angle }) => angle > currentScrollAngle);
+		const to = closeUpViews.at(next)!;
+		const from = next < 0 ? to : closeUpViews[Math.max(0, next - 1)];
+		const mix = from === to ? 1 : THREE.MathUtils.smoothstep(currentScrollAngle, from.angle, to.angle);
+		lookCloseUp(
+			currentScrollAngle + THREE.MathUtils.lerp(from.turn, to.turn, mix),
+			THREE.MathUtils.lerp(from.distance, to.distance, mix),
+		);
+	};
+	/** The site's own view for the viewport's size, at the current scroll. */
+	const frameCoil = () => {
+		const { distance, elevation, perspective, offsetY } = CAMERA_CONFIG;
+		setCameraSpherical(distance, elevation, perspective, offsetY, azimuthAt(currentScrollAngle));
+		if (onOrbit || camera.aspect >= CLOSE_UP_MAX_ASPECT) return;
+		fitCloseUpViews();
+		syncCloseUp();
+		// One depth range for every distance scrolling takes the camera to.
+		const distances = closeUpViews.map((view) => view.distance);
+		camera.near = Math.max(0.1, Math.min(...distances) - 25);
+		camera.far = Math.max(...distances) + 40;
+		camera.updateProjectionMatrix();
+	};
+
+	frameCoil();
 
 	// The page opens on the intro: the coil fades in upward, in dots on black (intro-dots-core.ts), then the black opens onto the site.
 	const INTRO_OPEN_MS = 1000;
@@ -1775,6 +1844,14 @@ export function mountConicalHelix(canvas: HTMLCanvasElement, onOrbit?: (view: Or
 		return Math.abs((x - rect.left) * scale - center.x) < half.x &&
 			Math.abs(renderer.domElement.height - (y - rect.top) * scale - center.y) < half.y;
 	};
+	/** Where an open portal's top and bottom are on the screen. */
+	const portalSpan = ({ portal }: (typeof projectPortals)[number]) => {
+		const rect = canvas.getBoundingClientRect();
+		const scale = renderer.domElement.width / Math.max(1, rect.width);
+		const { uMaskCenter: { value: center }, uMaskHalfSize: { value: half } } = portal.maskUniforms;
+		const middle = rect.top + (renderer.domElement.height - center.y) / scale;
+		return { top: middle - half.y / scale, bottom: middle + half.y / scale };
+	};
 	const reducedMotion =
 		typeof matchMedia === 'function' &&
 		matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -1788,6 +1865,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement, onOrbit?: (view: Or
 		},
 		onClose: () => {
 			caseCovers = false;
+			clearTap();
 			lastFrameTime = null;
 			requestRender();
 		},
@@ -1801,13 +1879,15 @@ export function mountConicalHelix(canvas: HTMLCanvasElement, onOrbit?: (view: Or
 	const clickProject = (e: PointerEvent, ...hitArgs: Parameters<RibbonProjectOverlay['hitTest']>) => {
 		const project = projectAt(...hitArgs);
 		if (!project) return false;
-		const { id } = project;
+		openProject(project.id, e);
+		return true;
+	};
+	const openProject = (id: ProjectId, e: PointerEvent) => {
 		const url = isCaseId(id) ? casePath(id) : PROJECT_LINKS[id];
-		if (!url || introPhase !== 'done' || e.button > 1) return true;
+		if (!url || introPhase !== 'done' || e.button > 1) return;
 		if (e.button === 1 || e.metaKey || e.ctrlKey) window.open(url, '_blank', 'noopener');
 		else if (isCaseId(id)) caseTransition.open(id);
 		else caseTransition.openLink(id, url);
-		return true;
 	};
 	const firstProjectAngle = projectPortals[0].centerAngle;
 	const dvd2CenterAngle = angleAtRibbonPosition(PH4_SECTION_PX.left + PH4_SECTION_PX.width / 2);
@@ -1893,6 +1973,43 @@ export function mountConicalHelix(canvas: HTMLCanvasElement, onOrbit?: (view: Or
 		siteWordmarkEl.tabIndex = 0;
 	};
 	if (!introDots.plays) showSiteWordmark();
+	const ribbonRings = orbit ? [] : data.spanRings.flat();
+	const cornerPanels = [sectionNavEl, siteWordmarkCornerEl].filter((el) => el !== null);
+	/** Room kept around the coil's edge lines, in CSS px. */
+	const PANEL_SLACK_PX = 6;
+	/** Close up, marks which of the nav and the wordmark the coil passes behind: they turn to glass (index.astro). */
+	const syncCornerPanels = () => {
+		const closeUp = !orbit && camera.aspect < CLOSE_UP_MAX_ASPECT;
+		const { width, height } = getViewportSize();
+		const covered = cornerPanels.map(() => false);
+		if (closeUp && introPhase !== 'covered') {
+			const boxes = cornerPanels.map((el) => el.getBoundingClientRect());
+			let last = { left: Infinity, right: -Infinity, top: Infinity, bottom: -Infinity };
+			for (const ring of ribbonRings) {
+				const at = { left: Infinity, right: -Infinity, top: Infinity, bottom: -Infinity };
+				for (const corner of ring) {
+					projVec.copy(corner).applyMatrix4(helixGroup.matrixWorld).project(camera);
+					const x = ((projVec.x + 1) / 2) * width;
+					const y = ((1 - projVec.y) / 2) * height;
+					at.left = Math.min(at.left, x);
+					at.right = Math.max(at.right, x);
+					at.top = Math.min(at.top, y);
+					at.bottom = Math.max(at.bottom, y);
+				}
+				// The stretch of ribbon between this cross-section and the last.
+				boxes.forEach((box, i) => {
+					covered[i] ||=
+						box.width > 0 &&
+						Math.min(at.left, last.left) < box.right + PANEL_SLACK_PX &&
+						Math.max(at.right, last.right) > box.left - PANEL_SLACK_PX &&
+						Math.min(at.top, last.top) < box.bottom + PANEL_SLACK_PX &&
+						Math.max(at.bottom, last.bottom) > box.top - PANEL_SLACK_PX;
+				});
+				last = at;
+			}
+		}
+		cornerPanels.forEach((el, i) => el.toggleAttribute('data-over-coil', covered[i]));
+	};
 	// The section nav fades in from halfway through the banner's shrink, wherever the coil is scrolled.
 	const showSectionNav = () => {
 		if (sectionNavEl) sectionNavEl.dataset.visible = 'true';
@@ -2346,12 +2463,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement, onOrbit?: (view: Or
 		renderer.setSize(width, height, false);
 		edgeMaterial.resolution.set(width, height);
 		if (!orbit) {
-			setCameraSpherical(
-				CAMERA_CONFIG.distance,
-				CAMERA_CONFIG.elevation,
-				CAMERA_CONFIG.perspective,
-				CAMERA_CONFIG.offsetY,
-			);
+			frameCoil();
 			if (shelfPosed) Object.assign(restingClip, { near: camera.near, far: camera.far });
 		}
 		if (introPhase !== 'done') sendIntroCamera();
@@ -2375,6 +2487,8 @@ export function mountConicalHelix(canvas: HTMLCanvasElement, onOrbit?: (view: Or
 	let allProjectsOpen = false;
 
 	const scrollToAngle = (angle: number) => {
+		swipeVelocity = 0;
+		clearTap();
 		targetScrollAngle = THREE.MathUtils.clamp(angle, 0, maxScrollAngle);
 		lastWheelTime = performance.now();
 		scrollHint.acknowledgeScroll(lastWheelTime);
@@ -2461,6 +2575,84 @@ export function mountConicalHelix(canvas: HTMLCanvasElement, onOrbit?: (view: Or
 	};
 	siteWordmarkEl?.addEventListener('click', onWordmarkClick);
 
+	/** Scrolls by hand, by wheel or finger. */
+	const scrollBy = (angle: number) => {
+		// Clamp between 0 (top 2 rings) and maxScrollAngle (bottom ring rises into frame)
+		const nextAngle = THREE.MathUtils.clamp(targetScrollAngle + angle, 0, maxScrollAngle);
+		if (nextAngle !== targetScrollAngle) {
+			lastWheelTime = performance.now();
+			scrollHint.acknowledgeScroll(lastWheelTime);
+			sectionNav.cancelJump();
+			if (shelfTween) shelfTween.toAngle = null;
+		}
+		targetScrollAngle = nextAngle;
+		scheduleFrame();
+	};
+
+	// A finger scrolls the coil, up or to the left for further along it, whichever way it sets off. Let go, it glides on.
+	const SWIPE_SLOP_PX = 8;
+	const SWIPE_RAD_PER_PX = 0.005;
+	/** How long the glide takes to lose about two thirds of its speed. */
+	const SWIPE_GLIDE_MS = 325;
+	/** Slower than this, in radians per ms, the glide is over. */
+	const SWIPE_STILL = 0.00002;
+	/** Held still for this long before letting go, it doesn't glide. */
+	const SWIPE_REST_MS = 80;
+	let swipe: { id: number; axis: 'x' | 'y' | null; x: number; y: number; at: number; velocity: number } | null = null;
+	/** The glide's speed, in radians per ms. */
+	let swipeVelocity = 0;
+	const canSwipe = () => !orbit && introPhase === 'done' && !caseTransition.active && !allProjectsOpen && !shelfOpen;
+	/** Takes hold of the coil. Returns whether that stopped it gliding, in which case the touch isn't a tap on it. */
+	const startSwipe = (e: PointerEvent) => {
+		if (!e.isPrimary || !canSwipe()) return false;
+		const wasGliding = swipeVelocity !== 0;
+		swipeVelocity = 0;
+		if (wasGliding) targetScrollAngle = currentScrollAngle;
+		swipe = { id: e.pointerId, axis: null, x: e.clientX, y: e.clientY, at: e.timeStamp, velocity: 0 };
+		return wasGliding;
+	};
+	const moveSwipe = (e: PointerEvent) => {
+		if (swipe?.id !== e.pointerId) return;
+		if (!canSwipe()) {
+			swipe = null;
+			return;
+		}
+		const dx = e.clientX - swipe.x;
+		const dy = e.clientY - swipe.y;
+		if (!swipe.axis) {
+			if (Math.hypot(dx, dy) < SWIPE_SLOP_PX) return;
+			swipe.axis = Math.abs(dx) > Math.abs(dy) ? 'x' : 'y';
+			// It is no tap any more.
+			pointerDownPos = null;
+			clearTap();
+		} else {
+			const step = -(swipe.axis === 'x' ? dx : dy) * SWIPE_RAD_PER_PX;
+			const ms = Math.max(1, e.timeStamp - swipe.at);
+			swipe.velocity = THREE.MathUtils.lerp(step / ms, swipe.velocity, Math.exp(-ms / 30));
+			scrollBy(step);
+		}
+		swipe.x = e.clientX;
+		swipe.y = e.clientY;
+		swipe.at = e.timeStamp;
+	};
+	const endSwipe = (e: PointerEvent, glides: boolean) => {
+		if (swipe?.id !== e.pointerId) return;
+		if (glides && swipe.axis && !reducedMotion && e.timeStamp - swipe.at < SWIPE_REST_MS) swipeVelocity = swipe.velocity;
+		swipe = null;
+		scheduleFrame();
+	};
+	const glideSwipe = (dt: number) => {
+		if (swipeVelocity === 0) return;
+		const ms = dt * 1000;
+		if (Math.abs(swipeVelocity) < SWIPE_STILL || !canSwipe()) {
+			swipeVelocity = 0;
+			return;
+		}
+		scrollBy(swipeVelocity * ms);
+		swipeVelocity *= Math.exp(-ms / SWIPE_GLIDE_MS);
+		if (targetScrollAngle === 0 || targetScrollAngle === maxScrollAngle) swipeVelocity = 0;
+	};
+
 	const onWheel = (e: WheelEvent) => {
 		// The case study scrolls on its own.
 		if (caseTransition.active) return;
@@ -2479,27 +2671,15 @@ export function mountConicalHelix(canvas: HTMLCanvasElement, onOrbit?: (view: Or
 		if (e.deltaMode === WheelEvent.DOM_DELTA_LINE) delta *= 16;
 		else if (e.deltaMode === WheelEvent.DOM_DELTA_PAGE)
 			delta *= window.innerHeight;
-		// Clamp between 0 (top 2 rings) and maxScrollAngle (bottom ring rises into frame)
-		const nextAngle = THREE.MathUtils.clamp(
-			targetScrollAngle + delta * 0.00375,
-			0,
-			maxScrollAngle,
-		);
-		if (nextAngle !== targetScrollAngle) {
-			lastWheelTime = performance.now();
-			scrollHint.acknowledgeScroll(lastWheelTime);
-			sectionNav.cancelJump();
-			if (shelfTween) shelfTween.toAngle = null;
-		}
-		targetScrollAngle = nextAngle;
-		scheduleFrame();
+		swipeVelocity = 0;
+		scrollBy(delta * 0.00375);
 	};
 	if (!orbit) window.addEventListener('wheel', onWheel, { passive: false });
 
 	const occluders: THREE.Object3D[] = [outwardMesh, otherFacesMesh];
 
 	let pointerDownPos: { x: number; y: number } | null = null;
-	let lastPointerPos: { x: number; y: number } | null = null;
+	let lastPointerPos: Point | null = null;
 	let suppressHoverUntilMove: { x: number; y: number } | null = null;
 
 	let labelOnProject = false;
@@ -2551,6 +2731,12 @@ export function mountConicalHelix(canvas: HTMLCanvasElement, onOrbit?: (view: Or
 	};
 
 	const onPointerDown = (e: PointerEvent) => {
+		// A finger always scrolls: what the mouse drags on the coil would be in its way.
+		if (e.pointerType === 'touch') {
+			if (!e.isPrimary) return;
+			pointerDownPos = startSwipe(e) ? null : { x: e.clientX, y: e.clientY };
+			return;
+		}
 		if (
 			stripeDivider.handlePointerDown(e, canvas, camera, occluders)
 		) {
@@ -2573,8 +2759,41 @@ export function mountConicalHelix(canvas: HTMLCanvasElement, onOrbit?: (view: Or
 		pointerDownPos = { x: e.clientX, y: e.clientY };
 	};
 
-	let pendingHover: { x: number; y: number } | null = null;
+	let pendingHover: Point | null = null;
+	/** The project or Work card a tap has hovered: its portal and tooltip show, and another tap on it opens it. */
+	let tapped: ProjectId | TooltipContent | null = null;
+	const clearTap = () => {
+		if (tapped === null) return;
+		tapped = null;
+		clearHover();
+	};
+	/** Hovers the project or Work card tapped, or opens it if it already was. Returns whether there was one. */
+	const tapProjectOrCard = (e: PointerEvent, ...hitArgs: Parameters<RibbonProjectOverlay['hitTest']>) => {
+		// An open portal reaches over its neighbours, so it goes first.
+		const project = hoveredPortal && portalCovers(hoveredPortal, e.clientX, e.clientY) ? hoveredPortal : projectAt(...hitArgs);
+		const target = project?.id ?? ph3Cards.handlePointerMove(...hitArgs);
+		if (!target) {
+			clearTap();
+			return false;
+		}
+		if (target !== tapped) {
+			tapped = target;
+			suppressHoverUntilMove = null;
+			lastPointerPos = pendingHover = { x: e.clientX, y: e.clientY, touch: true };
+			scheduleFrame();
+		} else if (project) {
+			openProject(project.id, e);
+		} else {
+			ph3Cards.handleClick(...hitArgs);
+			clearTap();
+		}
+		return true;
+	};
 	const onPointerMove = (e: PointerEvent) => {
+		if (e.pointerType === 'touch') {
+			moveSwipe(e);
+			return;
+		}
 		if (stripeDivider.handlePointerDrag(e)) {
 			lastPointerPos = { x: e.clientX, y: e.clientY };
 			canvas.style.cursor = 'grabbing';
@@ -2611,6 +2830,8 @@ export function mountConicalHelix(canvas: HTMLCanvasElement, onOrbit?: (view: Or
 	};
 
 	const onPointerUp = (e: PointerEvent) => {
+		endSwipe(e, true);
+		if (e.pointerType === 'touch' && !e.isPrimary) return;
 		if (flipDots.handlePointerRelease(e.pointerId, canvas)) return;
 		if (ph6.handlePointerRelease(e.pointerId, canvas)) {
 			pendingHover = { x: e.clientX, y: e.clientY };
@@ -2629,7 +2850,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement, onOrbit?: (view: Or
 			e.clientY - pointerDownPos.y,
 		);
 		pointerDownPos = null;
-		if (dist < 5) {
+		if (dist < (e.pointerType === 'touch' ? SWIPE_SLOP_PX : 5)) {
 			const clickArgs = [e.clientX, e.clientY, canvas, camera, occluders] as const;
 			if (e.button === 0 && activeProjectId === null && ph4Footer?.hitTest(...clickArgs)) {
 				if (projectsViewEl) openAllProjects();
@@ -2637,6 +2858,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement, onOrbit?: (view: Or
 				return;
 			}
 			if (shelfOpen || shelfProgress > 0) return;
+			if (e.pointerType === 'touch' && tapProjectOrCard(e, ...clickArgs)) return;
 			if (
 				(hoveredPortal && portalCovers(hoveredPortal, e.clientX, e.clientY) || ph4Portal.covers(e.clientX, e.clientY) || !socialStickers.handleClick(...clickArgs)) &&
 				!clickProject(e, ...clickArgs) &&
@@ -2650,6 +2872,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement, onOrbit?: (view: Or
 	};
 
 	const onPointerCancel = (e: PointerEvent) => {
+		endSwipe(e, false);
 		stripeDivider.handlePointerRelease(e.pointerId, canvas);
 		flipDots.handlePointerRelease(e.pointerId, canvas);
 		ph6.handlePointerRelease(e.pointerId, canvas);
@@ -2657,8 +2880,12 @@ export function mountConicalHelix(canvas: HTMLCanvasElement, onOrbit?: (view: Or
 		canvas.style.cursor = '';
 	};
 
-	const onPointerLeave = () => {
-		if (stripeDivider.isHeld || ph6.isBlockHeld) return;
+	const onPointerLeave = (e: PointerEvent) => {
+		// A finger leaves as it lifts, but what it tapped stays hovered.
+		if (e.pointerType === 'touch' || stripeDivider.isHeld || ph6.isBlockHeld) return;
+		clearHover();
+	};
+	const clearHover = () => {
 		pendingHover = null;
 		lastPointerPos = null;
 		endingAnim.clearHover();
@@ -2898,6 +3125,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement, onOrbit?: (view: Or
 			controls.target.y += dyScroll;
 			camera.position.copy(controls.target).add(scrollOffset);
 			camera.lookAt(controls.target);
+			syncCloseUp();
 		}
 		updateSectionNav();
 		wordmarkWave.setScrollAngle(currentScrollAngle);
@@ -3277,6 +3505,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement, onOrbit?: (view: Or
 			return;
 		}
 		if (orbitMoving) needsRender = true;
+		glideSwipe(dt);
 		const diff = shelfTween !== null && shelfTween.toAngle !== null ? 0 : targetScrollAngle - currentScrollAngle;
 		let scrolledThisFrame = false;
 		let scrollRadPerSec = 0;
@@ -3300,6 +3529,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement, onOrbit?: (view: Or
 			controls.target.y += dyScroll;
 			camera.position.copy(controls.target).add(scrollOffset);
 			camera.lookAt(controls.target);
+			syncCloseUp();
 			if (lastPointerPos) {
 				pendingHover = lastPointerPos;
 			}
@@ -3552,7 +3782,9 @@ export function mountConicalHelix(canvas: HTMLCanvasElement, onOrbit?: (view: Or
 		updateActiveProject(hoveredCardProject());
 		// Only one tooltip shows at a time.
 		const tooltipKind = projectTooltipKind();
-		projectTooltip.update(tooltipKind === 'card' && hoveredPortal ? hoveredPortal.id : null, lastPointerPos);
+		// Tapped, a project keeps its whole portal in view.
+		const projectPoint = lastPointerPos?.touch && hoveredPortal ? { ...lastPointerPos, clearOf: portalSpan(hoveredPortal) } : lastPointerPos;
+		projectTooltip.update(tooltipKind === 'card' && hoveredPortal ? hoveredPortal.id : null, projectPoint);
 		if (projectTooltip.shown || (labelOnProject && tooltipKind !== 'name')) {
 			updateLabel(null);
 		} else if (tooltipKind === 'name' && hoveredPortal && lastPointerPos && labelTooltip.shown === null) {
@@ -3691,6 +3923,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement, onOrbit?: (view: Or
 
 		if (needsRender) {
 			needsRender = false;
+			syncCornerPanels();
 			if (handMesh.visible) {
 				handMesh.rotation.y = Math.atan2(camera.position.x, camera.position.z);
 			}
@@ -3765,6 +3998,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement, onOrbit?: (view: Or
 			(shelfOpen && projectsShelfLenis !== null && (projectsShelfLenis.isScrolling || Math.abs(projectsShelfLenis.velocity) > 0.01)) ||
 			arrowsScrollActive ||
 			Math.abs(targetScrollAngle - currentScrollAngle) > 1e-6 ||
+			swipeVelocity !== 0 ||
 			portalsMoving ||
 			caseTransition.active !== null ||
 			projectPortals.some((project) => project.open !== (wantsPortalOpen(project) ? 1 : 0)) ||

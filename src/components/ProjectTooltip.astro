@@ -79,7 +79,7 @@ const PROJECT_PRISMS = 18;
 <style>
     /* On the shell's own element, which these styles don't reach. */
     :global(.project-tooltip-card) {
-        width: 420px;
+        width: min(420px, calc(100vw - 16px));
     }
 
     .project-tooltip-text {
