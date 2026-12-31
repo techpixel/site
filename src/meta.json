@@ -13,20 +13,24 @@
 			"manitej",
 			"design",
 			"programmer",
-			"hack club"
+			"software",
+			"creative",
+			"hack club",
+			"purdue hackers",
+			"whimsy computer"
 		],
 		"themeColor": "#2f3039",
 		"twitter": {
 			"card": "summary_large_image",
-			"site": "",
-			"creator": ""
+			"site": "https://manitej.com",
+			"creator": "Manitej Boorgu"
 		}
 	},
 	"home": {
 		"title": "manitej boorgu",
-		"description": "hey! i'm manitej! I'm a programmer and designer doing things.",
-		"ogTitle": "",
-		"ogDescription": ""
+		"description": "hey! i'm manitej! i'm a designer and programmer. currently @ purdue hackers",
+		"ogTitle": "manitej boorgu",
+		"ogDescription": "hey! i'm manitej! i'm a designer and programmer. currently @ purdue hackers"
 	},
 	"horizons": {
 		"title": "",
