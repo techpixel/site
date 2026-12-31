@@ -1146,13 +1146,30 @@ const preloadArrow = (i: number) =>
         </style>
     </head>
     <body data-intro>
-        <!-- The intro plays on a tab's first visit and on a reload, but not on coming back to the page, nor when the browser
-             itself reloads a tab it had put away while idle. -->
+        <!-- The intro plays on a tab's first visit, but not on a reload, on coming back to the page in the same tab, or on
+             reopening it within 3 minutes of last having it open. -->
         <script is:inline>
-            try {
-                const reloaded = performance.getEntriesByType("navigation")[0]?.type === "reload" && !document.wasDiscarded;
-                if (sessionStorage.getItem("intro-played") && !reloaded) document.body.removeAttribute("data-intro");
-            } catch {}
+            (() => {
+                const REOPEN_MS = 3 * 60 * 1000;
+                const skips = () => {
+                    if (performance.getEntriesByType("navigation")[0]?.type === "reload") return true;
+                    try {
+                        const sinceSeen = Date.now() - Number(localStorage.getItem("intro-seen-at"));
+                        return !!sessionStorage.getItem("intro-played") || (sinceSeen >= 0 && sinceSeen < REOPEN_MS);
+                    } catch {
+                        return false;
+                    }
+                };
+                if (skips()) document.body.removeAttribute("data-intro");
+                // The 3 minutes count from leaving the page, unless it is left before the intro has finished.
+                window.addEventListener("pagehide", () => {
+                    if (document.body.hasAttribute("data-intro")) return;
+                    try {
+                        sessionStorage.setItem("intro-played", "true");
+                        localStorage.setItem("intro-seen-at", String(Date.now()));
+                    } catch {}
+                });
+            })();
         </script>
         <div id="preload-spinner" class="preload-spinner" aria-hidden="true">
             {

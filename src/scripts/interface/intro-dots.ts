@@ -41,10 +41,11 @@ export const introDots = {
 		onReadyToOpen = callback;
 		if (worker) worker.onerror = () => callback(0);
 	},
-	/** Once it has been seen, so in this tab only a reload plays it again. */
+	/** Once it has been seen, so it isn't played again in this tab, or in a new one for a few minutes (see index.astro). */
 	markPlayed() {
 		try {
 			sessionStorage.setItem('intro-played', 'true');
+			localStorage.setItem('intro-seen-at', String(Date.now()));
 		} catch {
 			// Storage is blocked: it plays every time.
 		}
