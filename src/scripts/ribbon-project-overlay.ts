@@ -32,7 +32,7 @@ export interface RibbonProjectSpec {
 	widthPx: number;
 	headerColor: number;
 	window: ProjectTexture;
-	backdrop: ProjectTexture;
+	backdrop: ProjectTexture & { bleedX?: number };
 	foreground: ProjectTexture;
 }
 
@@ -302,7 +302,7 @@ export class RibbonProjectOverlay {
 		this.windowCanvas.height = PLAID_WINDOW.height * PLAID_WINDOW.scale;
 		this.windowTexture = makeCanvasTexture(this.windowCanvas, maxAnisotropy);
 
-		const bgDesignW = PORTAL_DESIGN.width + PORTAL_BG_BLEED_PX * 2;
+		const bgDesignW = PORTAL_DESIGN.width + (spec.backdrop.bleedX ?? PORTAL_BG_BLEED_PX) * 2;
 		const bgDesignH = PORTAL_DESIGN.height + PORTAL_BG_BLEED_PX * 2;
 		this.bgCanvas = document.createElement('canvas');
 		this.bgCanvas.width = bgDesignW * PORTAL_DESIGN.scale;
@@ -465,7 +465,8 @@ export class RibbonProjectOverlay {
 
 	private paintTextures(images: ReadonlyMap<string, HTMLImageElement>) {
 		this.paintTexture(this.windowCanvas, this.windowTexture, this.spec.window, PLAID_WINDOW.scale, images, 0);
-		this.paintTexture(this.bgCanvas, this.bgTexture, this.spec.backdrop, PORTAL_DESIGN.scale, images, PORTAL_BG_BLEED_PX);
+		this.paintTexture(this.bgCanvas, this.bgTexture, this.spec.backdrop, PORTAL_DESIGN.scale, images,
+			this.spec.backdrop.bleedX ?? PORTAL_BG_BLEED_PX, PORTAL_BG_BLEED_PX);
 		this.paintTexture(this.fgCanvas, this.fgTexture, this.spec.foreground, PORTAL_DESIGN.scale, images, 0);
 	}
 
@@ -475,7 +476,8 @@ export class RibbonProjectOverlay {
 		composition: ProjectTexture,
 		scale: number,
 		images: ReadonlyMap<string, HTMLImageElement>,
-		bleed: number,
+		bleedX: number,
+		bleedY = bleedX,
 	) {
 		const ctx = canvas.getContext('2d');
 		if (!ctx) return;
@@ -486,9 +488,7 @@ export class RibbonProjectOverlay {
 			ctx.fillStyle = composition.color;
 			ctx.fillRect(0, 0, canvas.width / scale, canvas.height / scale);
 		}
-		if (bleed !== 0) {
-			ctx.translate(bleed, bleed);
-		}
+		ctx.translate(bleedX, bleedY);
 		for (const { src, x, y, width, height } of composition.images) {
 			const image = images.get(src);
 			if (image) ctx.drawImage(image, x, y, width, height);
