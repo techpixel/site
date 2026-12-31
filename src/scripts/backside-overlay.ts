@@ -14,6 +14,7 @@ import {
 import { PJ1_LEFT_PX, PJ1_WIDTH_PX } from './pj1-horizons';
 import { PJ2_LEFT_PX, PJ2_WIDTH_PX } from './pj2-midnight';
 import { PJ3_LEFT_PX, PJ3_WIDTH_PX } from './pj3-bloom';
+import { SHOW_ALL_PROJECTS } from '../lib/flags';
 import { PH4_SECTION_PX } from './ph4-bento';
 import { PH4_FOOTER_PX } from './ph4-footer';
 import { DVD2_BACKSIDE_SWATCHES, DVD2_GRID, DVD2_SECTION_PX, DVD2_SWATCH_X } from './dvd2-flipdots';
@@ -344,14 +345,14 @@ export class BacksideOverlay {
 	private readonly ph2: BacksideSection;
 	private readonly ph3: BacksideSection;
 	private readonly dvd1: BacksideSection;
-	private readonly ph4: BacksideSection;
+	private readonly ph4: BacksideSection | null;
 	private readonly dvd2: BacksideSection;
 	private readonly ph5: BacksideSection;
 	private readonly dvd3: BacksideSection;
 	private readonly workHeader: BacksideSection;
 	private readonly projectsHeader: BacksideSection;
 	private readonly aboutHeader: BacksideSection;
-	private readonly ph4Footer: BacksideSection;
+	private readonly ph4Footer: BacksideSection | null;
 	private readonly sections: BacksideSection[];
 	private readonly onUpdate?: () => void;
 	private luminatorReady = false;
@@ -448,7 +449,8 @@ export class BacksideOverlay {
 			PH3_SECTION_PX.right - PH3_SECTION_PX.left,
 		);
 		this.dvd1 = makeSection(DVD1_SECTION_PX.left, DVD1_SECTION_PX.width);
-		this.ph4 = makeSection(PH4_SECTION_PX.left, PH4_SECTION_PX.width);
+		// HIDE-ALL-PROJECTS: no PH4 backside. To revert, always make it.
+		this.ph4 = SHOW_ALL_PROJECTS ? makeSection(PH4_SECTION_PX.left, PH4_SECTION_PX.width) : null;
 		this.dvd2 = makeSection(DVD2_SECTION_PX.left, DVD2_SECTION_PX.width);
 		this.ph5 = makeSection(PH5_SECTION_PX.left, PH5_SECTION_PX.width);
 		const dvd3 = dvd3SectionPx(sampler, faceHeight);
@@ -477,14 +479,17 @@ export class BacksideOverlay {
 			headerTopWorld,
 			INNER_HEADER_OFFSET_EPS,
 		);
-		this.ph4Footer = makeSection(
-			PH4_FOOTER_PX.left,
-			PH4_FOOTER_PX.width,
-			PH4_FOOTER_PX.height,
-			footerBotWorld,
-			footerTopWorld,
-			PROJECT_HEADER_OFFSET_EPS,
-		);
+		// HIDE-ALL-PROJECTS: no footer backside. To revert, always make it.
+		this.ph4Footer = SHOW_ALL_PROJECTS
+			? makeSection(
+				PH4_FOOTER_PX.left,
+				PH4_FOOTER_PX.width,
+				PH4_FOOTER_PX.height,
+				footerBotWorld,
+				footerTopWorld,
+				PROJECT_HEADER_OFFSET_EPS,
+			)
+			: null;
 		const horizons = makeSection(PJ1_LEFT_PX, PJ1_WIDTH_PX);
 		const midnight = makeSection(PJ2_LEFT_PX, PJ2_WIDTH_PX);
 		const bloom = makeSection(PJ3_LEFT_PX, PJ3_WIDTH_PX);
@@ -494,14 +499,14 @@ export class BacksideOverlay {
 			this.ph2,
 			this.ph3,
 			this.dvd1,
-			this.ph4,
+			...(this.ph4 ? [this.ph4] : []),
 			this.dvd2,
 			this.ph5,
 			this.dvd3,
 			this.workHeader,
 			this.projectsHeader,
 			this.aboutHeader,
-			this.ph4Footer,
+			...(this.ph4Footer ? [this.ph4Footer] : []),
 			horizons,
 			midnight,
 			bloom,
@@ -564,6 +569,7 @@ export class BacksideOverlay {
 
 	// Figma 86:9837: the five carousel columns outlined, mirrored across the section like the other backs.
 	private paintPh4() {
+		if (!this.ph4) return;
 		const { canvas, texture, widthPx, heightPx } = this.ph4;
 		const ctx = canvas.getContext('2d');
 		if (!ctx) return;
@@ -580,6 +586,7 @@ export class BacksideOverlay {
 
 	// Figma 86:9822 ("PH4 Footer Backside"): 1.5px black-bordered white bar with the mirrored Allo label on the right.
 	private paintPh4Footer() {
+		if (!this.ph4Footer) return;
 		const { canvas, texture, widthPx, heightPx } = this.ph4Footer;
 		const ctx = canvas.getContext('2d');
 		if (!ctx) return;

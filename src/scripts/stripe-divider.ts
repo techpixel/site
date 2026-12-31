@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { SHOW_ALL_PROJECTS } from '../lib/flags';
 import { PH4_SECTION_PX } from './ph4-bento';
 import {
 	RIBBON_HEIGHT_PX,
@@ -459,11 +460,15 @@ export class StripeDividerOverlay {
 		this.onUpdate = onUpdate;
 		this.revealStartRad = dividerStartAngle - SCROLL_CHOREO.revealLeadRad;
 		const frontTurn = Math.round(dividerStartAngle / (2 * Math.PI)) * 2 * Math.PI;
-		this.restingFlippedFrom = THREE.MathUtils.clamp(
-			Math.round((frontTurn - dividerStartAngle) / SCROLL_CHOREO.revealStaggerRad),
-			0,
-			PANEL.count - 1,
-		);
+		// HIDE-ALL-PROJECTS: without PH4, DVD1 starts left of the front of its turn, in view on the home screen, so every
+		// panel starts on stripes. To revert, keep only the clamp.
+		this.restingFlippedFrom = SHOW_ALL_PROJECTS
+			? THREE.MathUtils.clamp(
+				Math.round((frontTurn - dividerStartAngle) / SCROLL_CHOREO.revealStaggerRad),
+				0,
+				PANEL.count - 1,
+			)
+			: 0;
 		this.reducedMotion =
 			typeof matchMedia === 'function' &&
 			matchMedia('(prefers-reduced-motion: reduce)').matches;

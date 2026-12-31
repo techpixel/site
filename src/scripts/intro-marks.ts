@@ -1,3 +1,4 @@
+import { SHOW_ALL_PROJECTS } from '../lib/flags';
 import { DVD2_BACKSIDE_SWATCHES, DVD2_GRID, DVD2_SECTION_PX, DVD2_SWATCH_X } from './dvd2-flipdots';
 import { HEADLINE_PANEL_PX } from './headline-dotmatrix';
 import type { DotsMark } from './intro-dots-core';
@@ -71,7 +72,8 @@ export function introMarks(
 	for (let i = 0; i < 4; i++) backCard(PJ1_LEFT_PX + i * PJ1_WIDTH_PX + INSET, PJ1_WIDTH_PX - 2 * INSET, 'sweep');
 
 	// PH4's five columns, one by one up the ribbon, dithering in, the first as soon as the ribbon is there.
-	const columns = 5;
+	// HIDE-ALL-PROJECTS: to revert, always 5.
+	const columns = SHOW_ALL_PROJECTS ? 5 : 0;
 	const columnStepMs = 25;
 	const columnsLeadMs = 100;
 	const columnPitch = (PH4_SECTION_PX.width - 2 * PH4_LEADING_GAP + COLUMN_GAP) / columns;
@@ -127,9 +129,12 @@ export function introMarks(
 	header('WORK', PH3_SECTION_PX.left, PH3_SECTION_PX.right);
 	header('PROJECTS', PJ1_LEFT_PX, PH4_SECTION_PX.left + PH4_SECTION_PX.width);
 	header('ABOUT', ph5, ph5 + PH5_INTRO_WIDTH_PX);
-	const footerRight = PH4_FOOTER_PX.left + PH4_FOOTER_PX.width;
-	marks.push({ kind: 'strip', x0: PH4_FOOTER_PX.left, x1: footerRight, y: RIBBON_HEIGHT_PX, to: RIBBON_HEIGHT_PX + PH4_FOOTER_PX.extraBottom });
-	ledText('VIEW ALL PROJECTS ↗', PH4_FOOTER_PX.left, footerRight, RIBBON_HEIGHT_PX + PH4_FOOTER_PX.extraBottom / 2, 40, marks);
+	// HIDE-ALL-PROJECTS: to revert, always draw the footer.
+	if (SHOW_ALL_PROJECTS) {
+		const footerRight = PH4_FOOTER_PX.left + PH4_FOOTER_PX.width;
+		marks.push({ kind: 'strip', x0: PH4_FOOTER_PX.left, x1: footerRight, y: RIBBON_HEIGHT_PX, to: RIBBON_HEIGHT_PX + PH4_FOOTER_PX.extraBottom });
+		ledText('VIEW ALL PROJECTS ↗', PH4_FOOTER_PX.left, footerRight, RIBBON_HEIGHT_PX + PH4_FOOTER_PX.extraBottom / 2, 40, marks);
+	}
 
 	// DVD3's stripes.
 	const dvd3 = ph5 + PH5_SECTION_PX.width;

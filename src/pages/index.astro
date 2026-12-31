@@ -1,4 +1,5 @@
 ---
+import { SHOW_ALL_PROJECTS } from "../lib/flags";
 import Meta from "../components/Meta.astro";
 import Tooltips from "../components/Tooltips.astro";
 import BandContent from "../components/BandContent.astro";
@@ -40,7 +41,8 @@ const navSections = [
             { id: "midnight", label: "Midnight" },
             { id: "bloom", label: "Bloom" },
             { id: "warp", label: "Warp" },
-            { id: "more", label: "All Projects ↗" },
+            // HIDE-ALL-PROJECTS: to revert, always list it.
+            ...(SHOW_ALL_PROJECTS ? [{ id: "more", label: "All Projects ↗" }] : []),
         ],
     },
     {
@@ -1239,9 +1241,12 @@ const preloadArrow = (i: number) =>
                 </div>
             </div>
         </div>
-        <button id="more-projects" type="button" class="more-projects-link">
-            All Projects
-        </button>
+        {/* HIDE-ALL-PROJECTS: to revert, always render it. */}
+        {SHOW_ALL_PROJECTS && (
+            <button id="more-projects" type="button" class="more-projects-link">
+                All Projects
+            </button>
+        )}
         <nav id="section-nav" class="section-nav" aria-label="Sections">
             <ul class="section-nav-list">
                 {navSections.map(({ id, label, items }) => (

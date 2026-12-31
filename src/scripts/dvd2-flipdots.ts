@@ -1,7 +1,9 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { SHOW_ALL_PROJECTS } from '../lib/flags';
 import { PROJECT_MOSAIC_MASKS_GLSL, type ProjectMaskUniforms } from './horizons-mask';
 import { PH3_SECTION_PX } from './ph3-cards';
+import { PH4_FULL_WIDTH_PX } from './ph4-bento';
 import { buildRibbonStripGeometry, RIBBON_HEIGHT_PX, type OutwardSurfaceSampler } from './ribbon-content';
 
 // Figma DVD2 51:7904: a flip-dot display (mask 51:7907) beside three colour swatches (58:8198).
@@ -49,7 +51,14 @@ const GRID_SCALE_GLSL = /* glsl */ `
 export const DVD2_SWATCH_X = 8;
 const SWATCH_W = 50;
 const SWATCH_DOT_GAP = 16;
-export const DVD2_GRID = { cols: 59, rows: 7, pitch: 27.7447, x: DVD2_SWATCH_X + SWATCH_W + SWATCH_DOT_GAP + 10.275, y: 4.266 + 12.5, radius: 10.275 } as const;
+const FIGMA_COLS = 59;
+const FIGMA_PITCH = 27.7447;
+/** HIDE-ALL-PROJECTS: while PH4 is hidden the display fills its room too: more columns, with the pitch opened a hair (0.1px) to land on the exact width.
+ * To revert, go back to cols: 59, pitch: 27.7447, y: 4.266 + 12.5 and SWEEP_LINES = 4. */
+export const DVD2_EXTRA_PX = SHOW_ALL_PROJECTS ? 0 : PH4_FULL_WIDTH_PX;
+const COLS = FIGMA_COLS + Math.floor(DVD2_EXTRA_PX / FIGMA_PITCH);
+const PITCH = ((FIGMA_COLS - 1) * FIGMA_PITCH + DVD2_EXTRA_PX) / (COLS - 1);
+export const DVD2_GRID = { cols: COLS, rows: 7, pitch: PITCH, x: DVD2_SWATCH_X + SWATCH_W + SWATCH_DOT_GAP + 10.275, y: 4.266 + 12.5 - 3 * (PITCH - FIGMA_PITCH), radius: 10.275 } as const;
 /**
  * GLSL: whether a point (px along the ribbon, px down from its top) falls in one of the dots' openings. uDvd2Holes is
  * the first column's x, the column pitch (negative when the columns run backwards), the first row's y and the row
@@ -90,8 +99,8 @@ const BLACK_MIN_MS = 90;
 const SETTLED_BLACKOUT_FRONT = 4.5;
 const SWEEP_DOTS_PER_SEC = 10;
 const MAX_SWEEP_LINES_PER_FRAME = 12;
-// Chevrons sweeping at once, evenly spread along the grid.
-const SWEEP_LINES = 4;
+// Chevrons sweeping at once, evenly spread along the grid: 4 across Figma's 59 columns.
+const SWEEP_LINES = Math.round(4 * COLS / FIGMA_COLS);
 // Each chevron is a gap this many dots wide. The line still moves a dot at a time, but a dot it passes closes to an edge-on
 // sliver over one step, holds there and opens over one more, so the gap glides along at full width. The closing and
 // opening dots each read as half a gap, so the hold is one step shorter than the width.

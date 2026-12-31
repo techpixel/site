@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { SHOW_ALL_PROJECTS } from '../lib/flags';
 import { PROJECT_MOSAIC_MASKS_GLSL, stepPortalSpring, type PortalSpring, type ProjectMaskUniforms } from './horizons-mask';
 import type { PortalMedia } from './ph4-portal';
 import { PROJECTS_END_PX } from './pj4-warp';
@@ -11,9 +12,11 @@ export const PH4_LEADING_GAP = 8;
 const COLUMN_W = 242;
 const COLUMN_PITCH = COLUMN_W + COLUMN_GAP;
 const COLUMN_COUNT = 5;
+export const PH4_FULL_WIDTH_PX = 2 * PH4_LEADING_GAP + COLUMN_COUNT * COLUMN_W + (COLUMN_COUNT - 1) * COLUMN_GAP;
+/** HIDE-ALL-PROJECTS: takes no room on the ribbon while hidden. To revert, width: PH4_FULL_WIDTH_PX. */
 export const PH4_SECTION_PX = {
 	left: PROJECTS_END_PX,
-	width: 2 * PH4_LEADING_GAP + COLUMN_COUNT * COLUMN_W + (COLUMN_COUNT - 1) * COLUMN_GAP,
+	width: SHOW_ALL_PROJECTS ? PH4_FULL_WIDTH_PX : 0,
 } as const;
 
 const TEXTURE_SCALE = 2;

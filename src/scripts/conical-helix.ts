@@ -40,13 +40,14 @@ import { BLOOM_PROJECT, PJ3_LEFT_PX, PJ3_WIDTH_PX } from './pj3-bloom';
 import { PJ4_LEFT_PX, PJ4_WIDTH_PX, WARP_PROJECT } from './pj4-warp';
 import { RibbonProjectOverlay } from './ribbon-project-overlay';
 import { BacksideOverlay } from './backside-overlay';
+import { SHOW_ALL_PROJECTS } from '../lib/flags';
 import { PH4_SECTION_PX, Ph4Overlay } from './ph4-bento';
 import { PH4_FOOTER_PX, Ph4FooterOverlay } from './ph4-footer';
 import { ProjectTooltip } from './project-tooltip';
 import { TextTooltip } from './tooltip';
 import { Ph4Portal } from './ph4-portal';
 import { FramePacer } from './frame-pacer';
-import { DVD2_HOLES_GLSL, DVD2_FADE_PX, DVD2_SECTION_PX, Dvd2FlipDotsOverlay } from './dvd2-flipdots';
+import { DVD2_EXTRA_PX, DVD2_HOLES_GLSL, DVD2_FADE_PX, DVD2_SECTION_PX, Dvd2FlipDotsOverlay } from './dvd2-flipdots';
 import { PH5_INTRO_WIDTH_PX, PH5_SECTION_PX, PH8_FRAME, Ph5Overlay, Ph8Overlay } from './ph5';
 import { PH6_ALBUM_FOCUS_PX, Ph6Overlay } from './ph6';
 import { PH7_FRAME, Ph7Overlay } from './ph7';
@@ -370,9 +371,10 @@ function buildConicalHelixData(cfg: HelixConfig): HelixMeshData {
 		// About: PH5's photo and bio, not the favourite things after them.
 		{ leftPx: PH5_SECTION_PX.left, rightPx: PH5_SECTION_PX.left + PH5_INTRO_WIDTH_PX },
 	];
-	const loweredSections = [
-		{ leftPx: PH4_FOOTER_PX.left, rightPx: PH4_FOOTER_PX.left + PH4_FOOTER_PX.width },
-	];
+	// HIDE-ALL-PROJECTS: no footer to drop the spiral for. To revert, keep only the first array.
+	const loweredSections = SHOW_ALL_PROJECTS
+		? [{ leftPx: PH4_FOOTER_PX.left, rightPx: PH4_FOOTER_PX.left + PH4_FOOTER_PX.width }]
+		: [];
 
 	interface SpanRing {
 		ring: THREE.Vector3[];
@@ -1255,14 +1257,17 @@ export function mountConicalHelix(canvas: HTMLCanvasElement, onOrbit?: (view: Or
 		requestRender,
 	);
 	helixGroup.add(pj4Warp.group);
-	const dvd2 = new Ph4Overlay(
-		data.outwardSampler,
-		COIL_CONFIG.radialThickness,
-		COIL_CONFIG.faceHeight,
-		projectMaskUniforms,
-		requestRender,
-	);
-	helixGroup.add(dvd2.mesh);
+	// HIDE-ALL-PROJECTS: PH4 isn't built. To revert, always build it.
+	const dvd2 = SHOW_ALL_PROJECTS
+		? new Ph4Overlay(
+			data.outwardSampler,
+			COIL_CONFIG.radialThickness,
+			COIL_CONFIG.faceHeight,
+			projectMaskUniforms,
+			requestRender,
+		)
+		: null;
+	if (dvd2) helixGroup.add(dvd2.mesh);
 	const flipDots = new Dvd2FlipDotsOverlay(
 		data.outwardSampler,
 		COIL_CONFIG.radialThickness,
@@ -1339,7 +1344,8 @@ export function mountConicalHelix(canvas: HTMLCanvasElement, onOrbit?: (view: Or
 	const projectsShelfContentEl = document.getElementById('projects-shelf-content');
 	const projectsShelfBackEl = document.getElementById('projects-shelf-back');
 	const projectsShelfCoilEl = document.getElementById('projects-shelf-coil');
-	const ph4Footer = moreProjectsLink
+	// HIDE-ALL-PROJECTS: nor its footer. To revert, check moreProjectsLink alone.
+	const ph4Footer = SHOW_ALL_PROJECTS && moreProjectsLink
 		? new Ph4FooterOverlay(
 			data.outwardSampler,
 			COIL_CONFIG.radialThickness,
@@ -2280,7 +2286,9 @@ export function mountConicalHelix(canvas: HTMLCanvasElement, onOrbit?: (view: Or
 	const POST_SPIRAL_SCROLL = 1.8;
 	const maxScrollAngle = spiralEndAngle + POST_SPIRAL_SCROLL;
 	// Begin sliding up right as DVD2 enters view so fingertips rise immediately over the bottom edge.
-	const handSlideStartAngle = flipDotsSectionStartAngle - 0.6;
+	// HIDE-ALL-PROJECTS: while DVD2 also fills PH4's room, the hand still starts where it does at DVD2's own width, so its
+	// timing doesn't change. To revert, drop the DVD2_EXTRA_PX term.
+	const handSlideStartAngle = flipDotsSectionStartAngle + DVD2_EXTRA_PX / RIBBON_PX_PER_RAD - 0.6;
 	const handSnapStartAngle = spiralEndAngle - 0.25;
 	const handSlideEndAngle = handSnapStartAngle;
 	// Leave the upper rows for the first quarter of the scroll after the spiral.
@@ -2405,7 +2413,8 @@ export function mountConicalHelix(canvas: HTMLCanvasElement, onOrbit?: (view: Or
 				items: [
 					...projectPortals.map(({ id, centerAngle }) => ({ id, angle: centerAngle, ...ribbonSpan(...projectSpans[id]) })),
 					// PH4 is the "View all projects" strip, so the All Projects link lights while it faces the camera.
-					{ id: 'more', ...ribbonSpan(PH4_SECTION_PX.left, PH4_SECTION_PX.width) },
+					// HIDE-ALL-PROJECTS: to revert, always list it.
+					...(SHOW_ALL_PROJECTS ? [{ id: 'more', ...ribbonSpan(PH4_SECTION_PX.left, PH4_SECTION_PX.width) }] : []),
 				],
 			},
 			{
