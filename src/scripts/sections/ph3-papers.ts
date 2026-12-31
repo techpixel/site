@@ -11,7 +11,6 @@ const PAPER_WIDTH = 147.755;
 const PAPER_HEIGHT = 190.126;
 const TEXTURE_SCALE = 4;
 export const EMAIL = ['me', 'manitej.com'].join('@');
-// Placeholder until the real resume is published.
 const RESUME_URL = '/resume.pdf';
 const FONT = 'Allo, sans-serif';
 const PAPER_COLOR = '#f7f7f6';

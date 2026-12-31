@@ -4,3 +4,6 @@ dist/
 .DS_Store
 .env
 .env.*
+
+# Full resume with phone number; the public copy is public/resume.pdf
+/Manitej_Boorgu_Resume.pdf
