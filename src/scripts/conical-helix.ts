@@ -54,7 +54,7 @@ import { PH6_ALBUM_FOCUS_PX, Ph6Overlay } from './sections/ph6';
 import { PH7_FRAME, Ph7Overlay } from './sections/ph7';
 import { createDvd3, dvd3SectionPx, updateDvd3 } from './sections/dvd3';
 import { SectionNav } from './interface/section-nav';
-import type { Point, TooltipContent } from './interface/tooltip';
+import type { Point } from './interface/tooltip';
 import { PostSpiralLabel } from './footer/dot-pixel-label';
 import { CHAR_LIFT, CHAR_SWIPE, DotPixelLabelAnimator } from './footer/dot-pixel-label-animation';
 import { CurvedBackground } from './curved-background';
@@ -71,6 +71,9 @@ import { casePath, isCaseId } from '../lib/case-studies';
 const PH5_INTRO_FOCUS_PX = 650;
 // Width of each PH3 card (Hack Club, Purdue Hackers), for the nav's jump to its center.
 const PH3_CARD_WIDTH_PX = 656;
+/** Where they start in PH3. */
+const HACK_CLUB_LEFT_PX = 8;
+const PURDUE_HACKERS_LEFT_PX = 684;
 /** Viewports narrower for their height than this zoom in on the part of the ribbon in front. Also in index.astro, for what lies over the coil. */
 const CLOSE_UP_MAX_ASPECT = 1.15;
 
@@ -867,16 +870,22 @@ export function mountConicalHelix(canvas: HTMLCanvasElement, onOrbit?: (view: Or
 
 	/** Close up, what is in front sits at the screen's middle, with this many ribbon px across the screen from the first project on. */
 	const CLOSE_UP_WIDTH_PX = 1250;
+	/** Phones get closer, to keep what is written on it readable: this many at this screen width, going over to the above. */
+	const CLOSE_UP_PHONE = { widthPx: 700, screen: 430, until: 900 } as const;
+	/** There, Horizons is seen from this far left of its middle, as its logo starts at its left edge. */
+	const HORIZONS_LEAN_PX = 75;
 	/** The banner, name and headline, which Home fits to the screen. */
 	const HOME_SPAN_PX = [0, PH1_WIDTH_PX] as const;
 	/** How much of the screen's width they take. */
 	const HOME_FILL = 0.95;
 	const ribbonPoint = (px: number) => data.outwardSampler.sampleAtOutwardArc(px * COIL_CONFIG.faceHeight / RIBBON_HEIGHT_PX).center;
-	const homeEnds = HOME_SPAN_PX.map((px) => {
+	/** The middle of the ribbon's front face, that far along it. */
+	const ribbonFacePoint = (px: number) => {
 		const { center, U } = data.outwardSampler.sampleAtOutwardArc(px * COIL_CONFIG.faceHeight / RIBBON_HEIGHT_PX);
 		// Out from the ribbon's middle to its front face.
 		return center.addScaledVector(U, (Math.sign(U.dot(center)) * COIL_CONFIG.radialThickness) / 2);
-	});
+	};
+	const homeEnds = HOME_SPAN_PX.map(ribbonFacePoint);
 	const elevationRad = THREE.MathUtils.degToRad(CAMERA_CONFIG.elevation);
 	const scrollPitch = COIL_CONFIG.height / (Math.PI * 2 * Math.max(0.5, COIL_CONFIG.turns));
 	/** The height of the ribbon's middle where it faces the camera at the start. */
@@ -893,12 +902,20 @@ export function mountConicalHelix(canvas: HTMLCanvasElement, onOrbit?: (view: Or
 	};
 	const fitCloseUpViews = () => {
 		const slope = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * camera.aspect;
-		const halfAngle = CLOSE_UP_WIDTH_PX / 2 / RIBBON_PX_PER_RAD;
+		const widthPx = THREE.MathUtils.mapLinear(
+			THREE.MathUtils.clamp(getViewportSize().width, CLOSE_UP_PHONE.screen, CLOSE_UP_PHONE.until),
+			CLOSE_UP_PHONE.screen,
+			CLOSE_UP_PHONE.until,
+			CLOSE_UP_PHONE.widthPx,
+			CLOSE_UP_WIDTH_PX,
+		);
+		const halfAngle = widthPx / 2 / RIBBON_PX_PER_RAD;
 		const rest = {
 			angle: angleAtRibbonPosition(PJ1_LEFT_PX + PJ1_WIDTH_PX / 2),
 			distance: outerRadius * (Math.sin(halfAngle) / slope + Math.cos(halfAngle) * Math.cos(elevationRad)),
-			turn: 0,
+			turn: (-HORIZONS_LEAN_PX / RIBBON_PX_PER_RAD) * THREE.MathUtils.inverseLerp(CLOSE_UP_WIDTH_PX, CLOSE_UP_PHONE.widthPx, widthPx),
 		};
+		const midnight = { ...rest, angle: angleAtRibbonPosition(PJ2_LEFT_PX + PJ2_WIDTH_PX / 2), turn: 0 };
 		// The ribbon starts out flat, so Home is fitted by looking at where the banner's ends land.
 		const home = { angle: 0, distance: rest.distance * 1.4, turn: 0 };
 		for (let i = 0; i < 30; i++) {
@@ -908,7 +925,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement, onOrbit?: (view: Or
 			home.turn += 0.6 * ((left + right) / 2) * ((home.distance * slope) / outerRadius);
 			home.distance *= THREE.MathUtils.clamp((right - left) / 2 / HOME_FILL, 0.8, 1.25);
 		}
-		closeUpViews = [home, rest];
+		closeUpViews = [home, rest, midnight];
 	};
 	/** On viewports that aren't landscape, moves the camera in on the ribbon in front. */
 	const syncCloseUp = () => {
@@ -1957,7 +1974,10 @@ export function mountConicalHelix(canvas: HTMLCanvasElement, onOrbit?: (view: Or
 	 * the right one shows at once.
 	 */
 	const projectTooltipKind = (): 'card' | 'name' | null =>
-		caseTransition.active ? null : hoveredPortal && (portalFacingGate(hoveredPortal.portal.facing) > 0.85 ? 'card' : 'name');
+		caseTransition.active ? null : hoveredPortal && (portalFacingGate(hoveredPortal.portal.facing) > 0.85
+			? 'card'
+			// Tapped, it is on its way round to the front.
+			: tapped ? null : 'name');
 	syncProjectPortals();
 	stripeDivider.setScrollAngle(currentScrollAngle, camera);
 
@@ -2526,8 +2546,8 @@ export function mountConicalHelix(canvas: HTMLCanvasElement, onOrbit?: (view: Or
 		angle: angleAtRibbonPosition(PH3_SECTION_PX.left + leftInPh3 + PH3_CARD_WIDTH_PX / 2),
 		...ribbonSpan(PH3_SECTION_PX.left + leftInPh3, PH3_CARD_WIDTH_PX),
 	});
-	const hackClubNav = ph3Card('hackclub', 8);
-	const purdueHackersNav = ph3Card('purduehackers', 684);
+	const hackClubNav = ph3Card('hackclub', HACK_CLUB_LEFT_PX);
+	const purdueHackersNav = ph3Card('purduehackers', PURDUE_HACKERS_LEFT_PX);
 	const projectSpans = { horizons: [PJ1_LEFT_PX, PJ1_WIDTH_PX], midnight: [PJ2_LEFT_PX, PJ2_WIDTH_PX], bloom: [PJ3_LEFT_PX, PJ3_WIDTH_PX], warp: [PJ4_LEFT_PX, PJ4_WIDTH_PX] } as const;
 	const sectionNav = new SectionNav(
 		sectionNavEl,
@@ -2774,8 +2794,32 @@ export function mountConicalHelix(canvas: HTMLCanvasElement, onOrbit?: (view: Or
 	};
 
 	let pendingHover: Point | null = null;
-	/** The project or Work card a tap has hovered: its portal and tooltip show, and another tap on it opens it. */
-	let tapped: ProjectId | TooltipContent | null = null;
+	/**
+	 * The project or Work card a tap has hovered: the coil turns it to the front, its portal and tooltip show, and another
+	 * tap on it opens it. `middle` is where it is on the ribbon.
+	 */
+	let tapped: {
+		project: (typeof projectPortals)[number] | null;
+		card: ReturnType<typeof ph3Cards.cardAt>;
+		middle: THREE.Vector3;
+	} | null = null;
+	const tapPoint = new THREE.Vector3();
+	/** Keeps the pointer on what was tapped as the coil turns. */
+	const followTapped = () => {
+		if (!tapped) return;
+		const { width, height } = getViewportSize();
+		const heightAt = (offset: number) => {
+			tapPoint.copy(tapped!.middle);
+			tapPoint.y += offset;
+			return ((1 - tapPoint.applyMatrix4(helixGroup.matrixWorld).project(camera).y) / 2) * height;
+		};
+		const half = COIL_CONFIG.faceHeight / 2;
+		const header = (SECTION_HEADER_PX.extraTop * COIL_CONFIG.faceHeight) / RIBBON_HEIGHT_PX;
+		const clearOf = tapped.card ? { top: heightAt(half + header), bottom: heightAt(-half) } : undefined;
+		const y = heightAt(0);
+		lastPointerPos = { x: ((tapPoint.x + 1) / 2) * width, y, touch: true, clearOf };
+		pendingHover = lastPointerPos;
+	};
 	const clearTap = () => {
 		if (tapped === null) return;
 		tapped = null;
@@ -2785,15 +2829,20 @@ export function mountConicalHelix(canvas: HTMLCanvasElement, onOrbit?: (view: Or
 	const tapProjectOrCard = (e: PointerEvent, ...hitArgs: Parameters<RibbonProjectOverlay['hitTest']>) => {
 		// An open portal reaches over its neighbours, so it goes first.
 		const project = hoveredPortal && portalCovers(hoveredPortal, e.clientX, e.clientY) ? hoveredPortal : projectAt(...hitArgs);
-		const target = project?.id ?? ph3Cards.handlePointerMove(...hitArgs);
-		if (!target) {
+		const card = project ? null : ph3Cards.cardAt(...hitArgs);
+		const id = project?.id ?? card?.id;
+		if (!id) {
 			clearTap();
 			return false;
 		}
-		if (target !== tapped) {
-			tapped = target;
+		if (id !== (tapped?.project ?? tapped?.card)?.id) {
+			// Turns it to the front as the nav does, which also lets go of what was tapped before.
+			sectionNav.go(id);
+			const cardLeft = card && PH3_SECTION_PX.left + (card.id === 'hackclub' ? HACK_CLUB_LEFT_PX : PURDUE_HACKERS_LEFT_PX);
+			const middlePx = project?.centerPx ?? cardLeft! + PH3_CARD_WIDTH_PX / 2;
+			tapped = { project: project ?? null, card, middle: ribbonFacePoint(middlePx) };
 			suppressHoverUntilMove = null;
-			lastPointerPos = pendingHover = { x: e.clientX, y: e.clientY, touch: true };
+			followTapped();
 			scheduleFrame();
 		} else if (project) {
 			openProject(project.id, e);
@@ -3370,7 +3419,8 @@ export function mountConicalHelix(canvas: HTMLCanvasElement, onOrbit?: (view: Or
 	let lastMouse: { x: number; y: number } | null = null;
 	const trackPointer = (event: PointerEvent) => {
 		// From here rather than the canvas, so tooltips also keep up with a button held, and while they fade out over the page.
-		for (const tooltip of tooltips) tooltip.move({ x: event.clientX, y: event.clientY });
+		// A finger's stay with what was tapped.
+		if (event.pointerType !== 'touch') for (const tooltip of tooltips) tooltip.move({ x: event.clientX, y: event.clientY });
 		lastMouse = event.pointerType === 'mouse' ? { x: event.clientX, y: event.clientY } : null;
 	};
 	window.addEventListener('pointermove', trackPointer, true);
@@ -3708,6 +3758,10 @@ export function mountConicalHelix(canvas: HTMLCanvasElement, onOrbit?: (view: Or
 			arrowsScrollActive = scrollActive;
 			needsRender = true;
 		}
+		if (scrolledThisFrame) {
+			camera.updateMatrixWorld();
+			followTapped();
+		}
 		if (pendingHover && !stripeDivider.isHeld && !ph6.isBlockHeld) {
 			const hoverArgs = [pendingHover.x, pendingHover.y, canvas, camera, occluders] as const;
 			if (shelfOpen || shelfProgress > 0) {
@@ -3722,8 +3776,8 @@ export function mountConicalHelix(canvas: HTMLCanvasElement, onOrbit?: (view: Or
 			const onPortal = lastPortal !== null && portalCovers(lastPortal, pendingHover.x, pendingHover.y);
 			const onPh4Portal = ph4Portal.covers(pendingHover.x, pendingHover.y);
 			if (onPortal || onPh4Portal) socialStickers.clearHover();
-			const stickerLabel = onPortal || onPh4Portal ? null : socialStickers.handlePointerMove(...hoverArgs);
-			const hoveredProject = stickerLabel === null
+			const stickerLabel = tapped || onPortal || onPh4Portal ? null : socialStickers.handlePointerMove(...hoverArgs);
+			const hoveredProject = tapped ? tapped.project : stickerLabel === null
 				? projectPortals.find(({ portal }) => portal.hitTest(...hoverArgs)) ?? null
 				: null;
 			const projectHovered = hoveredProject !== null;
@@ -3731,9 +3785,11 @@ export function mountConicalHelix(canvas: HTMLCanvasElement, onOrbit?: (view: Or
 			hoveredPortal = hoveredProject ?? (onPortal ? lastPortal : null);
 			if (hoveredPortal) caseTransition.prepare(hoveredPortal.id);
 			const projectLabel = hoveredProject && projectTooltipKind() === 'name' ? `${hoveredProject.label} ↗` : null;
-			const cardHover = stickerLabel === null && !projectHovered
-				? ph3Cards.handlePointerMove(...hoverArgs)
-				: null;
+			const cardHover = tapped
+				? tapped.card?.tooltip ?? null
+				: stickerLabel === null && !projectHovered
+					? ph3Cards.handlePointerMove(...hoverArgs)
+					: null;
 			const dvd2LowerRung = dvd2CenterAngle - currentScrollAngle > Math.PI;
 			const ph4Hoverable = activeProjectId === null && !dvd2LowerRung && !projectHovered;
 			// An open portal keeps the pointer while it is anywhere on it, even where it reaches over the next column, so

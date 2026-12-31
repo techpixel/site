@@ -632,6 +632,11 @@ export class Ph3CardsOverlay {
 		return this.hitTest(clientX, clientY, canvas, camera, occluders)?.spec.tooltip ?? null;
 	}
 
+	/** The card at a client point. */
+	cardAt(...hitArgs: Parameters<Ph3CardsOverlay['handlePointerMove']>): Pick<CardSpec, 'id' | 'tooltip'> | null {
+		return this.hitTest(...hitArgs)?.spec ?? null;
+	}
+
 	handleClick(
 		clientX: number,
 		clientY: number,

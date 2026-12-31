@@ -68,6 +68,12 @@ const { id, surface } = Astro.props;
         max-width: min(420px, calc(100vw - 16px));
     }
 
+    @media (max-width: 720px) {
+        .tooltip-pane {
+            max-width: 280px;
+        }
+    }
+
     .tooltip-name,
     .tooltip-blurb {
         margin: 0;

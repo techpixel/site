@@ -82,6 +82,7 @@ const PROJECT_PRISMS = 18;
         width: min(420px, calc(100vw - 16px));
     }
 
+
     .project-tooltip-text {
         position: relative;
     }
@@ -164,5 +165,18 @@ const PROJECT_PRISMS = 18;
         );
         width: 100cqw;
         max-width: none;
+    }
+
+    /* On phones only the text: the portal shows the project's art, and there is no room for both. */
+    @media (max-width: 720px) {
+        :global(.project-tooltip-card) {
+            width: 280px;
+        }
+        .project-tooltip-media {
+            display: none;
+        }
+        .project-tooltip-media + .project-tooltip-text {
+            margin-top: 8px;
+        }
     }
 </style>

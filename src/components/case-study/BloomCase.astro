@@ -52,17 +52,29 @@ interface Props {
 		container-type: size;
 		position: absolute;
 		inset: 24px 0;
-		display: flex;
-		align-items: center;
-		justify-content: center;
 		/* The header's links are under it. */
 		pointer-events: none;
 	}
+	/* Registered, so they are in px by the time atan2 gets them: Safari takes 100cqw in it for the number 100. */
+	@property --room-x {
+		syntax: '<length>';
+		inherits: false;
+		initial-value: 0px;
+	}
+	@property --room-y {
+		syntax: '<length>';
+		inherits: false;
+		initial-value: 0px;
+	}
 	/* An iPhone 16 round the app's 393 x 852, as large as fits. */
 	.bloom-phone {
-		position: relative;
-		flex: none;
-		zoom: min(tan(atan2(100cqw, 417px)), tan(atan2(100cqh, 876px)));
+		position: absolute;
+		top: 50%;
+		left: 50%;
+		translate: -50% -50%;
+		--room-x: 100cqw;
+		--room-y: 100cqh;
+		scale: min(tan(atan2(var(--room-x), 417px)), tan(atan2(var(--room-y), 876px)));
 		padding: 10px;
 		border-radius: 65px;
 		background: #000000;
@@ -105,7 +117,8 @@ interface Props {
 			padding-top: 24px;
 		}
 		.bloom-hero {
-			position: static;
+			position: relative;
+			inset: auto;
 			flex: 1;
 			min-height: 0;
 			margin: 16px 0;

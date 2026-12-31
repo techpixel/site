@@ -152,6 +152,9 @@ export const climbLeft = (elapsed: number) => (1 - clamp01(elapsed / CLIMB_MS)) 
 
 /** The hand's dots on screen: their spacing in CSS pixels, and their radius against it. */
 const DOT_PITCH_PX = 5;
+/** Narrow screens get finer dots, as the coil is smaller there: this many across, down to this spacing. */
+const DOTS_ACROSS = 180;
+const MIN_DOT_PITCH_PX = 2.5;
 const DOT_RADIUS = 0.4;
 /** Samples across each dot, for how much of it is covered. */
 const SAMPLES = 3;
@@ -367,7 +370,7 @@ export class IntroDots {
 		this.canvas.width = this.width;
 		this.canvas.height = this.height;
 		// Whole device pixels, so every dot is the same. A dot's centre sits in the middle of the screen.
-		this.pitch = Math.max(2, Math.round(DOT_PITCH_PX * pixelRatio));
+		this.pitch = Math.max(2, Math.round(Math.min(DOT_PITCH_PX, Math.max(MIN_DOT_PITCH_PX, width / DOTS_ACROSS)) * pixelRatio));
 		this.originX = (((this.width - this.pitch) / 2) % this.pitch) - this.pitch;
 		this.originY = (((this.height - this.pitch) / 2) % this.pitch) - this.pitch;
 		this.cols = Math.ceil((this.width - this.originX) / this.pitch);
