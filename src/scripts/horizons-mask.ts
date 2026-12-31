@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { PROJECT_IDS } from './tooltip-content';
+import { PROJECT_IDS } from './interface/tooltip-content';
 
 export interface HorizonsMaskUniforms {
 	uMaskStartCenter: { value: THREE.Vector2 };

@@ -1,11 +1,11 @@
 import * as THREE from 'three';
-import { hideUnderPortals, type ProjectMaskUniforms } from './horizons-mask';
+import { hideUnderPortals, type ProjectMaskUniforms } from '../horizons-mask';
 import { PH3_CARDS_WIDTH_PX, PH3_PAPERS_WIDTH_PX, PH3_SECTION_PX } from './ph3-cards';
 import {
 	RIBBON_HEIGHT_PX,
 	type OutwardSurfaceSampler,
 	type OutwardSurfaceSample,
-} from './ribbon-content';
+} from '../ribbon-content';
 
 const PAPER_WIDTH = 147.755;
 const PAPER_HEIGHT = 190.126;

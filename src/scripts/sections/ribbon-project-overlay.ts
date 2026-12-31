@@ -10,11 +10,11 @@ import {
 	spreadReveal,
 	PORTAL_BG_BLEED_PX,
 	type HorizonsMaskUniforms,
-} from './horizons-mask';
+} from '../horizons-mask';
 import {
 	RIBBON_HEIGHT_PX,
 	type OutwardSurfaceSampler,
-} from './ribbon-content';
+} from '../ribbon-content';
 
 interface ProjectTexture {
 	color?: string;

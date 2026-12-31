@@ -1,9 +1,9 @@
 import * as THREE from 'three';
-import { SHOW_ALL_PROJECTS } from '../lib/flags';
-import { PROJECT_MOSAIC_MASKS_GLSL, stepPortalSpring, type PortalSpring, type ProjectMaskUniforms } from './horizons-mask';
+import { SHOW_ALL_PROJECTS } from '../../lib/flags';
+import { PROJECT_MOSAIC_MASKS_GLSL, stepPortalSpring, type PortalSpring, type ProjectMaskUniforms } from '../horizons-mask';
 import type { PortalMedia } from './ph4-portal';
 import { PROJECTS_END_PX } from './pj4-warp';
-import { buildRibbonStripGeometry, RIBBON_HEIGHT_PX, type OutwardSurfaceSampler } from './ribbon-content';
+import { buildRibbonStripGeometry, RIBBON_HEIGHT_PX, type OutwardSurfaceSampler } from '../ribbon-content';
 
 // Figma PH4 58:8151 / backside 86:9837: five 242px columns, 8px apart.
 export const COLUMN_GAP = 8;

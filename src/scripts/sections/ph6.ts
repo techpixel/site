@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { type Dvd3ColorSource } from './dvd3';
-import { PROJECT_MOSAIC_MASKS_GLSL, type ProjectMaskUniforms } from './horizons-mask';
-import { bakeLuminatorLine, LED_GRID, loadLuminatorFont, TRICOLOR_CHEVRON } from './dot-matrix';
+import { PROJECT_MOSAIC_MASKS_GLSL, type ProjectMaskUniforms } from '../horizons-mask';
+import { bakeLuminatorLine, LED_GRID, loadLuminatorFont, TRICOLOR_CHEVRON } from '../dot-matrix';
 import {
 	buildRibbonCanvasStrip,
 	drawCover,
@@ -13,7 +13,7 @@ import {
 	PH8_FRAME,
 	type TextBlock,
 } from './ph5';
-import { buildRibbonStripGeometry, RIBBON_HEIGHT_PX, type OutwardSurfaceSampler } from './ribbon-content';
+import { buildRibbonStripGeometry, RIBBON_HEIGHT_PX, type OutwardSurfaceSampler } from '../ribbon-content';
 
 // PH6 (Figma 165:1311): "Random Favorite Things" — a dot-matrix of rows sliding left to right into liquid bars (which
 // turn into the favourite album cover when focused), under five 3D sticky notes, then the favourite album panel and an

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { type ProjectMaskUniforms } from './horizons-mask';
+import { type ProjectMaskUniforms } from '../horizons-mask';
 import {
 	buildRibbonCanvasStrip,
 	drawTextBlock,
@@ -10,7 +10,7 @@ import {
 	type TextBlock,
 } from './ph5';
 import { PH6_LEFT_PX, PH6_WIDTH_PX } from './ph6';
-import { RIBBON_HEIGHT_PX, type OutwardSurfaceSampler } from './ribbon-content';
+import { RIBBON_HEIGHT_PX, type OutwardSurfaceSampler } from '../ribbon-content';
 
 // PH7 (Figma 165:1368, 1021px wide, including the trailing stripes drawn by ph6.ts): "Random Photos of Friends" over a row of six photo slots, right after PH6 (the
 // favourite things and the album) on the same strip. It's a carousel of two sets of six photos, one set per word.

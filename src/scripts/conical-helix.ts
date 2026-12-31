@@ -10,18 +10,18 @@ import {
 	RIBBON_HEIGHT_PX,
 	type OutwardSurfaceSampler,
 } from './ribbon-content';
-import { WordmarkWaveOverlay } from './wordmark-wave';
-import { initWordmarkFlip } from './wordmark-flip';
-import { HEADLINE_PANEL_PX, HeadlineDotMatrixOverlay } from './headline-dotmatrix';
+import { WordmarkWaveOverlay } from './sections/wordmark-wave';
+import { initWordmarkFlip } from './interface/wordmark-flip';
+import { HEADLINE_PANEL_PX, HeadlineDotMatrixOverlay } from './sections/headline-dotmatrix';
 import { LED_DOT_MASK_GLSL, LED_GRID, TricolorMarqueeClock } from './dot-matrix';
-import { ScrollHintOverlay } from './scroll-hint';
-import { Ph2ArrowsOverlay } from './ph2-arrows';
-import { SocialStickersOverlay } from './social-stickers';
-import { PH3_CARDS_WIDTH_PX, PH3_SECTION_PX, Ph3CardsOverlay } from './ph3-cards';
-import { Ph3PapersOverlay } from './ph3-papers';
-import { PROJECT_LINKS, type ProjectId } from './tooltip-content';
-import { SECTION_HEADER_PX, SectionHeaderOverlay } from './work-header';
-import { DVD1_SECTION_PX, DVD1_WINDOW_PX, StripeDividerOverlay } from './stripe-divider';
+import { ScrollHintOverlay } from './sections/scroll-hint';
+import { Ph2ArrowsOverlay } from './sections/ph2-arrows';
+import { SocialStickersOverlay } from './sections/social-stickers';
+import { PH3_CARDS_WIDTH_PX, PH3_SECTION_PX, Ph3CardsOverlay } from './sections/ph3-cards';
+import { Ph3PapersOverlay } from './sections/ph3-papers';
+import { PROJECT_LINKS, type ProjectId } from './interface/tooltip-content';
+import { SECTION_HEADER_PX, SectionHeaderOverlay } from './sections/work-header';
+import { DVD1_SECTION_PX, DVD1_WINDOW_PX, StripeDividerOverlay } from './sections/stripe-divider';
 import {
 	createProjectMaskUniforms,
 	hideUnderPortals,
@@ -34,34 +34,34 @@ import {
 	stepPortalSpring,
 	type HorizonsMaskUniforms,
 } from './horizons-mask';
-import { PJ1_LEFT_PX, PJ1_WIDTH_PX, Pj1HorizonsOverlay } from './pj1-horizons';
-import { PJ2_LEFT_PX, PJ2_WIDTH_PX, Pj2MidnightOverlay } from './pj2-midnight';
-import { BLOOM_PROJECT, PJ3_LEFT_PX, PJ3_WIDTH_PX } from './pj3-bloom';
-import { PJ4_LEFT_PX, PJ4_WIDTH_PX, WARP_PROJECT } from './pj4-warp';
-import { RibbonProjectOverlay } from './ribbon-project-overlay';
-import { BacksideOverlay } from './backside-overlay';
+import { PJ1_LEFT_PX, PJ1_WIDTH_PX, Pj1HorizonsOverlay } from './sections/pj1-horizons';
+import { PJ2_LEFT_PX, PJ2_WIDTH_PX, Pj2MidnightOverlay } from './sections/pj2-midnight';
+import { BLOOM_PROJECT, PJ3_LEFT_PX, PJ3_WIDTH_PX } from './sections/pj3-bloom';
+import { PJ4_LEFT_PX, PJ4_WIDTH_PX, WARP_PROJECT } from './sections/pj4-warp';
+import { RibbonProjectOverlay } from './sections/ribbon-project-overlay';
+import { BacksideOverlay } from './sections/backside-overlay';
 import { SHOW_ALL_PROJECTS } from '../lib/flags';
-import { PH4_SECTION_PX, Ph4Overlay } from './ph4-bento';
-import { PH4_FOOTER_PX, Ph4FooterOverlay } from './ph4-footer';
-import { ProjectTooltip } from './project-tooltip';
-import { TextTooltip } from './tooltip';
-import { Ph4Portal } from './ph4-portal';
+import { PH4_SECTION_PX, Ph4Overlay } from './sections/ph4-bento';
+import { PH4_FOOTER_PX, Ph4FooterOverlay } from './sections/ph4-footer';
+import { ProjectTooltip } from './interface/project-tooltip';
+import { TextTooltip } from './interface/tooltip';
+import { Ph4Portal } from './sections/ph4-portal';
 import { FramePacer } from './frame-pacer';
-import { DVD2_EXTRA_PX, DVD2_HOLES_GLSL, DVD2_FADE_PX, DVD2_SECTION_PX, Dvd2FlipDotsOverlay } from './dvd2-flipdots';
-import { PH5_INTRO_WIDTH_PX, PH5_SECTION_PX, PH8_FRAME, Ph5Overlay, Ph8Overlay } from './ph5';
-import { PH6_ALBUM_FOCUS_PX, Ph6Overlay } from './ph6';
-import { PH7_FRAME, Ph7Overlay } from './ph7';
-import { createDvd3, dvd3SectionPx, updateDvd3 } from './dvd3';
-import { SectionNav } from './section-nav';
-import { PostSpiralLabel } from './dot-pixel-label';
-import { CHAR_LIFT, CHAR_SWIPE, DotPixelLabelAnimator } from './dot-pixel-label-animation';
+import { DVD2_EXTRA_PX, DVD2_HOLES_GLSL, DVD2_FADE_PX, DVD2_SECTION_PX, Dvd2FlipDotsOverlay } from './sections/dvd2-flipdots';
+import { PH5_INTRO_WIDTH_PX, PH5_SECTION_PX, PH8_FRAME, Ph5Overlay, Ph8Overlay } from './sections/ph5';
+import { PH6_ALBUM_FOCUS_PX, Ph6Overlay } from './sections/ph6';
+import { PH7_FRAME, Ph7Overlay } from './sections/ph7';
+import { createDvd3, dvd3SectionPx, updateDvd3 } from './sections/dvd3';
+import { SectionNav } from './interface/section-nav';
+import { PostSpiralLabel } from './footer/dot-pixel-label';
+import { CHAR_LIFT, CHAR_SWIPE, DotPixelLabelAnimator } from './footer/dot-pixel-label-animation';
 import { CurvedBackground } from './curved-background';
-import { introDots } from './intro-dots';
-import { introMarks } from './intro-marks';
-import { climbLeft, OPEN_AT_MS } from './intro-dots-core';
-import { CaseTransition } from './case-transition';
+import { introDots } from './interface/intro-dots';
+import { introMarks } from './interface/intro-marks';
+import { climbLeft, OPEN_AT_MS } from './interface/intro-dots-core';
+import { CaseTransition } from './interface/case-transition';
 import { PencilCoil } from './pencil-coil';
-import { ProjectsPose } from './projects-pose';
+import { ProjectsPose } from './interface/projects-pose';
 import { OrbitRig, type OrbitBackground, type OrbitSpiral, type OrbitSubject, type OrbitView } from './orbit-rig';
 import { casePath, isCaseId } from '../lib/case-studies';
 

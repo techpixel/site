@@ -1,20 +1,20 @@
 import * as THREE from 'three';
-import hackClubSvg from '../assets/ph3/hackclub.svg?raw';
-import purdueHackersSvg from '../assets/ph3/purdue-hackers.svg?raw';
-import arenaSvg from '../assets/stickers/arena.svg?raw';
-import githubSvg from '../assets/stickers/github.svg?raw';
-import linkedinSvg from '../assets/stickers/linkedin.svg?raw';
-import xInnerSvg from '../assets/stickers/x-inner.svg?raw';
-import xMarkSvg from '../assets/stickers/x-mark.svg?raw';
-import xOuterSvg from '../assets/stickers/x-outer.svg?raw';
+import hackClubSvg from '../../assets/ph3/hackclub.svg?raw';
+import purdueHackersSvg from '../../assets/ph3/purdue-hackers.svg?raw';
+import arenaSvg from '../../assets/stickers/arena.svg?raw';
+import githubSvg from '../../assets/stickers/github.svg?raw';
+import linkedinSvg from '../../assets/stickers/linkedin.svg?raw';
+import xInnerSvg from '../../assets/stickers/x-inner.svg?raw';
+import xMarkSvg from '../../assets/stickers/x-mark.svg?raw';
+import xOuterSvg from '../../assets/stickers/x-outer.svg?raw';
 import {
 	PROJECT_MOSAIC_MASKS_GLSL,
 	type ProjectMaskUniforms,
-} from './horizons-mask';
+} from '../horizons-mask';
 import { PJ1_LEFT_PX, PJ1_WIDTH_PX } from './pj1-horizons';
 import { PJ2_LEFT_PX, PJ2_WIDTH_PX } from './pj2-midnight';
 import { PJ3_LEFT_PX, PJ3_WIDTH_PX } from './pj3-bloom';
-import { SHOW_ALL_PROJECTS } from '../lib/flags';
+import { SHOW_ALL_PROJECTS } from '../../lib/flags';
 import { PH4_SECTION_PX } from './ph4-bento';
 import { PH4_FOOTER_PX } from './ph4-footer';
 import { DVD2_BACKSIDE_SWATCHES, DVD2_GRID, DVD2_SECTION_PX, DVD2_SWATCH_X } from './dvd2-flipdots';
@@ -29,7 +29,7 @@ import {
 	PH2_SECTION_PX,
 	RIBBON_HEIGHT_PX,
 	type OutwardSurfaceSampler,
-} from './ribbon-content';
+} from '../ribbon-content';
 import { DVD1_SECTION_PX, DVD1_WINDOW_PX } from './stripe-divider';
 import { SECTION_HEADER_PX } from './work-header';
 

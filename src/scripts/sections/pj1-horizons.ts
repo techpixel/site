@@ -8,24 +8,25 @@ import {
 	portalMarginPx,
 	spreadMask,
 	spreadReveal,
-	PORTAL_BG_BLEED_PX,
 	type HorizonsMaskUniforms,
-} from './horizons-mask';
-import { PJ1_LEFT_PX, PJ1_WIDTH_PX } from './pj1-horizons';
+} from '../horizons-mask';
 import {
+	PH2_SECTION_PX,
 	RIBBON_HEIGHT_PX,
 	type OutwardSurfaceSampler,
-} from './ribbon-content';
+} from '../ribbon-content';
 
-// Immediately after PJ1 (Horizons) inside the raised PROJECTS section.
-// - Figma 49:5897 ("PJ2 Plaided"): 878x184 rounded-rect Midnight castle window on the spiral
-// - Figma 49:6092 ("PJ2", 950x562): morphs into a flat screen-parallel organic mosaic portal
-//   with giant castle silhouette, MIDNIGHT logo, and monocle crow over the spiral wireframe
-export const PJ2_LEFT_PX = PJ1_LEFT_PX + PJ1_WIDTH_PX;
-export const PJ2_WIDTH_PX = 894;
+// Immediately after the PH2 social links.
+// - Figma 19:1072 ("PJ1"): 878x184 rounded-rect Hack Club Horizons banner on the spiral
+// - Figma 44:4550 ("Effect"): morphs into a flat screen-parallel organic mosaic portal + flat Horizons artwork
+//   over the spiral wireframe while the banner is hovered
+// - Animations from hackclub/horizons (BG.svelte 40s diagonal checker slide + Stripes.svelte staggered sweep)
+export const PJ1_LEFT_PX = PH2_SECTION_PX.right;
+export const PJ1_WIDTH_PX = 894;
 
+// Curved rounded-rect Horizons banner on the spiral (Figma 19:1072)
 const PLAID_WINDOW = {
-	left: PJ2_LEFT_PX + 8,
+	left: PJ1_LEFT_PX + 8,
 	top: 8,
 	width: 878,
 	height: 184,
@@ -33,18 +34,31 @@ const PLAID_WINDOW = {
 	scale: 2,
 } as const;
 
+// Figma 44:4550 Group 51 dimensions (1036 x 586) scaled to RIBBON_HEIGHT_PX (200 / 223 ≈ 0.8969)
 const PORTAL_DESIGN = {
-	width: 950,
-	height: 562,
+	width: 1036,
+	height: 586,
 	scale: 2,
 } as const;
 
 const MASK_SPEC = {
+	// Expanded half-size of the flat screen-parallel portal in ribbon-px
 	halfWidthRibbonPx: 448,
 	halfHeightRibbonPx: 254,
+	// Dither cell size in ribbon-px (crisp screen-aligned mosaic squares)
 	pixelRibbonPx: 4.5,
+	// Depth ahead of PJ1's front center for the flat foreground (stripes, wordmark, mascots)
 	foregroundDepthOffset: -0.45,
 } as const;
+
+// hackclub/horizons BG.svelte: 1 full tile period every 40s (120s in reduced motion)
+const BG_TILE_PERIOD_SEC = 40;
+
+// hackclub/horizons Stripes.svelte timing (ms)
+const STRIPE_INTRO_DELAYS = [200, 300, 400] as const;
+const STRIPE_INTRO_DURATION = 500;
+const STRIPE_OUTRO_DELAYS = [0, 50, 100] as const;
+const STRIPE_OUTRO_DURATION = 300;
 
 const VERT_SHADER = /* glsl */ `
 varying vec2 vUv;
@@ -54,8 +68,8 @@ void main() {
 }
 `;
 
-// Curved 878x184 rounded-rect Midnight banner window on the spiral (Figma 49:5897)
-const WINDOW_FRAG_SHADER = /* glsl */ `
+// Curved 878x184 rounded-rect Horizons banner on the spiral (Figma 19:1072)
+const BANNER_WINDOW_FRAG_SHADER = /* glsl */ `
 uniform sampler2D uMap;
 uniform vec2 uWindowSize;
 uniform float uWindowRadius;
@@ -75,39 +89,85 @@ void main() {
 }
 `;
 
-// Flat screen-parallel Midnight backdrop (#f24b4b sky + #453b61 castle silhouette) clipped by mosaic mask
+// Flat screen-parallel Horizons backdrop with BG.svelte diagonal checkerboard drift
 const PORTAL_BG_FRAG_SHADER = /* glsl */ `
-uniform sampler2D uBgMap;
+uniform sampler2D uCheckerMap;
+uniform float uBgScroll;
 uniform vec2 uBgParallax;
-uniform vec2 uBgUvScale;
 ${HORIZONS_MOSAIC_MASK_GLSL}
 
 void main() {
 	float mask = horizonsMosaicMask(gl_FragCoord.xy);
 	if (mask < 0.5) discard;
-	vec2 portalUv = (gl_FragCoord.xy - uMaskCenter) / (uMaskHalfSize * 2.0) + 0.5 - uBgParallax;
-	vec2 bgUv = (portalUv - 0.5) * uBgUvScale + 0.5;
-	vec3 bg = texture2D(uBgMap, clamp(bgUv, 0.0, 1.0)).rgb;
+	vec2 rel = (gl_FragCoord.xy - uMaskCenter - uBgParallax * (uMaskHalfSize * 2.0)) / max(uMaskHalfSize.y * 2.0, 1.0);
+	float ca = 0.823237;  // cos(-34.59 deg)
+	float sa = -0.567698; // sin(-34.59 deg)
+	vec2 rotUv = vec2(rel.x * ca - rel.y * sa, rel.x * sa + rel.y * ca);
+	vec2 bgUv = rotUv * 1.25 + vec2(uBgScroll, uBgScroll);
+	vec3 bg = texture2D(uCheckerMap, bgUv).rgb;
 	gl_FragColor = vec4(bg, 1.0);
 }
 `;
 
-// Flat screen-parallel Midnight foreground (MIDNIGHT logo + monocle crow) clipped by mosaic mask
+// Flat screen-parallel Horizons foreground: analytical animated 3-stripe ribbon (Stripes.svelte)
+// underneath the wordmark and breakout mascots, clipped by the same organic mosaic mask
 const PORTAL_FG_FRAG_SHADER = /* glsl */ `
-uniform sampler2D uFgMap;
+uniform sampler2D uForegroundMap;
+uniform vec2 uStripeRange0;
+uniform vec2 uStripeRange1;
+uniform vec2 uStripeRange2;
 uniform float uFgOpacity;
 uniform float uArtOpacity;
 ${HORIZONS_MOSAIC_MASK_GLSL}
 
+float stripeBandAlpha(vec2 localPt, float yMin, float yMax, vec2 xRange, float sw) {
+	float aay = max(fwidth(localPt.y), 0.75);
+	float inY = smoothstep(yMin - aay, yMin + aay, localPt.y) *
+		(1.0 - smoothstep(yMax - aay, yMax + aay, localPt.y));
+	if (inY <= 0.001) return 0.0;
+
+	float t = (localPt.x + sw * 0.5) / sw;
+	float aax = max(fwidth(t), 0.0015);
+	float inX = smoothstep(xRange.x - aax, xRange.x + aax, t) *
+		(1.0 - smoothstep(xRange.y - aax, xRange.y + aax, t));
+	return inY * inX;
+}
+
 void main() {
 	float mask = horizonsMosaicMask(gl_FragCoord.xy);
 	if (mask < 0.5) discard;
+
 	vec2 portalUv = (gl_FragCoord.xy - uMaskCenter) / (uMaskHalfSize * 2.0) + 0.5;
 	if (portalUv.y < 0.0 || portalUv.y > 1.0) discard;
-	vec4 fg = texture2D(uFgMap, clamp(portalUv, 0.0, 1.0));
-	fg.a *= uFgOpacity * uArtOpacity;
-	if (fg.a < 0.01) discard;
-	gl_FragColor = fg;
+
+	// Analytical diagonal 3-stripe ribbon (#FFA936, #F86D95, #46467C at -11.61 deg)
+	vec2 px = vec2(portalUv.x * 1036.0, (1.0 - portalUv.y) * 586.0);
+	vec2 d = px - vec2(518.0, 254.0);
+	float ca = 0.979540;  // cos(-11.61 deg)
+	float sa = -0.201247; // sin(-11.61 deg)
+	vec2 localPt = vec2(d.x * ca + d.y * sa, -d.x * sa + d.y * ca);
+	float sw = 1120.0;
+
+	float a0 = stripeBandAlpha(localPt, -43.6, -19.4, uStripeRange0, sw);
+	float a1 = stripeBandAlpha(localPt, -12.1,  12.1, uStripeRange1, sw);
+	float a2 = stripeBandAlpha(localPt,  19.4,  43.6, uStripeRange2, sw);
+
+	vec3 stripeCol = vec3(1.0, 0.6627, 0.2118) * a0 +
+		vec3(0.9725, 0.4275, 0.5843) * a1 +
+		vec3(0.2745, 0.2745, 0.4863) * a2;
+	float stripeAlpha = clamp(a0 + a1 + a2, 0.0, 1.0);
+	if (stripeAlpha > 0.001) {
+		stripeCol /= stripeAlpha;
+	}
+	stripeAlpha *= smoothstep(0.14, 0.42, uMaskReveal);
+
+	// Wordmark + mascots on top of the animated stripes (fades in as the plaid morphs into the portal)
+	vec4 fg = texture2D(uForegroundMap, clamp(portalUv, 0.0, 1.0));
+	fg.a *= uFgOpacity;
+	float outAlpha = fg.a + stripeAlpha * (1.0 - fg.a);
+	if (outAlpha < 0.01) discard;
+	vec3 outRgb = (fg.rgb * fg.a + stripeCol * stripeAlpha * (1.0 - fg.a)) / outAlpha;
+	gl_FragColor = vec4(outRgb, outAlpha * uArtOpacity);
 }
 `;
 
@@ -123,16 +183,18 @@ function loadImage(src: string): Promise<HTMLImageElement | null> {
 function makeCanvasTexture(
 	canvas: HTMLCanvasElement,
 	maxAnisotropy: number,
+	repeat = false,
 ): THREE.CanvasTexture {
 	const texture = new THREE.CanvasTexture(canvas);
 	texture.anisotropy = maxAnisotropy;
 	texture.minFilter = THREE.LinearMipmapLinearFilter;
 	texture.magFilter = THREE.LinearFilter;
-	texture.wrapS = THREE.ClampToEdgeWrapping;
-	texture.wrapT = THREE.ClampToEdgeWrapping;
+	texture.wrapS = repeat ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
+	texture.wrapT = repeat ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
 	return texture;
 }
 
+// Curved strip on the outward spiral face (used for the 878x184 plaid window & hit-testing)
 function buildWindowStripGeometry(
 	sampler: OutwardSurfaceSampler,
 	leftPx: number,
@@ -219,24 +281,71 @@ function buildWindowStripGeometry(
 	return geometry;
 }
 
-export class Pj2MidnightOverlay {
+// Draws a seamlessly tileable 1024x1024 cream + checkerboard + mini-checker cluster tile
+// (rotated and scrolled in the GPU fragment shader to match hackclub/horizons BG.svelte)
+function paintSeamlessCheckerTile(canvas: HTMLCanvasElement) {
+	const ctx = canvas.getContext('2d');
+	if (!ctx) return;
+
+	const s = canvas.width;
+	const half = s * 0.5;
+	ctx.save();
+	ctx.fillStyle = '#f3e8d8';
+	ctx.fillRect(0, 0, s, s);
+
+	// 1. Large 2x2 seamless checkerboard (512x512 cells)
+	ctx.fillStyle = 'rgba(255, 255, 255, 0.5)';
+	ctx.fillRect(0, 0, half, half);
+	ctx.fillRect(half, half, half, half);
+
+	// 2. Mini-checker clusters placed inside the cream quadrants so they wrap seamlessly
+	const drawCluster = (
+		cx: number,
+		cy: number,
+		cell: number,
+		cols: number,
+		rows: number,
+		alpha = 0.46,
+	) => {
+		ctx.fillStyle = `rgba(255, 255, 255, ${alpha})`;
+		const ox = cx - (cols * cell) * 0.5;
+		const oy = cy - (rows * cell) * 0.5;
+		for (let c = 0; c < cols; c++) {
+			for (let r = 0; r < rows; r++) {
+				if (((c + r) & 1) === 0) {
+					ctx.fillRect(ox + c * cell, oy + r * cell, cell, cell);
+				}
+			}
+		}
+	};
+
+	drawCluster(half * 1.5, half * 0.5, 42, 4, 4, 0.46);
+	drawCluster(half * 0.5, half * 1.5, 34, 5, 5, 0.48);
+	drawCluster(half * 0.82, half * 0.82, 28, 3, 3, 0.32);
+
+	ctx.restore();
+}
+
+export class Pj1HorizonsOverlay {
 	readonly group = new THREE.Group();
 	readonly maskUniforms: HorizonsMaskUniforms;
 
-	private readonly windowMesh: THREE.Mesh;
+	private readonly plaidWindowMesh: THREE.Mesh;
 	private readonly portalBgMesh: THREE.Mesh;
 	private readonly portalFgMesh: THREE.Mesh;
 
 	private readonly windowCanvas: HTMLCanvasElement;
 	private readonly windowTexture: THREE.CanvasTexture;
-	private readonly bgCanvas: HTMLCanvasElement;
-	private readonly bgTexture: THREE.CanvasTexture;
+	private readonly checkerCanvas: HTMLCanvasElement;
+	private readonly checkerTexture: THREE.CanvasTexture;
 	private readonly fgCanvas: HTMLCanvasElement;
 	private readonly fgTexture: THREE.CanvasTexture;
 
-	private readonly windowMaterial: THREE.ShaderMaterial;
+	private readonly plaidWindowMaterial: THREE.ShaderMaterial;
 	private readonly portalBgMaterial: THREE.ShaderMaterial;
 	private readonly portalFgMaterial: THREE.ShaderMaterial;
+
+	private readonly bgScrollUniform = { value: 0 };
 
 	private readonly raycaster = new THREE.Raycaster();
 	private readonly ndc = new THREE.Vector2();
@@ -261,12 +370,13 @@ export class Pj2MidnightOverlay {
 
 	private readonly reducedMotion: boolean;
 	private readonly onUpdate?: () => void;
-	private castleImg: HTMLImageElement | null = null;
-	private towerImg: HTMLImageElement | null = null;
-	private logoObliqueImg: HTMLImageElement | null = null;
-	private logoFrontImg: HTMLImageElement | null = null;
-	private crowsImg: HTMLImageElement | null = null;
+	private logoImg: HTMLImageElement | null = null;
+	private mascotsImg: HTMLImageElement | null = null;
+	private lastNow = -Infinity;
+	private bgScroll = 0;
 	private lastFacing = -1;
+	private stripesState: 'hidden' | 'intro' | 'outro' = 'hidden';
+	private stripesStateStart = -Infinity;
 	private disposed = false;
 
 	constructor(
@@ -275,40 +385,52 @@ export class Pj2MidnightOverlay {
 		radialThickness: number,
 		faceHeight: number,
 		onUpdate?: () => void,
+		sharedMaskUniforms?: HorizonsMaskUniforms,
 	) {
 		this.onUpdate = onUpdate;
+		this.maskUniforms = sharedMaskUniforms ?? createHorizonsMaskUniforms();
 		this.reducedMotion =
 			typeof matchMedia === 'function' &&
 			matchMedia('(prefers-reduced-motion: reduce)').matches;
-		this.maskUniforms = createHorizonsMaskUniforms();
-		// Deep midnight navy-black for PROJECTS LEDs against the #f24b4b coral-red sky
-		this.maskUniforms.uMaskHeaderColor.value.set(0x1a1529);
 
 		const maxAnisotropy = Math.min(
 			16,
 			renderer.capabilities.getMaxAnisotropy(),
 		);
 
+		// 1. Curved 878x184 Horizons banner canvas (Figma 19:1072)
 		this.windowCanvas = document.createElement('canvas');
-		this.windowCanvas.width = PLAID_WINDOW.width * PLAID_WINDOW.scale;
-		this.windowCanvas.height = PLAID_WINDOW.height * PLAID_WINDOW.scale;
-		this.windowTexture = makeCanvasTexture(this.windowCanvas, maxAnisotropy);
+		this.windowCanvas.width = Math.round(PLAID_WINDOW.width * PLAID_WINDOW.scale);
+		this.windowCanvas.height = Math.round(
+			PLAID_WINDOW.height * PLAID_WINDOW.scale,
+		);
+		this.windowTexture = makeCanvasTexture(
+			this.windowCanvas,
+			maxAnisotropy,
+			false,
+		);
 
-		const bgDesignW = PORTAL_DESIGN.width + PORTAL_BG_BLEED_PX * 2;
-		const bgDesignH = PORTAL_DESIGN.height + PORTAL_BG_BLEED_PX * 2;
-		this.bgCanvas = document.createElement('canvas');
-		this.bgCanvas.width = bgDesignW * PORTAL_DESIGN.scale;
-		this.bgCanvas.height = bgDesignH * PORTAL_DESIGN.scale;
-		this.bgTexture = makeCanvasTexture(this.bgCanvas, maxAnisotropy);
+		// 2. Seamless repeating cream checkerboard tile for the expanded flat portal (BG.svelte)
+		this.checkerCanvas = document.createElement('canvas');
+		this.checkerCanvas.width = 1024;
+		this.checkerCanvas.height = 1024;
+		paintSeamlessCheckerTile(this.checkerCanvas);
+		this.checkerTexture = makeCanvasTexture(
+			this.checkerCanvas,
+			maxAnisotropy,
+			true,
+		);
 
+		// 3. Flat screen-parallel Horizons foreground canvas (wordmark + mascots; stripes are GPU-animated)
 		this.fgCanvas = document.createElement('canvas');
 		this.fgCanvas.width = PORTAL_DESIGN.width * PORTAL_DESIGN.scale;
 		this.fgCanvas.height = PORTAL_DESIGN.height * PORTAL_DESIGN.scale;
-		this.fgTexture = makeCanvasTexture(this.fgCanvas, maxAnisotropy);
+		this.fgTexture = makeCanvasTexture(this.fgCanvas, maxAnisotropy, false);
 
-		this.windowMaterial = new THREE.ShaderMaterial({
+		// Curved 878x184 rounded-rect Horizons banner on the spiral (Figma 19:1072)
+		this.plaidWindowMaterial = new THREE.ShaderMaterial({
 			vertexShader: VERT_SHADER,
-			fragmentShader: WINDOW_FRAG_SHADER,
+			fragmentShader: BANNER_WINDOW_FRAG_SHADER,
 			transparent: true,
 			depthTest: true,
 			depthWrite: false,
@@ -321,7 +443,7 @@ export class Pj2MidnightOverlay {
 			},
 		});
 
-		this.windowMesh = new THREE.Mesh(
+		this.plaidWindowMesh = new THREE.Mesh(
 			buildWindowStripGeometry(
 				initialSampler,
 				PLAID_WINDOW.left,
@@ -332,10 +454,12 @@ export class Pj2MidnightOverlay {
 				faceHeight,
 				0.0024,
 			),
-			this.windowMaterial,
+			this.plaidWindowMaterial,
 		);
-		this.windowMesh.renderOrder = 0.5;
+		this.plaidWindowMesh.renderOrder = 0.5;
 
+		// Backdrop plane: AlwaysDepth layers cleanly over spiral fills while still
+		// enabling GL_DEPTH_TEST so depthWrite actually writes its depth, behind the whole coil
 		this.portalBgMaterial = new THREE.ShaderMaterial({
 			vertexShader: VERT_SHADER,
 			fragmentShader: PORTAL_BG_FRAG_SHADER,
@@ -344,18 +468,17 @@ export class Pj2MidnightOverlay {
 			depthFunc: THREE.AlwaysDepth,
 			depthWrite: true,
 			uniforms: {
-				uBgMap: { value: this.bgTexture },
+				uCheckerMap: { value: this.checkerTexture },
+				uBgScroll: this.bgScrollUniform,
 				uBgParallax: { value: new THREE.Vector2() },
-				uBgUvScale: {
-					value: new THREE.Vector2(
-						PORTAL_DESIGN.width / bgDesignW,
-						PORTAL_DESIGN.height / bgDesignH,
-					),
-				},
 				...this.maskUniforms,
 			},
 		});
 
+		// Foreground plane: renders animated diagonal stripes + wordmark + mascots cleanly over the wireframe
+		const initRange = this.reducedMotion
+			? new THREE.Vector2(0, 1)
+			: new THREE.Vector2(0, 0);
 		this.portalFgMaterial = new THREE.ShaderMaterial({
 			vertexShader: VERT_SHADER,
 			fragmentShader: PORTAL_FG_FRAG_SHADER,
@@ -363,8 +486,11 @@ export class Pj2MidnightOverlay {
 			depthTest: false,
 			depthWrite: false,
 			uniforms: {
-				uFgMap: { value: this.fgTexture },
-				uFgOpacity: { value: 0 },
+				uForegroundMap: { value: this.fgTexture },
+				uStripeRange0: { value: initRange.clone() },
+				uStripeRange1: { value: initRange.clone() },
+				uStripeRange2: { value: initRange.clone() },
+				uFgOpacity: { value: this.reducedMotion ? 1 : 0 },
 				uArtOpacity: { value: 1 },
 				...this.maskUniforms,
 				// The artwork stays inside the portal's own edge while the backdrop spreads.
@@ -386,13 +512,14 @@ export class Pj2MidnightOverlay {
 		this.portalFgMesh.renderOrder = 1.2;
 		this.portalFgMesh.frustumCulled = false;
 
+		// Reference anchors at the midpoint of PJ1
 		const worldPerPx = faceHeight / RIBBON_HEIGHT_PX;
-		const pj2Start = PJ2_LEFT_PX * worldPerPx;
-		const pj2End = Math.min(
+		const pj1Start = PJ1_LEFT_PX * worldPerPx;
+		const pj1End = Math.min(
 			initialSampler.totalOutwardLength,
-			pj2Start + PJ2_WIDTH_PX * worldPerPx,
+			pj1Start + PJ1_WIDTH_PX * worldPerPx,
 		);
-		const mid = initialSampler.sampleAtOutwardArc((pj2Start + pj2End) * 0.5);
+		const mid = initialSampler.sampleAtOutwardArc((pj1Start + pj1End) * 0.5);
 		const surfaceOffset = radialThickness * 0.5 + 0.0024;
 		const halfB = faceHeight * 0.5;
 
@@ -406,7 +533,8 @@ export class Pj2MidnightOverlay {
 		this.botMidLocal = this.midCenterLocal
 			.clone()
 			.addScaledVector(mid.upDir, -halfB);
-
+		// Sample points along the curved 878x184 plaid window to compute its exact foreshortened
+		// screen bounding box so the mosaic mask morphs directly out of/into the actual curved shape
 		const winStart = PLAID_WINDOW.left * worldPerPx;
 		const winEnd = Math.min(
 			initialSampler.totalOutwardLength,
@@ -430,9 +558,10 @@ export class Pj2MidnightOverlay {
 			});
 		}
 
-		this.group.add(this.windowMesh, this.portalBgMesh, this.portalFgMesh);
+		this.group.add(this.plaidWindowMesh, this.portalBgMesh, this.portalFgMesh);
 
-		this.paintAll();
+		this.paintWindowBanner();
+		this.paintForeground();
 		void this.loadAssets();
 	}
 
@@ -441,31 +570,21 @@ export class Pj2MidnightOverlay {
 	}
 
 	private async loadAssets() {
-		const [castle, tower, oblique, front, crows] = await Promise.all([
-			loadImage('/images/midnight/castle.png'),
-			loadImage('/images/midnight/castle-tower.svg'),
-			loadImage('/images/midnight/logo-oblique.svg'),
-			loadImage('/images/midnight/logo-front.svg'),
-			loadImage('/images/midnight/crows.png'),
+		const [logo, mascots] = await Promise.all([
+			loadImage('/images/horizons-logo.svg'),
+			loadImage('/images/horizons-mascots.png'),
 		]);
+
 		if (this.disposed) return;
-		this.castleImg = castle;
-		this.towerImg = tower;
-		this.logoObliqueImg = oblique;
-		this.logoFrontImg = front;
-		this.crowsImg = crows;
-		this.paintAll();
+		this.logoImg = logo;
+		this.mascotsImg = mascots;
+		this.paintWindowBanner();
+		this.paintForeground();
 		this.onUpdate?.();
 	}
 
-	private paintAll() {
-		this.paintWindow();
-		this.paintPortalBg();
-		this.paintPortalFg();
-	}
-
-	// Curved 878x184 Midnight window (Figma 49:5897)
-	private paintWindow() {
+	// Paints the curved 878x184 Horizons banner (Figma 19:1072)
+	private paintWindowBanner() {
 		const ctx = this.windowCanvas.getContext('2d');
 		if (!ctx) return;
 		const w = PLAID_WINDOW.width;
@@ -474,211 +593,103 @@ export class Pj2MidnightOverlay {
 		ctx.save();
 		ctx.scale(PLAID_WINDOW.scale, PLAID_WINDOW.scale);
 
-		// Coral red sky
-		ctx.fillStyle = '#f24b4b';
+		// 1. Warm cream background + tilted checkerboards (Figma 19:1668)
+		ctx.fillStyle = '#f3e8d8';
 		ctx.fillRect(0, 0, w, h);
 
-		// Tilted twilight-purple ground strip (49:5900)
 		ctx.save();
-		ctx.translate(w * 0.5 - 134.23, h * 0.5 + 144.67);
-		ctx.rotate((0.89 * Math.PI) / 180);
-		ctx.fillStyle = '#453b61';
-		ctx.fillRect(-1377.773 * 0.5, -140.177 * 0.5, 1377.773, 140.177);
+		ctx.translate(w * 0.5, h * 0.5);
+		ctx.rotate((-34.59 * Math.PI) / 180);
+		ctx.fillStyle = 'rgba(255, 255, 255, 0.5)';
+		const bigCell = 234.55;
+		for (let gx = -4; gx <= 4; gx++) {
+			for (let gy = -3; gy <= 3; gy++) {
+				if (((gx + gy) & 1) === 0) {
+					ctx.fillRect(
+						gx * bigCell - 85,
+						gy * bigCell - 65,
+						bigCell,
+						bigCell,
+					);
+				}
+			}
+		}
 		ctx.restore();
 
-		// Castle silhouette on the right (49:5901)
-		if (this.castleImg) {
+		const drawCluster = (
+			cx: number,
+			cy: number,
+			cell: number,
+			cols: number,
+			rows: number,
+		) => {
 			ctx.save();
-			ctx.translate(w * 0.5 + 264.06, h * 0.5 + 4.79);
-			ctx.rotate((0.97 * Math.PI) / 180);
-			ctx.drawImage(
-				this.castleImg,
-				-266.653 * 0.5,
-				-175.602 * 0.5,
-				266.653,
-				175.602,
-			);
+			ctx.translate(cx, cy);
+			ctx.rotate((-34.59 * Math.PI) / 180);
+			ctx.fillStyle = 'rgba(255, 255, 255, 0.48)';
+			const ox = -(cols * cell) * 0.5;
+			const oy = -(rows * cell) * 0.5;
+			for (let c = 0; c < cols; c++) {
+				for (let r = 0; r < rows; r++) {
+					if (((c + r) & 1) === 0) {
+						ctx.fillRect(ox + c * cell, oy + r * cell, cell, cell);
+					}
+				}
+			}
 			ctx.restore();
+		};
+		drawCluster(430, 152, 16, 4, 4);
+		drawCluster(568, 162, 19, 3, 3);
+		drawCluster(735, 134, 15, 4, 4);
+		drawCluster(215, 18, 22, 2, 2);
+
+		// 2. Diagonal 3-stripe ribbon (Figma 19:1663)
+		ctx.save();
+		ctx.translate(421.56, 55.82);
+		ctx.rotate((-11.61 * Math.PI) / 180);
+		const sw = 970.25;
+		const sh = 78.12;
+		const ox = -sw * 0.5;
+		const oy = -sh * 0.5;
+		ctx.fillStyle = '#ffa936';
+		ctx.fillRect(ox, oy, sw, 21.69);
+		ctx.fillStyle = '#f86d95';
+		ctx.fillRect(ox, oy + 28.21, sw, 21.69);
+		ctx.fillStyle = '#46467c';
+		ctx.fillRect(ox, oy + 56.43, sw, 21.69);
+		ctx.restore();
+
+		// 3. "HACK CLUB HORIZONS" wordmark (Figma 19:1664)
+		if (this.logoImg) {
+			ctx.drawImage(this.logoImg, 30.05, 43.24, 445.91, 98.09);
 		}
 
-		// Rightmost spire tower (41:4149)
-		if (this.towerImg) {
-			ctx.drawImage(
-				this.towerImg,
-				w * 0.5 + 374.8 - 66.769 * 0.5,
-				h * 0.5 + 4.79 - 235.258 * 0.5,
-				66.769,
-				235.258,
-			);
-		}
-
-		// MIDNIGHT oblique extrusion (41:3952)
-		if (this.logoObliqueImg) {
-			ctx.drawImage(
-				this.logoObliqueImg,
-				w * 0.5 - 191.04 - 271.736 * 0.5,
-				h * 0.5 - 4.6 - 95.441 * 0.5,
-				271.736,
-				95.441,
-			);
-		}
-
-		// MIDNIGHT front face (41:4116, rotated -4.25 deg)
-		if (this.logoFrontImg) {
-			ctx.save();
-			ctx.translate(w * 0.5 - 189.79, h * 0.5 - 6.48);
-			ctx.rotate((-4.25 * Math.PI) / 180);
-			ctx.drawImage(
-				this.logoFrontImg,
-				-266.573 * 0.5,
-				-77.512 * 0.5,
-				266.573,
-				77.512,
-			);
-			ctx.restore();
-		}
-
-		// Monocle crow on left of MIDNIGHT logo (41:4132)
-		if (this.crowsImg) {
-			const cw = 101.461;
-			const ch = 89.093;
-			const cx = w * 0.5 - 359.27 - cw * 0.5;
-			const cy = h * 0.5 + 4.55 - ch * 0.5;
-			ctx.save();
-			ctx.beginPath();
-			ctx.rect(cx, cy, cw, ch);
-			ctx.clip();
-			ctx.shadowColor = 'rgba(255, 255, 255, 0.25)';
-			ctx.shadowOffsetX = 1.735 * PLAID_WINDOW.scale;
-			ctx.shadowOffsetY = 1.735 * PLAID_WINDOW.scale;
-			ctx.shadowBlur = 0;
-			ctx.drawImage(
-				this.crowsImg,
-				cx - 0.0428 * cw,
-				cy - 0.1071 * ch,
-				cw * 1.9417,
-				ch * 3.182,
-			);
-			ctx.restore();
+		// 4. Mascots pinned to right edge (Figma 19:1661)
+		if (this.mascotsImg) {
+			ctx.drawImage(this.mascotsImg, 775, 0, 109.19, 183.69);
 		}
 
 		ctx.restore();
 		this.windowTexture.needsUpdate = true;
 	}
 
-	// Expanded 950x562 flat Midnight backdrop (Figma 49:6092) with overscan bleed for parallax
-	private paintPortalBg() {
-		const ctx = this.bgCanvas.getContext('2d');
-		if (!ctx) return;
-		const w = PORTAL_DESIGN.width;
-		const h = PORTAL_DESIGN.height;
-		const bleed = PORTAL_BG_BLEED_PX;
-
-		ctx.save();
-		ctx.scale(PORTAL_DESIGN.scale, PORTAL_DESIGN.scale);
-
-		ctx.fillStyle = '#f24b4b';
-		ctx.fillRect(0, 0, w + bleed * 2, h + bleed * 2);
-		ctx.translate(bleed, bleed);
-
-		// Ground (49:6094, widened past the frame so horizontal parallax stays seamless)
-		const groundW = 966.461 + bleed * 4;
-		ctx.save();
-		ctx.translate(w * 0.5 - 3.17, h * 0.5 + 424.43);
-		ctx.rotate((0.89 * Math.PI) / 180);
-		ctx.fillStyle = '#453b61';
-		ctx.fillRect(-groundW * 0.5, -402.086 * 0.5, groundW, 402.086);
-		ctx.restore();
-
-		// Giant castle silhouette (49:6095)
-		if (this.castleImg) {
-			ctx.save();
-			ctx.translate(w * 0.5 - 2.16, h * 0.5 + 5.38);
-			ctx.rotate((0.97 * Math.PI) / 180);
-			ctx.drawImage(
-				this.castleImg,
-				-764.871 * 0.5,
-				-503.699 * 0.5,
-				764.871,
-				503.699,
-			);
-			ctx.restore();
-		}
-
-		// Rightmost spire tower (49:6096)
-		if (this.towerImg) {
-			ctx.drawImage(
-				this.towerImg,
-				w * 0.5 + 315.5 - 191.522 * 0.5,
-				h * 0.5 + 5.38 - 674.817 * 0.5,
-				191.522,
-				674.817,
-			);
-		}
-
-		ctx.restore();
-		this.bgTexture.needsUpdate = true;
-	}
-
-	// Expanded 950x562 flat Midnight foreground: MIDNIGHT logo + monocle crow (Figma 49:6098)
-	private paintPortalFg() {
+	// Paints flat Horizons wordmark + mascots in Figma 44:4550 Group 51 coordinates (1036 x 586)
+	private paintForeground() {
 		const ctx = this.fgCanvas.getContext('2d');
 		if (!ctx) return;
-		const w = PORTAL_DESIGN.width;
-		const h = PORTAL_DESIGN.height;
 
 		ctx.clearRect(0, 0, this.fgCanvas.width, this.fgCanvas.height);
 		ctx.save();
 		ctx.scale(PORTAL_DESIGN.scale, PORTAL_DESIGN.scale);
 
-		// 1. MIDNIGHT logo oblique extrusion (49:6100)
-		if (this.logoObliqueImg) {
-			ctx.drawImage(
-				this.logoObliqueImg,
-				w * 0.5 + 84.6 - 557.953 * 0.5,
-				h * 0.5 - 3.51 - 195.97 * 0.5,
-				557.953,
-				195.97,
-			);
+		// 1. "HACK CLUB HORIZONS" wordmark (Figma 44:5134 relative to Group 51)
+		if (this.logoImg) {
+			ctx.drawImage(this.logoImg, 112.84, 235.09, 535.37, 114.07);
 		}
 
-		// 2. MIDNIGHT logo front face (49:6264, rotated -4.25 deg)
-		if (this.logoFrontImg) {
-			ctx.save();
-			ctx.translate(w * 0.5 + 87.16, h * 0.5 - 7.37);
-			ctx.rotate((-4.25 * Math.PI) / 180);
-			ctx.drawImage(
-				this.logoFrontImg,
-				-547.354 * 0.5,
-				-159.156 * 0.5,
-				547.354,
-				159.156,
-			);
-			ctx.restore();
-		}
-
-		// 3. Monocle crow (49:6280, cropped from crows sprite sheet with subtle white offset shadow)
-		if (this.crowsImg) {
-			const cw = 208.332;
-			const ch = 182.938;
-			const cx = w * 0.5 - 260.83 - cw * 0.5;
-			const cy = h * 0.5 + 15.28 - ch * 0.5;
-			ctx.save();
-			ctx.beginPath();
-			ctx.rect(cx, cy, cw, ch);
-			ctx.clip();
-			ctx.shadowColor = 'rgba(255, 255, 255, 0.25)';
-			ctx.shadowOffsetX = 2.363 * PORTAL_DESIGN.scale;
-			ctx.shadowOffsetY = 2.363 * PORTAL_DESIGN.scale;
-			ctx.shadowBlur = 0;
-			ctx.drawImage(
-				this.crowsImg,
-				cx - 0.0428 * cw,
-				cy - 0.1071 * ch,
-				cw * 1.9417,
-				ch * 3.182,
-			);
-			ctx.restore();
+		// 2. Mascots peeking from & bleeding right off the dithered right edge of the mask
+		if (this.mascotsImg) {
+			ctx.drawImage(this.mascotsImg, 892, 50, 156.26, 262.87);
 		}
 
 		ctx.restore();
@@ -711,7 +722,7 @@ export class Pj2MidnightOverlay {
 		mesh.scale.set(planeW, planeH, 1);
 	}
 
-	// Computes camera-facing score and updates the morphing mosaic mask when active
+	// Syncs the morphing mosaic mask and flat portal planes
 	syncCamera(
 		camera: THREE.PerspectiveCamera,
 		renderer: THREE.WebGLRenderer,
@@ -722,12 +733,16 @@ export class Pj2MidnightOverlay {
 		/** How opaque its artwork, and the wireframe over it, is meanwhile. */
 		artOpacity = 1,
 	) {
+		renderer.getDrawingBufferSize(this.tmpBufSize);
+		const bufW = Math.max(1, this.tmpBufSize.x);
+		const bufH = Math.max(1, this.tmpBufSize.y);
+
 		this.tmpWorldCenter.copy(this.midCenterLocal);
-		this.windowMesh.localToWorld(this.tmpWorldCenter);
+		this.plaidWindowMesh.localToWorld(this.tmpWorldCenter);
 
 		this.tmpWorldNormal
 			.copy(this.midNormalLocal)
-			.transformDirection(this.windowMesh.matrixWorld)
+			.transformDirection(this.plaidWindowMesh.matrixWorld)
 			.normalize();
 		this.tmpToCam.subVectors(camera.position, this.tmpWorldCenter).normalize();
 		const facing = this.tmpWorldNormal.dot(this.tmpToCam);
@@ -737,8 +752,6 @@ export class Pj2MidnightOverlay {
 		this.maskUniforms.uMaskReveal.value = reveal;
 		this.maskUniforms.uMaskEdgeOpacity.value = artOpacity;
 		this.portalFgMaterial.uniforms.uArtOpacity.value = artOpacity;
-		this.portalFgMaterial.uniforms.uFgOpacity.value =
-			THREE.MathUtils.smoothstep(reveal, 0.2, 0.65);
 
 		const portalVisible = reveal > 0.001;
 		this.portalBgMesh.visible = portalVisible;
@@ -752,14 +765,11 @@ export class Pj2MidnightOverlay {
 			this.reducedMotion,
 		);
 
-		renderer.getDrawingBufferSize(this.tmpBufSize);
-		const bufW = Math.max(1, this.tmpBufSize.x);
-		const bufH = Math.max(1, this.tmpBufSize.y);
-
+		// Project PJ1 center, top, and bottom into drawing-buffer pixel coordinates (gl_FragCoord.xy)
 		this.tmpWorldTop.copy(this.topMidLocal);
-		this.windowMesh.localToWorld(this.tmpWorldTop);
+		this.plaidWindowMesh.localToWorld(this.tmpWorldTop);
 		this.tmpWorldBot.copy(this.botMidLocal);
-		this.windowMesh.localToWorld(this.tmpWorldBot);
+		this.plaidWindowMesh.localToWorld(this.tmpWorldBot);
 
 		const projCenter = this.anchorVec.copy(this.tmpWorldCenter).project(camera);
 		const projTop = this.tmpWorldTop.project(camera);
@@ -781,16 +791,17 @@ export class Pj2MidnightOverlay {
 		const halfH = MASK_SPEC.halfHeightRibbonPx * pxScale;
 		const cellPx = Math.max(2, Math.round(MASK_SPEC.pixelRibbonPx * pxScale));
 
+		// Compute the actual projected screen-space bounding box of the front-facing curved plaid window
 		let minX = Infinity;
 		let maxX = -Infinity;
 		let minY = Infinity;
 		let maxY = -Infinity;
 		for (const col of this.windowSampleCols) {
 			this.tmpWorldTop.copy(col.top);
-			this.windowMesh.localToWorld(this.tmpWorldTop);
+			this.plaidWindowMesh.localToWorld(this.tmpWorldTop);
 			this.tmpWorldNormal
 				.copy(col.normal)
-				.transformDirection(this.windowMesh.matrixWorld)
+				.transformDirection(this.plaidWindowMesh.matrixWorld)
 				.normalize();
 			this.tmpToCam.subVectors(camera.position, this.tmpWorldTop).normalize();
 			if (this.tmpWorldNormal.dot(this.tmpToCam) <= 0.04) continue;
@@ -804,7 +815,7 @@ export class Pj2MidnightOverlay {
 			if (ty > maxY) maxY = ty;
 
 			this.tmpWorldBot.copy(col.bot);
-			this.windowMesh.localToWorld(this.tmpWorldBot);
+			this.plaidWindowMesh.localToWorld(this.tmpWorldBot);
 			const ptBot = this.tmpWorldBot.project(camera);
 			const bx = (ptBot.x * 0.5 + 0.5) * bufW;
 			const by = (ptBot.y * 0.5 + 0.5) * bufH;
@@ -851,7 +862,7 @@ export class Pj2MidnightOverlay {
 			this.portalBgMesh,
 			camera,
 			zMid,
-			portalBackdropDepth(camera, this.windowMesh, this.midCenterLocal) - zMid,
+			portalBackdropDepth(camera, this.plaidWindowMesh, this.midCenterLocal) - zMid,
 			halfW,
 			halfH,
 			marginPx,
@@ -871,6 +882,101 @@ export class Pj2MidnightOverlay {
 		);
 	}
 
+	needsAnimation(): boolean {
+		return !this.disposed && this.maskUniforms.uMaskReveal.value > 0.001;
+	}
+
+	// Drives BG.svelte diagonal drift + Stripes.svelte staggered intro/outro when portal is active
+	update(now: number): boolean {
+		if (this.disposed) return false;
+		const reveal = this.maskUniforms.uMaskReveal.value;
+		if (reveal <= 0.001) {
+			this.lastNow = -Infinity;
+			if (this.stripesState !== 'hidden') {
+				this.stripesState = 'hidden';
+				if (!this.reducedMotion) {
+					this.portalFgMaterial.uniforms.uStripeRange0.value.set(0, 0);
+					this.portalFgMaterial.uniforms.uStripeRange1.value.set(0, 0);
+					this.portalFgMaterial.uniforms.uStripeRange2.value.set(0, 0);
+				}
+			}
+			this.portalFgMaterial.uniforms.uFgOpacity.value = 0;
+			return false;
+		}
+
+		const dtSec =
+			this.lastNow >= 0 ? Math.min(Math.max(0, (now - this.lastNow) / 1000), 0.05) : 1 / 60;
+		this.lastNow = now;
+
+		// 1. Seamless diagonal checkerboard drift (BG.svelte: 40s period, 3x slower under reduced motion)
+		const period = this.reducedMotion
+			? BG_TILE_PERIOD_SEC * 3
+			: BG_TILE_PERIOD_SEC;
+		this.bgScroll = (this.bgScroll + dtSec / period) % 1;
+		this.bgScrollUniform.value = this.bgScroll;
+
+		// 2. Foreground wordmark/mascots fade + Stripes.svelte staggered intro/outro
+
+		if (this.reducedMotion) {
+			this.portalFgMaterial.uniforms.uStripeRange0.value.set(0, 1);
+			this.portalFgMaterial.uniforms.uStripeRange1.value.set(0, 1);
+			this.portalFgMaterial.uniforms.uStripeRange2.value.set(0, 1);
+			this.portalFgMaterial.uniforms.uFgOpacity.value = 1;
+			return true;
+		}
+
+		this.portalFgMaterial.uniforms.uFgOpacity.value = THREE.MathUtils.smoothstep(
+			reveal,
+			0.22,
+			0.68,
+		);
+
+		if (reveal >= 0.45 && this.stripesState !== 'intro') {
+			this.stripesState = 'intro';
+			this.stripesStateStart = now;
+		} else if (reveal < 0.4 && this.stripesState === 'intro') {
+			this.stripesState = 'outro';
+			this.stripesStateStart = now;
+		}
+
+		const elapsed = Math.max(0, now - this.stripesStateStart);
+		const ranges = [
+			this.portalFgMaterial.uniforms.uStripeRange0.value as THREE.Vector2,
+			this.portalFgMaterial.uniforms.uStripeRange1.value as THREE.Vector2,
+			this.portalFgMaterial.uniforms.uStripeRange2.value as THREE.Vector2,
+		];
+
+		if (this.stripesState === 'intro') {
+			for (let i = 0; i < 3; i++) {
+				const raw = THREE.MathUtils.clamp(
+					(elapsed - STRIPE_INTRO_DELAYS[i]) / STRIPE_INTRO_DURATION,
+					0,
+					1,
+				);
+				// ease-out cubic matching Stripes.svelte expandWidth
+				const eased = 1 - Math.pow(1 - raw, 3);
+				ranges[i].set(0, eased);
+			}
+		} else if (this.stripesState === 'outro') {
+			for (let i = 0; i < 3; i++) {
+				const raw = THREE.MathUtils.clamp(
+					(elapsed - STRIPE_OUTRO_DELAYS[i]) / STRIPE_OUTRO_DURATION,
+					0,
+					1,
+				);
+				// ease-in cubic matching Stripes.svelte collapseWidth (margin-left: auto)
+				const eased = Math.pow(raw, 3);
+				ranges[i].set(eased, 1);
+			}
+		} else {
+			for (let i = 0; i < 3; i++) {
+				ranges[i].set(0, 0);
+			}
+		}
+
+		return true;
+	}
+
 	hitTest(
 		clientX: number,
 		clientY: number,
@@ -885,7 +991,7 @@ export class Pj2MidnightOverlay {
 		this.ndc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
 		this.raycaster.setFromCamera(this.ndc, camera);
 
-		const [hit] = this.raycaster.intersectObject(this.windowMesh, false);
+		const [hit] = this.raycaster.intersectObject(this.plaidWindowMesh, false);
 		if (!hit) return false;
 
 		const [occluder] = this.raycaster.intersectObjects(occluders, false);
@@ -895,18 +1001,18 @@ export class Pj2MidnightOverlay {
 	dispose() {
 		this.disposed = true;
 		for (const mesh of [
-			this.windowMesh,
+			this.plaidWindowMesh,
 			this.portalBgMesh,
 			this.portalFgMesh,
 		]) {
 			mesh.geometry.dispose();
 			this.group.remove(mesh);
 		}
-		this.windowMaterial.dispose();
+		this.plaidWindowMaterial.dispose();
 		this.portalBgMaterial.dispose();
 		this.portalFgMaterial.dispose();
 		this.windowTexture.dispose();
-		this.bgTexture.dispose();
+		this.checkerTexture.dispose();
 		this.fgTexture.dispose();
 	}
 }

@@ -1,10 +1,10 @@
 import * as THREE from 'three';
-import gapUrl from '../assets/dvd3-gap.png?url';
-import tipUrl from '../assets/dvd3-tip.png?url';
-import { TRICOLOR_CHEVRON } from './dot-matrix';
-import { PROJECT_MOSAIC_MASKS_GLSL, type ProjectMaskUniforms } from './horizons-mask';
+import gapUrl from '../../assets/dvd3-gap.png?url';
+import tipUrl from '../../assets/dvd3-tip.png?url';
+import { TRICOLOR_CHEVRON } from '../dot-matrix';
+import { PROJECT_MOSAIC_MASKS_GLSL, type ProjectMaskUniforms } from '../horizons-mask';
 import { PH5_SECTION_PX } from './ph5';
-import { buildRibbonStripGeometry, RIBBON_HEIGHT_PX, type OutwardSurfaceSampler } from './ribbon-content';
+import { buildRibbonStripGeometry, RIBBON_HEIGHT_PX, type OutwardSurfaceSampler } from '../ribbon-content';
 import { WORDMARK_PALETTE } from './wordmark-wave';
 
 // DVD3 (Figma 241:1853) fills the remaining arc after PH8.

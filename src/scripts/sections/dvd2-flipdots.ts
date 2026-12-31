@@ -1,10 +1,10 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { SHOW_ALL_PROJECTS } from '../lib/flags';
-import { PROJECT_MOSAIC_MASKS_GLSL, type ProjectMaskUniforms } from './horizons-mask';
+import { SHOW_ALL_PROJECTS } from '../../lib/flags';
+import { PROJECT_MOSAIC_MASKS_GLSL, type ProjectMaskUniforms } from '../horizons-mask';
 import { PH3_SECTION_PX } from './ph3-cards';
 import { PH4_FULL_WIDTH_PX } from './ph4-bento';
-import { buildRibbonStripGeometry, RIBBON_HEIGHT_PX, type OutwardSurfaceSampler } from './ribbon-content';
+import { buildRibbonStripGeometry, RIBBON_HEIGHT_PX, type OutwardSurfaceSampler } from '../ribbon-content';
 
 // Figma DVD2 51:7904: a flip-dot display (mask 51:7907) beside three colour swatches (58:8198).
 // The swatches are painted on the strip; the dots are real discs that turn about their vertical diameters, which lie

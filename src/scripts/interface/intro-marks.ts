@@ -1,18 +1,18 @@
-import { SHOW_ALL_PROJECTS } from '../lib/flags';
-import { DVD2_BACKSIDE_SWATCHES, DVD2_GRID, DVD2_SECTION_PX, DVD2_SWATCH_X } from './dvd2-flipdots';
-import { HEADLINE_PANEL_PX } from './headline-dotmatrix';
+import { SHOW_ALL_PROJECTS } from '../../lib/flags';
+import { DVD2_BACKSIDE_SWATCHES, DVD2_GRID, DVD2_SECTION_PX, DVD2_SWATCH_X } from '../sections/dvd2-flipdots';
+import { HEADLINE_PANEL_PX } from '../sections/headline-dotmatrix';
 import type { DotsMark } from './intro-dots-core';
-import { PH3_PAPERS_WIDTH_PX, PH3_SECTION_PX } from './ph3-cards';
-import { COLUMN_GAP, PH4_LEADING_GAP, PH4_SECTION_PX } from './ph4-bento';
-import { PH4_FOOTER_PX } from './ph4-footer';
-import { PH5_INTRO_WIDTH_PX, PH5_PHOTO, PH5_SECTION_PX, PH8_FRAME } from './ph5';
-import { PH6_ALBUM_FOCUS_PX, PH6_LEFT_PX } from './ph6';
-import { PH7_FRAME } from './ph7';
-import { PJ1_LEFT_PX, PJ1_WIDTH_PX } from './pj1-horizons';
-import { PH2_SECTION_PX, RIBBON_HEIGHT_PX } from './ribbon-content';
-import { DVD1_WINDOW_PX } from './stripe-divider';
-import type { WordmarkShape } from './wordmark-wave';
-import { SECTION_HEADER_PX } from './work-header';
+import { PH3_PAPERS_WIDTH_PX, PH3_SECTION_PX } from '../sections/ph3-cards';
+import { COLUMN_GAP, PH4_LEADING_GAP, PH4_SECTION_PX } from '../sections/ph4-bento';
+import { PH4_FOOTER_PX } from '../sections/ph4-footer';
+import { PH5_INTRO_WIDTH_PX, PH5_PHOTO, PH5_SECTION_PX, PH8_FRAME } from '../sections/ph5';
+import { PH6_ALBUM_FOCUS_PX, PH6_LEFT_PX } from '../sections/ph6';
+import { PH7_FRAME } from '../sections/ph7';
+import { PJ1_LEFT_PX, PJ1_WIDTH_PX } from '../sections/pj1-horizons';
+import { PH2_SECTION_PX, RIBBON_HEIGHT_PX } from '../ribbon-content';
+import { DVD1_WINDOW_PX } from '../sections/stripe-divider';
+import type { WordmarkShape } from '../sections/wordmark-wave';
+import { SECTION_HEADER_PX } from '../sections/work-header';
 
 /** The gap the backside's cards keep from the ribbon's edges, and the height that leaves them. */
 const INSET = 8;

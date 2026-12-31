@@ -1,10 +1,10 @@
 import * as THREE from 'three';
-import { SHOW_ALL_PROJECTS } from '../lib/flags';
+import { SHOW_ALL_PROJECTS } from '../../lib/flags';
 import { PH4_SECTION_PX } from './ph4-bento';
 import {
 	RIBBON_HEIGHT_PX,
 	type OutwardSurfaceSampler,
-} from './ribbon-content';
+} from '../ribbon-content';
 
 // Figma 22:2299 / 22:2300 ("DVD1A", 23-panel full-section span) + 19:1053 (3-color interlocking stripes):
 // 23 thin 3D panels pinned along their vertical center Y axis inside sealed very-dark-grey pockets.

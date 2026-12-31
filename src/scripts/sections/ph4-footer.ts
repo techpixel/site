@@ -1,8 +1,8 @@
 import * as THREE from 'three';
-import { bakeLuminatorLine, LED_DOT_MASK_GLSL, loadLuminatorFont, TRICOLOR_CHEVRON } from './dot-matrix';
-import { PROJECT_MOSAIC_MASKS_GLSL, type ProjectMaskUniforms } from './horizons-mask';
+import { bakeLuminatorLine, LED_DOT_MASK_GLSL, loadLuminatorFont, TRICOLOR_CHEVRON } from '../dot-matrix';
+import { PROJECT_MOSAIC_MASKS_GLSL, type ProjectMaskUniforms } from '../horizons-mask';
 import { PH4_SECTION_PX } from './ph4-bento';
-import { RIBBON_HEIGHT_PX, type OutwardSurfaceSampler } from './ribbon-content';
+import { RIBBON_HEIGHT_PX, type OutwardSurfaceSampler } from '../ribbon-content';
 import { buildHeaderGeometry, HEADER_VERT_SHADER } from './work-header';
 
 // Figma PH4 Footer 86:9818 / backside 86:9822: a 45px black strip hung under all of PH4 whose

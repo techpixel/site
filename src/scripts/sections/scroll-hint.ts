@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import {
 	RIBBON_HEIGHT_PX,
 	type OutwardSurfaceSampler,
-} from './ribbon-content';
+} from '../ribbon-content';
 
 // Figma 17:683 ("Hint"): 668x60 white bar with 4px black border directly under the wordmark badge
 const HINT = {

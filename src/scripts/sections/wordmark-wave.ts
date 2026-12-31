@@ -1,9 +1,9 @@
 import * as THREE from 'three';
-import straightWordmarkSvg from '../assets/manitej-straight.svg?raw';
+import straightWordmarkSvg from '../../assets/manitej-straight.svg?raw';
 import {
 	RIBBON_HEIGHT_PX,
 	type OutwardSurfaceSampler,
-} from './ribbon-content';
+} from '../ribbon-content';
 
 // Morph states matching Figma 14:434 (full-front banner) -> Figma 41:3331 / 17:541 (compact badge)
 const MORPH = {

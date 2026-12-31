@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import { CASE_STUDIES, caseAtPath, casePath, isCaseId, type CaseId } from '../lib/case-studies';
-import { createHorizonsMaskUniforms, HORIZONS_MOSAIC_MASK_GLSL, type HorizonsMaskUniforms } from './horizons-mask';
+import { CASE_STUDIES, caseAtPath, casePath, isCaseId, type CaseId } from '../../lib/case-studies';
+import { createHorizonsMaskUniforms, HORIZONS_MOSAIC_MASK_GLSL, type HorizonsMaskUniforms } from '../horizons-mask';
 import type { ProjectId } from './tooltip-content';
 
 /** How long the change takes, each way. */

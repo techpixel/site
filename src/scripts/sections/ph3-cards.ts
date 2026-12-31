@@ -1,15 +1,15 @@
 import * as THREE from 'three';
-import hackClubSvg from '../assets/ph3/hackclub.svg?raw';
-import purdueHackersSvg from '../assets/ph3/purdue-hackers.svg?raw';
+import hackClubSvg from '../../assets/ph3/hackclub.svg?raw';
+import purdueHackersSvg from '../../assets/ph3/purdue-hackers.svg?raw';
 import {
 	HACKCLUB_TOOLTIP,
 	PURDUE_HACKERS_TOOLTIP,
-} from './tooltip-content';
+} from '../interface/tooltip-content';
 import {
 	RIBBON_HEIGHT_PX,
 	type OutwardSurfaceSampler,
-} from './ribbon-content';
-import type { TooltipContent } from './tooltip';
+} from '../ribbon-content';
+import type { TooltipContent } from '../interface/tooltip';
 import { DVD1_SECTION_PX } from './stripe-divider';
 
 const PH3_LEFT_PX = DVD1_SECTION_PX.left + DVD1_SECTION_PX.width;

@@ -9,7 +9,7 @@ import {
 	PH4_MASK_COUNT,
 	type HorizonsMaskUniforms,
 	type PortalSpring,
-} from './horizons-mask';
+} from '../horizons-mask';
 
 // A mini version of the PJ portals: the hovered PH4 tile morphs, as the Horizons banner does, from its
 // projected screen bounds into a Bayer-dithered organic mosaic window that covers the tile's box and plays its video, uncropped.

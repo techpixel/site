@@ -1,15 +1,15 @@
 import * as THREE from 'three';
-import arenaSvg from '../assets/stickers/arena.svg?raw';
-import githubSvg from '../assets/stickers/github.svg?raw';
-import xOuterSvg from '../assets/stickers/x-outer.svg?raw';
-import xInnerSvg from '../assets/stickers/x-inner.svg?raw';
-import xMarkSvg from '../assets/stickers/x-mark.svg?raw';
-import linkedinSvg from '../assets/stickers/linkedin.svg?raw';
+import arenaSvg from '../../assets/stickers/arena.svg?raw';
+import githubSvg from '../../assets/stickers/github.svg?raw';
+import xOuterSvg from '../../assets/stickers/x-outer.svg?raw';
+import xInnerSvg from '../../assets/stickers/x-inner.svg?raw';
+import xMarkSvg from '../../assets/stickers/x-mark.svg?raw';
+import linkedinSvg from '../../assets/stickers/linkedin.svg?raw';
 import {
 	PH2_SECTION_PX,
 	RIBBON_HEIGHT_PX,
 	type OutwardSurfaceSampler,
-} from './ribbon-content';
+} from '../ribbon-content';
 
 const TEXTURE_SCALE = 3;
 const HIT_ALPHA = 24; // Texture alpha (0-255) from which a pixel counts as sticker

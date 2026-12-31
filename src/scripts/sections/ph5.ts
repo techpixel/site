@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { DVD2_SECTION_PX } from './dvd2-flipdots';
-import { PROJECT_MOSAIC_MASKS_GLSL, type ProjectMaskUniforms } from './horizons-mask';
-import { buildRibbonStripGeometry, RIBBON_HEIGHT_PX, type OutwardSurfaceSampler } from './ribbon-content';
+import { PROJECT_MOSAIC_MASKS_GLSL, type ProjectMaskUniforms } from '../horizons-mask';
+import { buildRibbonStripGeometry, RIBBON_HEIGHT_PX, type OutwardSurfaceSampler } from '../ribbon-content';
 
 // Shared black strip for the bio, favourite things, photos and essays (PH5–PH8).
 export const PH8_FRAME = { x: 4710, width: 684 } as const;

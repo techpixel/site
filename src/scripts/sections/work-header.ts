@@ -5,16 +5,16 @@ import {
 	LED_GRID,
 	loadLuminatorFont,
 	TRICOLOR_CHEVRON,
-} from './dot-matrix';
+} from '../dot-matrix';
 import {
 	createProjectMaskUniforms,
 	PROJECT_MOSAIC_MASKS_GLSL,
 	type ProjectMaskUniforms,
-} from './horizons-mask';
+} from '../horizons-mask';
 import {
 	RIBBON_HEIGHT_PX,
 	type OutwardSurfaceSampler,
-} from './ribbon-content';
+} from '../ribbon-content';
 
 export const SECTION_HEADER_PX = {
 	height: 60,

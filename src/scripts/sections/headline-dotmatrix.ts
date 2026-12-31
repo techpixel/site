@@ -8,12 +8,12 @@ import {
 	TRICOLOR_CHEVRON_GLSL,
 	type LuminatorLine,
 	type TricolorMarqueeClock,
-} from './dot-matrix';
+} from '../dot-matrix';
 import {
 	PH2_SECTION_PX,
 	RIBBON_HEIGHT_PX,
 	type OutwardSurfaceSampler,
-} from './ribbon-content';
+} from '../ribbon-content';
 
 // Figma 41:3332 ("headline"): 1008x176 rounded panel at (683, 12), 49.778px Luminator 8X16 (324x56 LED matrix)
 export const HEADLINE_PANEL_PX = {

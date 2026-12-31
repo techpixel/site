@@ -5,13 +5,13 @@ import {
 	TRICOLOR_CHEVRON,
 	TRICOLOR_CHEVRON_GLSL,
 	type TricolorMarqueeClock,
-} from './dot-matrix';
+} from '../dot-matrix';
 import { HEADLINE_PANEL_PX } from './headline-dotmatrix';
 import {
 	PH2_SECTION_PX,
 	RIBBON_HEIGHT_PX,
 	type OutwardSurfaceSampler,
-} from './ribbon-content';
+} from '../ribbon-content';
 
 // Starts immediately at the right edge of the PH1 dot matrix (1691px = col 324) so when PH1
 // fades into tricolor arrows, PH1 + bridge + PH2 form a single continuous LED chevron marquee.

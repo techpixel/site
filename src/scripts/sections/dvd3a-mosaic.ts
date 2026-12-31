@@ -1,7 +1,7 @@
 import * as THREE from 'three';
-import { PROJECT_MOSAIC_MASKS_GLSL, type ProjectMaskUniforms } from './horizons-mask';
+import { PROJECT_MOSAIC_MASKS_GLSL, type ProjectMaskUniforms } from '../horizons-mask';
 import { PH5_SECTION_PX } from './ph5';
-import { buildRibbonStripGeometry, RIBBON_HEIGHT_PX, type OutwardSurfaceSampler } from './ribbon-content';
+import { buildRibbonStripGeometry, RIBBON_HEIGHT_PX, type OutwardSurfaceSampler } from '../ribbon-content';
 
 // Figma DVD3A (151:845): a 1703px divider right after PH7, a grid of square bricks on black, each one of Figma's brick
 // tiles: pink (151:847), slate (151:852) or peach (the Sample Shutter's front, 156:878), with a 2px black border and an

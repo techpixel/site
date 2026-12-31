@@ -1,4 +1,4 @@
-import { TRICOLOR_CHEVRON } from './dot-matrix';
+import { TRICOLOR_CHEVRON } from '../dot-matrix';
 
 const COLORS = TRICOLOR_CHEVRON.colors.map(
 	({ x, y, z }) => `rgb(${[x, y, z].map((v) => Math.round(v * 255)).join(' ')})`,
