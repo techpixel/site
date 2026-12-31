@@ -1972,7 +1972,9 @@ export function mountConicalHelix(canvas: HTMLCanvasElement, onOrbit?: (view: Or
 		siteWordmarkEl.setAttribute('aria-hidden', 'false');
 		siteWordmarkEl.tabIndex = 0;
 	};
-	if (!introDots.plays) showSiteWordmark();
+	/** Without the intro, the page is white with the spinner until the site is ready (index.astro). Not on /orbit. */
+	const preloads = !introDots.plays && document.body.hasAttribute('data-preload');
+	if (!introDots.plays && !preloads) showSiteWordmark();
 	const ribbonRings = orbit ? [] : data.spanRings.flat();
 	const cornerPanels = [sectionNavEl, siteWordmarkCornerEl].filter((el) => el !== null);
 	/** Room kept around the coil's edge lines, in CSS px. */
@@ -2053,7 +2055,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement, onOrbit?: (view: Or
 	);
 	hideUnderPortals(wordmarkWave.mesh.material, projectMaskUniforms);
 	helixGroup.add(wordmarkWave.mesh);
-	wordmarkWave.holdOpening = introDots.plays;
+	wordmarkWave.holdOpening = introDots.plays || preloads;
 
 	const WORDMARK_LED_GAP_PX = 19;
 	const syncWordmarkClip = () => {
@@ -2110,7 +2112,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement, onOrbit?: (view: Or
 	const CALM_FRAME_MS = 50;
 	const SPINNER_FADE_OUT_MS = 250;
 	let siteLoaded = false;
-	let sitePrepared = !introDots.plays;
+	let sitePrepared = !introDots.plays && !preloads;
 	let calmFrames = 0;
 	let lastPrepareAt = -Infinity;
 	void Promise.all([
@@ -2145,7 +2147,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement, onOrbit?: (view: Or
 		renderView();
 		requestRender();
 	};
-	/** Fades the spinner out if it has come in by now. The intro is still black meanwhile. */
+	/** Fades the spinner out if it has come in by now. */
 	const removeSpinner = () => {
 		const spinner = document.getElementById('preload-spinner');
 		if (!spinner) return;
@@ -2153,11 +2155,23 @@ export function mountConicalHelix(canvas: HTMLCanvasElement, onOrbit?: (view: Or
 		if (opacity === '0') spinner.remove();
 		else spinner.animate({ opacity: [Number(opacity), 0] }, { duration: SPINNER_FADE_OUT_MS, fill: 'forwards' }).onfinish = () => spinner.remove();
 	};
+	/** Fades from the white and the spinner to the site. */
+	const revealSite = () => {
+		sitePrepared = true;
+		document.body.setAttribute('data-preload', 'done');
+		wordmarkWave.holdOpening = false;
+		showSiteWordmark();
+		removeSpinner();
+	};
 	const updatePrepare = (now: number) => {
 		if (sitePrepared) return false;
 		calmFrames = siteLoaded && now - lastPrepareAt < CALM_FRAME_MS ? calmFrames + 1 : 0;
 		lastPrepareAt = now;
 		if (calmFrames >= CALM_FRAMES || performance.now() - introDots.createdAt >= PREPARE_MAX_MS) {
+			if (preloads) {
+				revealSite();
+				return true;
+			}
 			sitePrepared = true;
 			// Sent only now, as it copies the backside's artwork.
 			sendIntroCoil();
@@ -2656,7 +2670,7 @@ export function mountConicalHelix(canvas: HTMLCanvasElement, onOrbit?: (view: Or
 	const onWheel = (e: WheelEvent) => {
 		// The case study scrolls on its own.
 		if (caseTransition.active) return;
-		if (introPhase !== 'done') {
+		if (introPhase !== 'done' || !sitePrepared) {
 			e.preventDefault();
 			return;
 		}
@@ -3973,6 +3987,8 @@ export function mountConicalHelix(canvas: HTMLCanvasElement, onOrbit?: (view: Or
 			renderView();
 		}
 		if (caseTransition.covers) {
+			// Drawing stops here, so the preload can't finish by itself.
+			if (preloads && !sitePrepared) revealSite();
 			caseTransition.settle();
 			// Reached with the browser's forward button, the study can be opened from anywhere on the spiral. Its project is
 			// brought to the front out of sight, so going back leads to it.

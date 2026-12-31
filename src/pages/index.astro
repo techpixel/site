@@ -382,7 +382,8 @@ const preloadArrow = (i: number) =>
                 height: 100vh;
                 height: 100dvh;
             }
-            body:not([data-intro]) :is(.intro-dots, .preload-spinner) {
+            body:not([data-intro]) .intro-dots,
+            body:not([data-intro], [data-preload]) .preload-spinner {
                 display: none;
             }
             /* Black under the intro's canvas, which is see-through until it has first been drawn. Gone once it opens. */
@@ -392,6 +393,25 @@ const preloadArrow = (i: number) =>
                 inset: 0;
                 z-index: 14;
                 background: black;
+            }
+            /* Without the intro, white over the site instead, which fades away once the site is ready (conical-helix.ts). */
+            body[data-preload]::before {
+                content: "";
+                position: fixed;
+                inset: 0;
+                z-index: 14;
+                background: white;
+            }
+            body[data-preload="done"]::before {
+                opacity: 0;
+                visibility: hidden;
+                pointer-events: none;
+                transition:
+                    opacity 400ms ease-out,
+                    visibility 400ms;
+            }
+            body[data-preload] .preload-spinner svg {
+                fill: black;
             }
             /*
              * The spinner (Figma 400:1892, as arrows in a dot matrix), there from the start. The intro takes it away as it starts
@@ -1286,7 +1306,10 @@ const preloadArrow = (i: number) =>
                         return false;
                     }
                 };
-                if (skips()) document.body.removeAttribute("data-intro");
+                if (skips()) {
+                    document.body.removeAttribute("data-intro");
+                    document.body.setAttribute("data-preload", "");
+                }
                 // The 3 minutes count from leaving the page, unless it is left before the intro has finished.
                 window.addEventListener("pagehide", () => {
                     if (document.body.hasAttribute("data-intro")) return;
