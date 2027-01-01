@@ -244,6 +244,9 @@ export class IntroDots {
 	private readonly ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
 	private readonly gridCanvas: Canvas;
 	private readonly gridCtx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
+	/** The opening's own: Safari draws late, so on the grid's the cover would take the spiral's place before it is drawn. */
+	private readonly coverCanvas: Canvas;
+	private readonly coverCtx: CanvasRenderingContext2D;
 	private mask: CanvasPattern | null = null;
 
 	private camera: DotsCamera | null = null;
@@ -313,6 +316,8 @@ export class IntroDots {
 		this.ctx = canvas.getContext('2d') as CanvasRenderingContext2D;
 		this.gridCanvas = makeCanvas();
 		this.gridCtx = this.gridCanvas.getContext('2d') as CanvasRenderingContext2D;
+		this.coverCanvas = makeCanvas();
+		this.coverCtx = this.coverCanvas.getContext('2d') as CanvasRenderingContext2D;
 	}
 
 	handle(message: DotsMessage): void {
@@ -377,8 +382,10 @@ export class IntroDots {
 		this.rows = Math.ceil((this.height - this.originY) / this.pitch);
 		this.gridCanvas.width = this.cols;
 		this.gridCanvas.height = this.rows;
+		this.coverCanvas.width = this.cols;
+		this.coverCanvas.height = this.rows;
 		this.image = this.gridCtx.createImageData(this.cols, this.rows);
-		this.cover = this.gridCtx.createImageData(this.cols, this.rows);
+		this.cover = this.coverCtx.createImageData(this.cols, this.rows);
 		this.coverAll();
 		const dots = this.cols * this.rows;
 		this.depth = new Float32Array(dots * SAMPLES * SAMPLES);
@@ -929,11 +936,11 @@ export class IntroDots {
 		if (this.opening) {
 			this.cutOpening(this.opening, now);
 			ctx.globalCompositeOperation = 'destination-in';
-			ctx.drawImage(this.gridCanvas as HTMLCanvasElement, this.originX, this.originY, cols * pitch, rows * pitch);
+			ctx.drawImage(this.coverCanvas as HTMLCanvasElement, this.originX, this.originY, cols * pitch, rows * pitch);
 		}
 	}
 
-	/** Leaves the grid canvas filled wherever the opening has not reached. */
+	/** Leaves the cover canvas filled wherever the opening has not reached. */
 	private cutOpening({ start, ms }: { start: number; ms: number }, now: number) {
 		const { cols, rows, cover } = this;
 		if (!cover) return;
@@ -967,6 +974,6 @@ export class IntroDots {
 				pixels[i] = open ? 0 : 0xff000000;
 			}
 		}
-		this.gridCtx.putImageData(cover, 0, 0);
+		this.coverCtx.putImageData(cover, 0, 0);
 	}
 }
