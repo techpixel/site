@@ -163,10 +163,10 @@ void main() {
 
 	// Wordmark + mascots on top of the animated stripes (fades in as the plaid morphs into the portal)
 	vec4 fg = texture2D(uForegroundMap, clamp(portalUv, 0.0, 1.0));
-	fg.a *= uFgOpacity;
+	fg *= uFgOpacity; // premultiplied
 	float outAlpha = fg.a + stripeAlpha * (1.0 - fg.a);
 	if (outAlpha < 0.01) discard;
-	vec3 outRgb = (fg.rgb * fg.a + stripeCol * stripeAlpha * (1.0 - fg.a)) / outAlpha;
+	vec3 outRgb = (fg.rgb + stripeCol * stripeAlpha * (1.0 - fg.a)) / outAlpha;
 	gl_FragColor = vec4(outRgb, outAlpha * uArtOpacity);
 }
 `;
@@ -426,6 +426,8 @@ export class Pj1HorizonsOverlay {
 		this.fgCanvas.width = PORTAL_DESIGN.width * PORTAL_DESIGN.scale;
 		this.fgCanvas.height = PORTAL_DESIGN.height * PORTAL_DESIGN.scale;
 		this.fgTexture = makeCanvasTexture(this.fgCanvas, maxAnisotropy, false);
+		// Otherwise filtering blends the transparent black around the artwork into its edges as a dark outline
+		this.fgTexture.premultiplyAlpha = true;
 
 		// Curved 878x184 rounded-rect Horizons banner on the spiral (Figma 19:1072)
 		this.plaidWindowMaterial = new THREE.ShaderMaterial({
