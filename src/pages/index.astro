@@ -433,23 +433,26 @@ const preloadArrow = (i: number) =>
                 position: absolute;
                 inset: 0;
                 fill: #d9d9d9;
-                animation: preload-turn 800ms step-end infinite;
+                animation: preload-turn 800ms linear infinite;
             }
             @keyframes preload-fade-in {
                 from {
                     opacity: 0;
                 }
             }
-            /* PRELOAD_LIGHTS, one after another. */
+            /*
+             * PRELOAD_LIGHTS, one after another. Each is held by a pair of keyframes, not by steps(): Safari only keeps an
+             * animation going while the page is busy loading if it has no steps.
+             */
             @keyframes preload-turn {
-                0% { opacity: 1; }
-                12.5% { opacity: 0.9; }
-                25% { opacity: 0.8; }
-                37.5% { opacity: 0.7; }
-                50% { opacity: 0.6; }
-                62.5% { opacity: 0.5; }
-                75% { opacity: 0.4; }
-                87.5% { opacity: 0.2; }
+                0%, 12.49% { opacity: 1; }
+                12.5%, 24.99% { opacity: 0.9; }
+                25%, 37.49% { opacity: 0.8; }
+                37.5%, 49.99% { opacity: 0.7; }
+                50%, 62.49% { opacity: 0.6; }
+                62.5%, 74.99% { opacity: 0.5; }
+                75%, 87.49% { opacity: 0.4; }
+                87.5%, 100% { opacity: 0.2; }
             }
             @media (prefers-reduced-motion: reduce) {
                 .preload-spinner svg {
